@@ -106,5 +106,9 @@ export function maintenance({store,chartInterval,cloud=false,chartCount,poolStat
    return {status:200,body:{ok:true,tasks:[charts,pool,...rows.map(row=>row.task)],message}}
   }catch{return fail(503,'暂时无法读取或更新任务，请稍后重试。')}
  }
- return {request,execute}
+ async function errors(){
+  const rows=await Promise.all(Object.keys(titles).map(id=>store.read(id)))
+  return rows.filter(row=>!row.paused&&!running(row)&&row.history?.[0]?.status==='error').length
+ }
+ return {request,execute,errors}
 }

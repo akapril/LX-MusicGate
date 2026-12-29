@@ -30,7 +30,9 @@ export async function cloudDashboard(db,names){
   db.prepare(`SELECT
     (SELECT COUNT(*) FROM user_playlists WHERE ${active}) AS playlists,
     (SELECT COUNT(*) FROM user_tracks WHERE ${active}) AS tracks,
-    (SELECT COUNT(*) FROM playlist_subscriptions WHERE ${active}) AS subscriptions`).bind(users,users,users).first(),
+    (SELECT COUNT(*) FROM playlist_subscriptions WHERE ${active}) AS subscriptions,
+    (SELECT COUNT(*) FROM playlist_subscriptions WHERE ${active}
+      AND json_extract(summary,'$.status') IN ('error','conflict')) AS taskErrors`).bind(users,users,users,users).first(),
   withCounters(db,()=>db.prepare(`SELECT hour,SUM(hits) AS hits FROM admin_plays
    WHERE ${active} AND day=? GROUP BY hour`).bind(users,day).all())
  ])

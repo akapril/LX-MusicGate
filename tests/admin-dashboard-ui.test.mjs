@@ -6,7 +6,7 @@ import {cloudSettingsHtml} from '../src/cloud/settings-html.js'
 const display={includeChartsInPlaylists:true,titleSuffix:false,enabledCharts:[]}
 const dashboard={runtime:'Node.js',users:7,playlists:21,subscriptions:2,tracks:1306,plays:13,
  updatedAt:'2026-12-29T10:00:00Z',hourly:[0,3,10,...Array(21).fill(0)],scripts:{enabled:1,total:2,deferred:1,platforms:3},
- pool:{count:200},playback:{total:10,successes:8,avgMs:121,failures:2}}
+ taskErrors:1,pool:{count:200},playback:{total:10,successes:8,avgMs:121,failures:2}}
 for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, live counts, navigation and logout stay isolated on mobile and desktop',async t=>{
  let chromium
  try{({chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright'))}
@@ -26,6 +26,7 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
   const admin=u==='lx'
   if(action==='read')return r.fulfill({json:{ok:true,user:u,admin,display,dashboard:admin,config:admin?{mode:'lx',providers:['kw'],quality:'auto',script:'test',name:'Private name'}:null,scripts:[]}})
   if(action==='listUsers')return r.fulfill({json:{ok:true,users:[{username:'lx',primary:true,playlists:21}]}})
+  if(action==='listTasks')return r.fulfill({json:{ok:true,tasks:[{id:'charts',name:'榜单刷新',status:'error',processed:1,total:2,message:'部分榜单未返回数据'}]}})
   if(action==='dashboard')return fail?r.fulfill({status:503,json:{ok:false,message:'unavailable'}}):r.fulfill({json:{ok:true,dashboard}})
   return r.fulfill({json:{ok:true,tasks:[],subscriptions:[],cache:{},logs:[],circuit:[]}})
  })
@@ -43,6 +44,9 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
  assert.equal(await page.locator('#hourChart rect').count(),24)
  assert.match(await page.innerText('#dashboardIssues'),/降级/)
  assert.match(await page.innerText('#serviceSnapshot'),/80%/)
+ await page.locator('#dashboardIssues').getByText(/任务异常/).click()
+ await page.locator('#taskList').getByText('榜单刷新',{exact:true}).waitFor()
+ await page.click('#tab-overview')
  await page.click('#themeToggle')
  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme),'dark')
  await page.reload()
@@ -75,6 +79,7 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
  assert.ok(!await page.isVisible('#dashboard'))
  assert.equal(await page.locator('#hourChart rect').count(),0)
  assert.ok(!await page.isVisible('#tab-users'))
+ assert.ok(!await page.isVisible('#tab-tasks'))
  await page.click('#openBackup')
  assert.ok(await page.isVisible('#backupCard'))
  await fits()

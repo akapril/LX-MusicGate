@@ -237,6 +237,19 @@ nav{position:sticky;top:20px;grid-area:1/1/3;z-index:4}
 #userList article [data-danger]{color:var(--danger)}
 #userList button{min-height:40px}
 #userCard>p{margin:12px 0}
+#userList .userDetails span,.taskStatus{display:inline-block;padding:3px 9px;font-size:12px;border-radius:16px;color:var(--brand);background:var(--tint);white-space:nowrap}
+#userList [data-state=disabled] .userDetails span,.taskRow[data-status=paused] .taskStatus{background:var(--entry);color:var(--muted)}
+#userList [data-state=reset] .userDetails span,.taskRow:is([data-status=error],[data-status=conflict]) .taskStatus,#taskNotice[data-kind=err]{color:var(--danger);background:var(--alert)}
+#taskNotice{font-size:14px;margin-top:12px;padding:10px 14px;background:var(--tint);color:var(--brand);border-radius:10px}
+#taskList{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,355px),1fr));align-items:start}
+.taskRow{margin:0;min-width:0}
+.taskRow h3{margin:0;font-size:16px}
+.taskRow .taskStats,.taskRow .syncDates{display:flex;flex-wrap:wrap;gap:0 14px;margin:12px 0}
+.taskRow .tools{margin-bottom:0}
+.taskRow .tools button{flex:none}
+.taskHistory{border-top:1px solid var(--rule);margin-top:16px}
+.taskHistory summary{font-size:14px;padding:12px 0 0;color:var(--brand)}
+.taskHistory p{padding-top:10px}
 [role=tabpanel] h2 + p,.card .tools + pre,#loginCard input{margin-top:8px}
 @media(max-width:1050px){
  #main,#panel{grid-template-columns:164px minmax(0,1fr)}

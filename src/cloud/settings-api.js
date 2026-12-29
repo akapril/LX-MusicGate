@@ -75,6 +75,7 @@ export async function handleApi(req,env,ctx){
  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
  if(data.action==='dashboard'){
   const dashboard=await cloudDashboard(db,await activeUsers(env))
+  dashboard.taskErrors+=await cloudMaintenance(env).errors()
   return Response.json({ok:true,dashboard},{headers:privateHeaders})
  }
  if(userActions.includes(data.action))return manageAccounts(env,data)

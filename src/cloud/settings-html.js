@@ -2,6 +2,7 @@ import {subscriptionJs,subscribeButton,subscriptionPanel} from '../settings/subs
 import {playlistBatchesJs} from '../settings/source-actions.js'
 import {backupCard,backupJs} from '../settings/backup-ui.js'
 import {dashboardCard,dashboardJs} from '../settings/dashboard-ui.js'
+import {taskCard,taskJs} from '../settings/task-ui.js'
 import {scriptControls,scriptControlsJs} from '../settings/script-controls.js'
 import {poolCard,poolJs,userCard,displayCard,managementJs,settingsStyles,settingsHeader,settingsTabs,settingsNavigation,diagnosticsHtml,diagnosticsJs} from '../settings/settings-components.js'
 
@@ -67,6 +68,9 @@ ${settingsHeader}
   ${poolCard}
   ${backupCard}
  </section>
+ <section role="tabpanel" id="tasks" aria-labelledby="tab-tasks" hidden>
+  ${taskCard}
+ </section>
  <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
   ${diagnosticsHtml}
   <div class="card" id="probeCard">
@@ -87,6 +91,8 @@ ${managementJs}
 const management=bindManagement(call,true)
 ${dashboardJs}
 const resetDashboard=bindDashboard(call)
+${taskJs}
+const resetTasks=bindTasks(call)
 ${backupJs}
 const backupSession=bindBackup(call)
 ${subscriptionJs}
@@ -95,7 +101,7 @@ ${poolJs}
 const renderPool=bindPool(call)
 ${diagnosticsJs}
 bindDiagnostics(call)
-$('logout').onclick=()=>{resetDashboard();backupSession();subscriptions.reset();location.reload()}
+$('logout').onclick=()=>{resetDashboard();resetTasks(false);backupSession();subscriptions.reset();location.reload()}
 $('loginCard').onsubmit=async event=>{
  event.preventDefault()
  $('loginBtn').disabled=true
@@ -107,6 +113,7 @@ $('loginCard').onsubmit=async event=>{
   backupSession(auth.u,isAdmin)
   subscriptions.reset(true)
   resetDashboard(isAdmin,d.dashboard)
+  resetTasks(isAdmin)
   configureTabs(isAdmin)
   $('chartCard').hidden=!isAdmin
   if(isAdmin){

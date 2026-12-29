@@ -4,6 +4,7 @@ import {settingsStyles,settingsHeader,settingsTabs,userCard,displayCard,poolCard
 import {scriptControls} from './script-controls.js'
 import {backupCard} from './backup-ui.js'
 import {dashboardCard} from './dashboard-ui.js'
+import {taskCard} from './task-ui.js'
 import {settingsClientJs} from './settings-client.js'
 
 export * from './settings-components.js'
@@ -77,6 +78,9 @@ ${settingsHeader}
     </details>
     </fieldset>
     ${backupCard}
+  </section>
+  <section role="tabpanel" id="tasks" aria-labelledby="tab-tasks" hidden>
+    ${taskCard}
   </section>
   <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
     ${diagnosticsHtml}

@@ -3,6 +3,7 @@ import {platforms as platformNames} from '../shared/lx-platforms.js'
 import {settingsNavigation,managementJs,poolJs,diagnosticsJs} from './settings-components.js'
 import {backupJs} from './backup-ui.js'
 import {dashboardJs} from './dashboard-ui.js'
+import {taskJs} from './task-ui.js'
 import {scriptControlsJs} from './script-controls.js'
 import {sourceActionsJs} from './source-actions.js'
 
@@ -81,6 +82,7 @@ function clear(secretMessage){
  for(const id of [...platforms,...modes])byId(id).checked=false
  management()
  resetDashboard()
+ resetTasks(false)
  backupSession()
  subscriptions.reset()
  panel.hidden=logout.hidden=true
@@ -131,6 +133,8 @@ ${managementJs}
 const management=bindManagement(send)
 ${dashboardJs}
 const resetDashboard=bindDashboard(send)
+${taskJs}
+const resetTasks=bindTasks(send)
 ${backupJs}
 const backupSession=bindBackup(send)
 ${subscriptionJs}
@@ -201,6 +205,7 @@ async function signin(u,p){
   backupSession(u,isAdmin)
   subscriptions.reset(true)
   resetDashboard(isAdmin,response.dashboard)
+  resetTasks(isAdmin)
   configureTabs(isAdmin)
   if(isAdmin){
    renderPool(response.pool)

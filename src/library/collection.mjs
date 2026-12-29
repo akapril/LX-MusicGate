@@ -456,7 +456,8 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   function dashboardCounts(day){
     const totals=db.prepare(`SELECT (SELECT COUNT(*) FROM playlists) AS playlists,
       (SELECT COUNT(*) FROM lx_tracks) AS tracks,
-      (SELECT COUNT(*) FROM playlist_subscriptions WHERE username=?) AS subscriptions`).get(username)
+      (SELECT COUNT(*) FROM playlist_subscriptions WHERE username=?) AS subscriptions,
+      (SELECT COUNT(*) FROM playlist_subscriptions WHERE username=? AND json_extract(summary,'$.status') IN ('error','conflict')) AS taskErrors`).get(username,username)
     const hours=db.prepare('SELECT hour,hits FROM admin_plays WHERE username=? AND day=?').all(username,day)
     return {...totals,hours}
   }

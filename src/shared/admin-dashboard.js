@@ -27,7 +27,7 @@ export function dashboard(runtime,users,counts,hours,scripts,pool,{playback,heal
 }
 
 export function nodeTotals(names,account){
- const counts={playlists:0,tracks:0,subscriptions:0,unavailable:0}
+ const counts={playlists:0,tracks:0,subscriptions:0,taskErrors:0,unavailable:0}
  const hours=[],{day}=clock()
  for(const user of names){
   try{
@@ -36,6 +36,7 @@ export function nodeTotals(names,account){
    counts.playlists+=rows.playlists
    counts.tracks+=rows.tracks
    counts.subscriptions+=rows.subscriptions
+   counts.taskErrors+=rows.taskErrors
    hours.push(...rows.hours)
   }catch{counts.unavailable++}
  }

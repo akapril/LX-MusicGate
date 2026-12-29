@@ -81,6 +81,7 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' dashboard is admin
  assert.equal(d.playlists,2)
  assert.equal(d.tracks,2)
  assert.equal(d.subscriptions,0)
+ assert.equal(d.taskErrors,0)
  assert.equal(d.plays,3)
  assert.equal(d.hourly.length,24)
  assert.deepEqual(d.hourly.slice(22),[2,1])
