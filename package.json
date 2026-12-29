@@ -15,7 +15,7 @@
     "build": "esbuild src/server/private.mjs src/lx/lx-runtime.mjs --bundle --platform=node --target=node22 --format=esm --loader:.mp3=binary --external:quickjs-emscripten --entry-names=[name] --out-extension:.js=.mjs --outdir=dist",
     "check:build": "npm run build && node scripts/check-build.mjs",
     "test": "node --test --test-concurrency=4 tests/*.test.mjs examples/authorized-service/*.test.mjs",
-    "test:core": "node --test --test-concurrency=4 tests/panel.test.mjs tests/lx-stream.test.mjs tests/lx-charts.test.mjs tests/multi-user.test.mjs tests/netease-import.test.mjs tests/merge-tracks.test.mjs tests/shared-playback.test.mjs tests/provider-search.test.mjs tests/custom-stream.test.mjs tests/adapter.test.mjs tests/lx-runtime.test.mjs tests/cloud-entry.test.mjs tests/cloud-track-isolation.test.mjs tests/cloud-audio-proxy.test.mjs tests/node-stream-timeout.test.mjs tests/panel-auth.test.mjs tests/settings-scripts.test.mjs",
+    "test:core": "node --test --test-concurrency=4 tests/panel.test.mjs tests/lx-stream.test.mjs tests/lx-charts.test.mjs tests/multi-user.test.mjs tests/netease-import.test.mjs tests/merge-tracks.test.mjs tests/shared-playback.test.mjs tests/provider-search.test.mjs tests/custom-stream.test.mjs tests/adapter.test.mjs tests/lx-runtime.test.mjs tests/cloud-entry.test.mjs tests/cloud-track-isolation.test.mjs tests/cloud-audio-proxy.test.mjs tests/node-stream-timeout.test.mjs tests/panel-auth.test.mjs tests/settings-scripts.test.mjs tests/search-performance.test.mjs tests/play-queue.test.mjs tests/netease-batches.test.mjs tests/metadata-cache.test.mjs tests/account-backup.test.mjs tests/backup-ui.test.mjs",
     "import:lists": "node scripts/import-lists.mjs"
   }
 }
