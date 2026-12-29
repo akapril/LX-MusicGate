@@ -73,6 +73,9 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   const query='SELECT t.*,r.extra,a.added FROM lx_tracks t LEFT JOIN lx_identifiers r ON r.id=t.id LEFT JOIN lx_added a ON a.id=t.id'
   const addDate=db.prepare('INSERT OR IGNORE INTO lx_added VALUES(?,?)')
   const allLX=db.prepare(query)
+  const selectedLX=db.prepare(query+' WHERE t.id IN (SELECT value FROM json_each(?))')
+  const listedLX=db.prepare(query+' WHERE t.id IN (SELECT j.value FROM playlists p,json_each(p.entries) j WHERE p.id=?)')
+  const queuedLX=db.prepare(query+' WHERE t.id IN (SELECT j.value FROM discovery_queue q,json_each(q.ids) j WHERE q.slot=1)')
   const findLX=db.prepare(query+' WHERE t.id=?')
   const putRefs=db.prepare('INSERT INTO lx_identifiers VALUES(?,?) ON CONFLICT(id) DO UPDATE SET extra=excluded.extra')
   const putLX=db.prepare('INSERT OR IGNORE INTO lx_tracks VALUES(?,?,?,?,?,?,?)')
@@ -204,7 +207,22 @@ export function collection(file,{recommendations=false,username='lx'}={}){
           }
         }
       }
-      const saved=allLX.all().map(readTrack)
+      const listId=get('playlistId')||get('id')
+      const renameOnly=p.has('name')&&!p.has('songId')&&!p.has('songId[]')
+      function savedTracks(){
+        // One narrow query keeps a small playlist or queue independent of the
+        // rest of the collection. Daily recommendations still need every song.
+        if(action==='getPlayQueue'||action==='getPlayQueueByIndex')return queuedLX.all()
+        if(action==='getPlaylist'&&!(recommendations&&listId===dailyId)){
+          if(charts?.some(c=>c.id===listId))return selectedLX.all(JSON.stringify([...selected.keys()]))
+          return listedLX.all(listId)
+        }
+        if(action==='createPlaylist'&&listId&&renameOnly)return listedLX.all(listId)
+        if(['savePlayQueue','savePlayQueueByIndex','createPlaylist','updatePlaylist'].includes(action))
+          return selectedLX.all(JSON.stringify([...wanted]))
+        return allLX.all()
+      }
+      const saved=savedTracks().map(readTrack)
       const known=new Set(saved.map(row=>row.id))
       const shown=saved.concat([...selected.values()].filter(row=>!known.has(row.id)))
       let songs=local.concat(shown.map(row=>{
@@ -250,7 +268,6 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       }
       const getById=id=>requireItem(getList.get(id))
       const checkIds=ids=>{valid(ids.length<=50000);for(const id of ids)requireItem(tracks.has(id))}
-      const listId=get('playlistId')||get('id')
       function operation(){
         if(recommendations&&listId===dailyId&&['createPlaylist','updatePlaylist','deletePlaylist'].includes(action))issue(50,'每日推荐为自动歌单')
         if(listId.startsWith('chart-')&&['createPlaylist','updatePlaylist','deletePlaylist'].includes(action))issue(50,'排行榜为自动歌单')
@@ -323,7 +340,6 @@ export function collection(file,{recommendations=false,username='lx'}={}){
             let id=listId
             if(id){
               const r=getById(id)
-              const renameOnly=p.has('name')&&!p.has('songId')&&!p.has('songId[]')
               editList.run(p.has('name')?nameOf(get('name')):r.name,r.comment,r.shared,now(),renameOnly?r.entries:JSON.stringify(ids),id)
             }else id=add(get('name'),ids)
             return {playlist:playlist(getById(id),true)}

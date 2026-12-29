@@ -7,6 +7,7 @@ const maxTracks=1000
 const memTracks=new Map()
 const sharedHits=new Map()
 const pendingTracks=new Map()
+let trackRevision=0
 const lastPlayedByUser=new Map()
 const trackKey=(username,id)=>JSON.stringify([username||'',id])
 
@@ -20,6 +21,7 @@ function cacheTrack(row,db){
 }
 
 export function evictUserTrack(username,id){
+ trackRevision++
  const key=trackKey(username,id)
  pendingTracks.delete(key)
  memTracks.delete(key)
@@ -28,6 +30,7 @@ export function evictUserTrack(username,id){
 }
 
 export function clearTrackCache(){
+ trackRevision++
  pendingTracks.clear()
  memTracks.clear()
  sharedHits.clear()
@@ -113,10 +116,11 @@ async function loadTrack(db,username,id,shared,current){
  return null
 }
 
-// Fetch one set per page instead of issuing D1 requests for every queue entry.
+// Fetch one set per page instead of issuing D1 requests for every list entry.
 // Always load personal metadata first, even if a public version is in memory.
 // Rebuild order and duplicates from the caller's original IDs.
-export async function findTracks(db,username,ids){
+export async function findTracks(db,username,ids,{warm=false}={}){
+ const revision=trackRevision
  const found=new Map()
  const unique=[...new Set(ids)]
  const pageSize=256
@@ -143,10 +147,17 @@ export async function findTracks(db,username,ids){
    if(charts.has(id))found.set(id,charts.get(id))
   }
  }
+ // Warm a bounded part of the list without reviving evicted metadata.
+ if(warm&&revision===trackRevision){
+  for(const id of unique.slice(0,128)){
+   const row=found.get(id)
+   if(row?.username===username)cacheTrack(row,db)
+  }
+ }
  return found
 }
 
-// Store public snapshots and the referencing queue in one D1 batch. Each
+// Store public snapshots and the referencing list in one D1 batch. Each
 // page uses a single JSON binding to avoid one SQL parameter per column.
 export async function persistTracks(db,username,tracks,statement){
  const rows=[]
@@ -163,9 +174,8 @@ export async function persistTracks(db,username,tracks,statement){
   FROM json_each(?)`)
  const batch=[],added=new Date().toISOString()
  for(let i=0;i<rows.length;i+=128)batch.push(insert.bind(username,added,JSON.stringify(rows.slice(i,i+128))))
- const results=await db.batch([...batch,statement])
+ await db.batch([...batch,statement])
  for(const [id] of rows)evictUserTrack(username,id)
- return results.at(-1)
 }
 
 export async function saveTrackIfNeeded(db,username,row){

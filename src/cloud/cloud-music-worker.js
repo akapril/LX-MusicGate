@@ -161,7 +161,8 @@ export default {
      db.prepare('SELECT * FROM user_tracks WHERE username=?').bind(currentUser).all()
     ])
     _savedRows=saved.results?.map(r=>({...r,refs:JSON.parse(r.refs||'{}')}))||[]
-    _baseSongs=_savedRows.map(r=>toSong(r)).concat(cs.filter(s=>!_savedRows.some(r=>r.id===s.id)))
+    const savedIds=new Set(_savedRows.map(r=>r.id))
+    _baseSongs=_savedRows.map(r=>toSong(r)).concat(cs.filter(s=>!savedIds.has(s.id)))
    }
    return _baseSongs
   }
@@ -186,11 +187,17 @@ export default {
   if(action==='getPlaylists'){
    const [charts,plRes]=await Promise.all([
     display.includeChartsInPlaylists?ensureCharts():[],
-    db.prepare('SELECT * FROM user_playlists WHERE username=? ORDER BY rowid').bind(currentUser).all()
+    // Drive the join from the list. Otherwise SQLite can rescan its JSON
+    // for every track in the user's entire collection.
+    db.prepare(`SELECT id,name,comment,shared,created,changed,
+     json_array_length(entries) AS songCount,json_extract(entries,'$[0]') AS coverArt,
+     (SELECT coalesce(sum(t.duration),0) FROM json_each(p.entries) e
+      CROSS JOIN user_tracks t WHERE t.username=p.username AND t.id=e.value) AS duration
+     FROM user_playlists p WHERE username=? ORDER BY p.rowid`).bind(currentUser).all()
    ])
    const userPls=(plRes.results||[]).map(r=>{
-    const ids=JSON.parse(r.entries||'[]')
-    return {id:r.id,name:r.name,owner:currentUser,comment:r.comment,public:!!r.shared,created:r.created,changed:r.changed,songCount:ids.length,duration:0,...(ids[0]?{coverArt:ids[0]}:{})}
+    return {id:r.id,name:r.name,owner:currentUser,comment:r.comment,public:!!r.shared,created:r.created,changed:r.changed,
+     songCount:r.songCount,duration:r.duration,...(r.coverArt?{coverArt:r.coverArt}:{})}
    })
    const chartPls=charts.map(c=>({
     id:c.id,name:c.name,owner:'system',comment:c.comment,public:true,created:c.updated,changed:c.updated,
@@ -215,8 +222,8 @@ export default {
    const row=await db.prepare('SELECT * FROM user_playlists WHERE username=? AND id=?').bind(currentUser,id).first()
    if(!row)return reply(missing)
    const ids=JSON.parse(row.entries||'[]')
-   const found=await Promise.all(ids.map(tid=>findTrack(db,currentUser,tid)))
-   const validTracks=found.filter(Boolean)
+   const found=await findTracks(db,currentUser,ids,{warm:true})
+   const validTracks=ids.map(id=>found.get(id)).filter(Boolean)
    lastListByUser.set(currentUser,validTracks)
    let dur=0
    const entry=validTracks.map(tr=>{const ps=publicSong(toSong(tr));dur+=ps.duration||0;return ps})
@@ -225,33 +232,40 @@ export default {
    }
    return reply({playlist:{id:row.id,name:row.name,owner:currentUser,comment:row.comment,public:!!row.shared,created:row.created,changed:row.changed,songCount:entry.length,duration:dur,...(entry[0]?{coverArt:entry[0].id}:{}),entry}})
   }
-  if(action==='createPlaylist'){
-   const ids=multi('songId'),nowIso=new Date().toISOString()
-   const id=get('playlistId')||'pl-'+crypto.randomUUID()
-   if(id.startsWith('chart-'))return reply({error:{code:50,message:'排行榜为只读歌单'}})
-   const saved=await db.prepare(`INSERT INTO user_playlists(id,username,name,comment,shared,created,changed,entries) VALUES(?,?,?,'',0,?,?,?)
-    ON CONFLICT(id) DO UPDATE SET name=excluded.name,changed=excluded.changed,entries=excluded.entries
-    WHERE user_playlists.username=excluded.username RETURNING id`)
-    .bind(id,currentUser,clean(get('name'))||'新建歌单',nowIso,nowIso,JSON.stringify(ids)).first()
-   if(!saved)return reply(missing)
-   for(const tid of ids){const tr=await findTrack(db,currentUser,tid);if(tr)await saveTrackIfNeeded(db,currentUser,tr)}
-   return reply({playlist:{id,name:clean(get('name'))||'新建歌单',owner:currentUser,songCount:ids.length,created:nowIso,changed:nowIso}})
-  }
-  if(action==='updatePlaylist'){
-   const id=get('playlistId')||get('id')
-   if(id.startsWith('chart-'))return reply({error:{code:50,message:'排行榜为只读歌单'}})
-   const row=await db.prepare('SELECT * FROM user_playlists WHERE username=? AND id=?').bind(currentUser,id).first()
-   if(!row)return reply(missing)
-   let entries=JSON.parse(row.entries||'[]')
-   const remove=new Set(multi('songIndexToRemove').map(Number))
-   entries=entries.filter((_,i)=>!remove.has(i))
-   for(const tid of multi('songIdToAdd')){
-    const tr=await findTrack(db,currentUser,tid);if(tr)await saveTrackIfNeeded(db,currentUser,tr)
-    entries.push(tid)
+  if(action==='createPlaylist'||action==='updatePlaylist'){
+   const create=action==='createPlaylist'
+   const existing=get('playlistId')||(create?'':get('id'))
+   const invalid={error:{code:10,message:'Invalid or missing parameter'}}
+   if(req.method==='HEAD'||(!create&&!existing))return reply(invalid)
+   if(existing.startsWith('chart-'))return reply({error:{code:50,message:'排行榜为只读歌单'}})
+   const row=existing?await db.prepare('SELECT * FROM user_playlists WHERE username=? AND id=?').bind(currentUser,existing).first():null
+   if(existing&&!row)return reply(missing)
+   const additions=multi(create?'songId':'songIdToAdd')
+   const renameOnly=create&&p.has('name')&&!p.has('songId')&&!p.has('songId[]')
+   let entries=[]
+   if(row&&(!create||renameOnly))entries=JSON.parse(row.entries)
+   if(!create){
+    const remove=multi('songIndexToRemove')
+    if(remove.some(i=>!/^\d+$/.test(i)||Number(i)>=entries.length))return reply(invalid)
+    const indices=new Set(remove.map(Number))
+    entries=entries.filter((_,i)=>!indices.has(i))
    }
-   await db.prepare('UPDATE user_playlists SET name=?,comment=?,changed=?,entries=? WHERE id=? AND username=?')
-    .bind(p.has('name')?clean(get('name')):row.name,p.has('comment')?clean(get('comment')):row.comment,new Date().toISOString(),JSON.stringify(entries),id,currentUser).run()
-   return reply({})
+   entries=entries.concat(additions)
+   if(entries.length>50000)return reply(invalid)
+   const tracks=await findTracks(db,currentUser,additions)
+   if(additions.some(id=>!tracks.has(id)))return reply(missing)
+   const id=existing||'pl-'+crypto.randomUUID()
+   const name=p.has('name')?clean(get('name'))||'新建歌单':row?.name||'新建歌单'
+   const comment=!create&&p.has('comment')?clean(get('comment')):row?.comment||''
+   const nowIso=new Date().toISOString()
+   const save=row?
+    db.prepare('UPDATE user_playlists SET name=?,comment=?,changed=?,entries=? WHERE id=? AND username=?')
+     .bind(name,comment,nowIso,JSON.stringify(entries),id,currentUser):
+    db.prepare("INSERT INTO user_playlists(id,username,name,comment,shared,created,changed,entries) VALUES(?,?,?,'',0,?,?,?)")
+     .bind(id,currentUser,name,nowIso,nowIso,JSON.stringify(entries))
+   await persistTracks(db,currentUser,tracks,save)
+   if(!create)return reply({})
+   return reply({playlist:{id,name,owner:currentUser,songCount:entries.length,created:row?.created||nowIso,changed:nowIso}})
   }
   if(action==='deletePlaylist'){
    const id=get('id')
@@ -339,7 +353,7 @@ export default {
   if(action==='getPlayQueue'||action==='getPlayQueueByIndex'){
    const state=await db.prepare('SELECT * FROM user_queue WHERE username=?').bind(currentUser).first()
    const ids=JSON.parse(state?.ids||'[]')
-   const tracks=await findTracks(db,currentUser,ids)
+   const tracks=await findTracks(db,currentUser,ids,{warm:true})
    const indexed=action.endsWith('ByIndex')
    const body=restoreQueue(currentUser,state,ids,indexed,id=>tracks.has(id)&&publicSong(toSong(tracks.get(id))))
    return reply({[indexed?'playQueueByIndex':'playQueue']:body})

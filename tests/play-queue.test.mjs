@@ -11,11 +11,16 @@ function fixture(t){
  const sql=new DatabaseSync(':memory:')
  t.after(()=>sql.close())
  sql.exec(readFileSync('cloud-schema.sql','utf8'))
+ const calls=[]
  const DB={
   prepare(query){
    const stmt=sql.prepare(query)
    function bound(...args){
-    return {bind:bound,first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)}),run:async()=>stmt.run(...args)}
+    const execute=method=>{
+     calls.push(query)
+     return stmt[method](...args)
+    }
+    return {bind:bound,first:async()=>execute('get'),all:async()=>({results:execute('all')}),run:async()=>execute('run')}
    }
    return bound()
   },
@@ -31,7 +36,7 @@ function fixture(t){
  }
  const seed=sql.prepare("INSERT INTO meta_tracks(id,source,sourceId,title,artist,duration,updatedAt) VALUES(?,'kw',?,?,'Band',180,1)")
  const add=id=>seed.run(id,id,'Song '+id)
- return {api,sql,add}
+ return {api,sql,add,calls}
 }
 
 test('Cloud persists the full queue past 50 tracks and preserves duplicate occurrences and private versions',async t=>{
@@ -103,4 +108,96 @@ for(const platform of ['Node','Cloud'])test(platform+' rejects invalid queue mut
  assert.deepEqual(empty.entry,[])
  assert.equal(empty.position,0)
  assert.equal(empty.currentIndex,undefined)
+})
+
+test('large Cloud playlists and queues read and save pages, preserving order, duplicates and personal metadata',async t=>{
+ const {api,sql,add,calls}=fixture(t)
+ const ids=Array.from({length:600},(_,i)=>'lx-list-'+i)
+ ids.forEach(add)
+ sql.exec("INSERT INTO user_tracks(username,id,source,sourceId,title,artist,added,duration) VALUES('guest','lx-list-3','kw','3','Private','Band','',33)")
+ ids.push(ids[3],ids[0])
+ const create=new URLSearchParams({name:'Long list'})
+ for(const id of ids)create.append('songId',id)
+ const {playlist}=await api('createPlaylist',create,'guest')
+ assert.equal(playlist.songCount,602)
+ assert.ok(calls.length<=16,'create statements: '+calls.length)
+ sql.exec('DELETE FROM meta_tracks')
+ const playlistId=playlist.id
+ const detail=async()=>(await api('getPlaylist',{id:playlistId},'guest')).playlist
+ calls.length=0
+ const result=await detail()
+ assert.ok(calls.length<=6,'read statements: '+calls.length)
+ assert.deepEqual(result.entry.map(r=>r.id),ids)
+ assert.equal(result.entry[600].title,'Private')
+ // No LX script is configured, so this exercises only the metadata lookup.
+ calls.length=0
+ await api('stream',{id:ids[3]},'guest')
+ assert.equal(calls.some(q=>q.includes('FROM user_tracks')),false,'the opened list should warm playback metadata')
+ const summary=(await api('getPlaylists',{},'guest')).playlists.playlist.find(p=>p.id===playlistId)
+ assert.equal(summary.duration,result.duration)
+ assert.equal(summary.coverArt,ids[0])
+ assert.equal(summary.songCount,602)
+ const update=new URLSearchParams({playlistId,songIndexToRemove:'0'})
+ const more=Array.from({length:320},(_,i)=>'lx-more-'+i)
+ more.forEach(id=>{add(id);update.append('songIdToAdd',id)})
+ calls.length=0
+ assert.equal((await api('updatePlaylist',update,'guest')).status,'ok')
+ assert.ok(calls.length<=12,'append statements: '+calls.length)
+ const appended=ids.slice(1).concat(more)
+ assert.deepEqual((await detail()).entry.map(r=>r.id),appended)
+ const save=new URLSearchParams({currentIndex:'101',position:'13579'})
+ for(const id of appended)save.append('id',id)
+ calls.length=0
+ assert.equal((await api('savePlayQueueByIndex',save,'guest')).status,'ok')
+ assert.ok(calls.length<=7,'queue save statements: '+calls.length)
+ calls.length=0
+ const queue=(await api('getPlayQueueByIndex','','guest')).playQueueByIndex
+ assert.ok(calls.length<=7,'queue read statements: '+calls.length)
+ assert.equal(queue.currentIndex,101)
+ assert.deepEqual(queue.entry.map(r=>r.id),appended)
+})
+
+test('invalid or cross-account playlist changes cannot replace entries or leave partial track imports',async t=>{
+ const {sql,api,add}=fixture(t)
+ add('good');add('fresh')
+ const {playlist:{id:playlistId}}=await api('createPlaylist',{name:'Original',songId:'good'})
+ assert.equal((await api('updatePlaylist',{playlistId,songIndexToRemove:'4'})).error?.code,10)
+ assert.equal((await api('updatePlaylist',{playlistId,songIdToAdd:'fresh'},'guest')).error?.code,70)
+ assert.equal((await api('createPlaylist',{playlistId,songId:'fresh'},'guest')).error?.code,70)
+ for(const [action,key] of [['createPlaylist','songId'],['updatePlaylist','songIdToAdd']]){
+  const params=new URLSearchParams({playlistId,name:'Wrong'})
+  params.append(key,'fresh');params.append(key,'missing')
+  assert.equal((await api(action,params)).error?.code,70)
+ }
+ assert.equal(sql.prepare("SELECT count(*) n FROM user_tracks WHERE id='fresh'").get().n,0)
+ const before=(await api('getPlaylist',{id:playlistId})).playlist
+ assert.equal(before.name,'Original')
+ await api('createPlaylist',{playlistId,name:'Renamed'})
+ const after=(await api('getPlaylist',{id:playlistId})).playlist
+ assert.equal(after.name,'Renamed')
+ assert.deepEqual(after.entry.map(r=>r.id),['good'])
+})
+
+test('Node list and queue requests format only their selected songs, even with a large unrelated library',t=>{
+ const coll=collection(':memory:')
+ t.after(()=>coll.close())
+ const songs=Array.from({length:600},(_,i)=>({source:'kw',sourceId:String(i+1),title:'Song '+i,artist:'Band',duration:12}))
+ coll.importLists([{name:'All',tracks:songs},{name:'Short',tracks:[songs[4],songs[1],songs[4]]}])
+ let formatted=0
+ const call=(action,params={})=>coll.handle(action,new URLSearchParams(params),[],'POST',null,()=>{formatted++;return null})
+ const short=call('getPlaylists').playlists.playlist.find(p=>p.name==='Short')
+ formatted=0
+ const list=call('getPlaylist',{id:short.id}).playlist
+ assert.deepEqual(list.entry.map(s=>s.title),['Song 4','Song 1','Song 4'])
+ assert.equal(formatted,2)
+ const queue=new URLSearchParams({currentIndex:'2',position:'310'})
+ for(const {id} of list.entry)queue.append('id',id)
+ formatted=0
+ assert.deepEqual(call('savePlayQueueByIndex',queue),{})
+ assert.equal(formatted,2)
+ formatted=0
+ const q=call('getPlayQueueByIndex').playQueueByIndex
+ assert.equal(formatted,2)
+ assert.equal(q.currentIndex,2)
+ assert.deepEqual(q.entry.map(s=>s.id),list.entry.map(s=>s.id))
 })
