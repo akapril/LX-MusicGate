@@ -35,6 +35,9 @@ export function createStreamResolver({getConfig,getProfile,open,history}){
   const cfg=getConfig?.()
   return cfg?.mode==='lx'&&enabledScripts(cfg).length>0
  }
+ function canResolve(source,scripts=enabledScripts(getConfig(),getProfile?.(),source)){
+  return scripts.length>0||source==='kw'&&open===openPublic&&enabledScripts(getConfig()).length>1
+ }
  function reset(){
   cache.clear()
   inflight.clear()
@@ -163,7 +166,7 @@ export function createStreamResolver({getConfig,getProfile,open,history}){
   if(!row||!available())return null
   const cfg=getConfig()
   const scripts=enabledScripts(cfg,getProfile?.(),row.source)
-  if(!scripts.length&&!(row.source==='kw'&&open===openPublic&&enabledScripts(cfg).length>1))return null
+  if(!canResolve(row.source,scripts))return null
   const key=cacheKey(row)
   const hit=cache.get(key)
   if(hit&&hit.until<=Date.now())history.record(row,Date.now(),{url:hit.url,mode:'cache',ok:false,reason:'expired'})
@@ -250,5 +253,5 @@ export function createStreamResolver({getConfig,getProfile,open,history}){
  function cacheStats(){
   return {cache:cache.size,failCache:failCache.size}
  }
- return {available,reset,resolve,warm,cacheStats}
+ return {available,canResolve,reset,resolve,warm,cacheStats}
 }

@@ -16,10 +16,16 @@ export {transcodeOggToMp3} from './stream-proxy.mjs'
 export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',open=openPublic,persist,fallbackSearch,transcodeOgg=true,ffmpegPath}={}){
  let streamMode=mode==='redirect'?'redirect':'proxy'
  const history=createHistory()
- const {available,reset,resolve,warm:preload,cacheStats}=createStreamResolver({getConfig,getProfile,open,history})
+ const {available,canResolve,reset,resolve,warm:preload,cacheStats}=createStreamResolver({getConfig,getProfile,open,history})
  const {proxyOnce,finalizeOgg}=createStreamProxy({open,transcodeOgg,ffmpegPath})
+ function playableAlternatives(row){
+  return storedFallbackTracks(row).filter(item=>canResolve(item.source))
+   .sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9)).slice(0,2)
+ }
  function warm(row){
-  if(enabled)preload(row)
+  if(!enabled||!row||!available())return
+  // Never issue a catalog search just for speculative playback.
+  preload(canResolve(row.source)?row:playableAlternatives(row)[0])
  }
  function diagnostics(){
   return {circuit:getHostCircuit(),logs:history.read(),cache:cacheStats()}
@@ -39,22 +45,19 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   return state()
  }
 
- async function findFallbackRows(row){
-  const items=storedFallbackTracks(row)
-  if(items.length){
-   items.sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9))
-   return items.slice(0,2)
-  }
-  if(!fallbackSearch||!row?.title)return []
+ async function findFallbackRows(row,items){
+  if(items.length)return items
+  if(!fallbackSearch||!row?.title||!row.artist)return []
   try{
    const cfg=getConfig?.()
    const declared=enabledScripts(cfg,getProfile?.()).flatMap(s=>Object.keys(s.profile?.sources||{}))
    const pool=cfg?.providers||[...new Set(['kw','tx','kg',...declared])]
-   const others=pool.filter(s=>validPlatform(s)&&s!==row.source)
+   const others=pool.filter(s=>validPlatform(s)&&s!==row.source&&canResolve(s))
+   if(!others.length)return []
    const q=(stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist||'')
    const list=await fallbackSearch(q.trim(),others)
    if(!Array.isArray(list))return []
-   const matches=list.filter(item=>validPlatform(item?.source)&&item.sourceId&&matchesFallbackTrack(row,item))
+   const matches=list.filter(item=>others.includes(item?.source)&&item.sourceId&&matchesFallbackTrack(row,item))
    // Prefer kw first because it resolves fastest and most reliably.
    matches.sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9))
    return matches.slice(0,2)
@@ -94,8 +97,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
 
  async function stream(req,row,{canRedirect=false}={}){
   if(!enabled||!available()||!row)return null
-  // For slower/flakier non-kw platforms, hedge with an exact cross-platform kw
-  // match after 1.8s so playback starts fast instead of waiting on a 9.5s timeout.
+  const stored=playableAlternatives(row)
   const skipPrimary=!enabledScripts(getConfig(),getProfile?.(),row.source).length
   const hedgeFallback=!skipPrimary&&row.source!=='kw'&&!!fallbackSearch
   if(!hedgeFallback){
@@ -104,7 +106,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
    if(primary instanceof Response)return primary
    if(primary?.deferredOgg)deferredOgg=primary
    if(req.signal?.aborted){deferredOgg?.res?.destroy?.();return new Response(null,{status:499,headers:privateHeaders})}
-   const alternatives=await findFallbackRows(row)
+   const alternatives=await findFallbackRows(row,stored)
    for(const alt of alternatives){
     if(req.signal?.aborted){deferredOgg?.res?.destroy?.();return new Response(null,{status:499,headers:privateHeaders})}
     const res=await tryPlayRow(req,alt,{canRedirect,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:!deferredOgg})
@@ -141,7 +143,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
     clearTimeout(hedgeTimer)
     ;(async()=>{
      try{
-      const alternatives=await findFallbackRows(row)
+      const alternatives=await findFallbackRows(row,stored)
       for(const alt of alternatives){
        if(settled||req.signal?.aborted)break
        const res=await tryPlayRow(req,alt,{canRedirect,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:false})
@@ -157,7 +159,9 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
      }
     })()
    }
-   hedgeTimer=setTimeout(startFallback,open===openPublic?0:400)
+   // Race known recordings immediately. Give fast primaries a head start before searching.
+   // A definitive failure still calls startFallback directly.
+   hedgeTimer=setTimeout(startFallback,stored.length?0:400)
    tryPlayRow(req,row,{canRedirect,sourceLabel:'lx-stream',deferOgg:true}).then(result=>{
     primaryDone=true
     if(settled){

@@ -487,7 +487,23 @@ test('Ogg prefers non-Ogg cross-platform source first, then falls back to ffmpeg
  assert.equal(r3.headers.get('x-lx-source'),'lx-stream')
 })
 
-test('tx stream hedges slow upstream with kw fallback after 1.8s',async()=>{
+test('a fast primary redirect finishes without starting a remote fallback search',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ let searches=0
+ const script='lx.on("request",async()=>"https://cdn.example.com/primary.mp3");lx.send("inited",{status:true,sources:{tx:{actions:["musicUrl"],qualitys:["128k"]}}})'
+ const stream=createLXStream({
+  enabled:true,mode:'redirect',getConfig:()=>({mode:'lx',script,quality:'128k'}),
+  getProfile:()=>({sources:{tx:['128k'],kw:['128k']}}),
+  fallbackSearch:async()=>{searches++;return []}
+ })
+ const response=stream.stream(new Request('http://localhost/rest/stream'),warmRow('1'),{canRedirect:true})
+ t.mock.timers.tick(1)
+ assert.equal((await response).status,302)
+ t.mock.timers.tick(1000)
+ assert.equal(searches,0)
+})
+
+test('tx stream hedges a slow upstream with kw before the primary times out',async()=>{
  const script=`
  lx.on(lx.EVENT_NAMES.request, ({source}) => new Promise((resolve, reject) => {
    lx.request('https://r.example.com/' + source, {method:'GET'}, (e, r, b) => {
@@ -563,13 +579,35 @@ test('diagnostics cap history, omit credentials, probe audio and clear both cach
  assert.deepEqual(stream.diagnostics().circuit,[])
 })
 
+test('prewarm an exact stored alternative when the primary provider is unavailable',async()=>{
+ const calls=[]
+ const stream=createLXStream({
+  enabled:true,mode:'redirect',getConfig:()=>({mode:'lx',script:demoScript,quality:'128k'}),
+  getProfile:()=>({sources:{kw:['128k']}}),
+  fallbackSearch:async()=>{calls.push('search');return []},
+  open:async url=>{
+   const id=new URL(url).searchParams.get('id')
+   calls.push(id)
+   return resolvedAudio(id)
+  }
+ })
+ const row={source:'wy',sourceId:'9',title:'歌',artist:'甲'}
+ const alt={...row,source:'kw',sourceId:'10'}
+ const track={...row,alts:[{...alt,sourceId:'11',title:'歌 (Live)'},alt]}
+ stream.warm(track)
+ const response=await stream.stream(new Request('http://localhost/rest/stream'),track,{canRedirect:true})
+ assert.equal(response.headers.get('location'),'https://cdn.example.com/10.mp3')
+ assert.deepEqual(calls,['10'])
+ assert.deepEqual(stream.diagnostics().logs.map(log=>log.source),['kw','kw'])
+})
+
 test('NetEase playback with a Kuwo-only profile resolves an exact match on demand',async()=>{
  const queries=[],requests=[]
  const stream=createLXStream({
   enabled:true,getConfig:()=>({mode:'lx',script:demoScript,quality:'128k'}),
   getProfile:()=>({sources:{kw:['128k']}}),
   fallbackSearch:async(q,sources)=>{
-   queries.push([q,sources[0]])
+   queries.push([q,sources])
    return ['乙','甲'].map((artist,i)=>({source:'kw',sourceId:String(i+1),title:'歌',artist,refs:{rid:String(i+1)}}))
   },
   open:async url=>{
@@ -579,8 +617,11 @@ test('NetEase playback with a Kuwo-only profile resolves an exact match on deman
   }
  })
  assert(stream.supports('wy'))
- const res=await stream.stream(new Request('http://localhost/rest/stream.view'),{source:'wy',sourceId:'9',title:'歌',artist:'甲',refs:{wyId:'9'}})
- assert.deepEqual(queries,[['歌 甲','kw']])
+ const row={source:'wy',sourceId:'9',title:'歌',artist:'甲',refs:{wyId:'9'}}
+ const res=await stream.stream(new Request('http://localhost/rest/stream.view'),{
+  ...row,alts:[{...row,source:'tx',sourceId:'10'}]
+ })
+ assert.deepEqual(queries,[['歌 甲',['kw']]])
  assert.equal(requests[0],'https://resolver.example.com/api?source=kw&id=2')
  assert.equal(res.headers.get('x-lx-source'),'lx-stream-fallback-kw')
  await res.arrayBuffer()
