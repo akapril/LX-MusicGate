@@ -23,7 +23,7 @@ function isKuwoUrlExpired(rawUrl,maxAgeSec=6600){
  }catch{return false}
 }
 
-let scriptCache={val:null,until:0}
+let scriptCache={}
 let circuitHydratedAt=0
 const memUrlCache=new Map()
 export async function ensureCircuitHydrated(db,ctx){
@@ -44,17 +44,31 @@ export async function ensureCircuitHydrated(db,ctx){
 }
 
 export async function getActiveScript(db,fresh=false){
- if(!fresh&&scriptCache.db===db&&scriptCache.until>Date.now()&&scriptCache.val)return scriptCache.val
+ if(!fresh&&scriptCache.db===db){
+  if(scriptCache.pending)return scriptCache.pending
+  if(scriptCache.until>Date.now()&&scriptCache.val)return scriptCache.val
+ }
+ // A refresh or cache clear replaces the slot before old reads can populate it.
+ const slot={db,pending:readScript(db)}
+ scriptCache=slot
+ try{
+  slot.val=await slot.pending
+  slot.until=Date.now()+60*1000
+  return slot.val
+ }finally{delete slot.pending}
+}
+
+async function readScript(db){
  const {results}=await db.prepare("SELECT * FROM lx_scripts WHERE id IN ('active','scripts')").all()
  const row=results.find(r=>r.id==='active')
  const saved=results.find(r=>r.id==='scripts')
  const parsed=row?{...row,profile:row.profile?JSON.parse(row.profile):null}:null
  if(parsed&&saved)parsed.scripts=scriptList({scripts:JSON.parse(saved.script)})
- scriptCache={db,val:parsed,until:Date.now()+60*1000}
  return parsed
 }
 
 const inflightResolve=new Map()
+const inflightUrlReads=new Map()
 const failCache=new Map()
 export const history=createHistory()
 let cacheGeneration=0
@@ -62,7 +76,8 @@ let cacheGeneration=0
 export function clearPlaybackCache(){
  cacheGeneration++
  inflightResolve.clear()
- scriptCache={val:null,until:0}
+ inflightUrlReads.clear()
+ scriptCache={}
  memUrlCache.clear()
  failCache.clear()
 }
@@ -87,8 +102,34 @@ export async function evictTrackUrl(db,row){
  const cfg=await getActiveScript(db)
  if(!cfg)return
  const key=cacheKeyFor(cfg,row)
+ inflightUrlReads.delete(key)
  memUrlCache.delete(key)
  await db.prepare('DELETE FROM track_cache WHERE key=?').bind(key).run()
+}
+
+function cacheUrl(key,url,until){
+ failCache.delete(key)
+ memUrlCache.set(key,{url,until})
+ if(memUrlCache.size>500)memUrlCache.delete(memUrlCache.keys().next().value)
+}
+
+// Keep D1 reads separate so a forced refresh can skip them and still share a resolver.
+function readTrackUrl(db,key,row,memHit){
+ const pending=inflightUrlReads.get(key)
+ if(pending&&pending.db===db)return pending.promise
+ const slot={db}
+ slot.promise=db.prepare('SELECT url,expiresAt FROM track_cache WHERE key=?').bind(key).first()
+  .then(cached=>{
+   if(!cached||inflightUrlReads.get(key)!==slot)return null
+   if(cached.expiresAt>Date.now()&&!isKuwoUrlExpired(cached.url)&&!isOggUrl(cached.url)){
+    cacheUrl(key,cached.url,cached.expiresAt)
+    return {url:cached.url,src:'lx-cache'}
+   }
+   if(!memHit)history.record(row,Date.now(),{url:cached.url,mode:'lx-cache',ok:false,reason:isOggUrl(cached.url)?'ogg':'expired'})
+  })
+  .finally(()=>{if(inflightUrlReads.get(key)===slot)inflightUrlReads.delete(key)})
+ inflightUrlReads.set(key,slot)
+ return slot.promise
 }
 
 export async function resolveWithFallback(db,row,ctx,options={}){
@@ -107,6 +148,7 @@ export async function resolveWithFallback(db,row,ctx,options={}){
 async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
  const generation=cacheGeneration
  const [cfg]=await Promise.all([getActiveScript(db),ensureCircuitHydrated(db,ctx)])
+ if(generation!==cacheGeneration)return {url:null,reason:'skipped'}
  if(!cfg?.script)return {url:null,reason:'unavailable'}
  const quality=cfg?.quality||'auto'
  const cacheKey=cacheKeyFor(cfg,row)
@@ -116,25 +158,27 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
   history.record(row,Date.now(),{url:memHit.url,mode:'lx-mem',ok:false,reason:isOggUrl(memHit.url)?'ogg':'expired'})
   memUrlCache.delete(cacheKey)
  }
- const cached=!bypassCache&&await db.prepare('SELECT url,expiresAt FROM track_cache WHERE key=?').bind(cacheKey).first()
- if(cached&&cached.expiresAt>Date.now()&&!isKuwoUrlExpired(cached.url)&&!isOggUrl(cached.url)){
-  memUrlCache.set(cacheKey,{url:cached.url,until:cached.expiresAt})
-  if(memUrlCache.size>500)memUrlCache.delete(memUrlCache.keys().next().value)
-  return {url:cached.url,src:'lx-cache'}
+ if(inflightResolve.has(cacheKey))return inflightResolve.get(cacheKey)
+ if(!bypassCache){
+  if(prewarm&&(inflightResolve.size||inflightUrlReads.size&&!inflightUrlReads.has(cacheKey)))return {url:null,reason:'skipped'}
+  const cached=await readTrackUrl(db,cacheKey,row,memHit)
+  if(generation!==cacheGeneration)return {url:null,reason:'skipped'}
+  if(cached)return cached
+  // A refresh may have completed while D1 was returning an older snapshot.
+  const newer=memUrlCache.get(cacheKey)
+  if(newer&&newer.until>Date.now())return {url:newer.url,src:'lx-mem'}
+  const failed=failCache.get(cacheKey)
+  if(failed&&failed.until>Date.now())return {url:null,src:'fail-cache',reason:failed.reason||'unavailable'}
  }
- if(cached&&!memHit)history.record(row,Date.now(),{url:cached.url,mode:'lx-cache',ok:false,reason:isOggUrl(cached.url)?'ogg':'expired'})
- const failed=!bypassCache&&failCache.get(cacheKey)
- if(failed&&failed.until>Date.now())return {url:null,src:'fail-cache',reason:failed.reason||'unavailable'}
  if(inflightResolve.has(cacheKey))return inflightResolve.get(cacheKey)
  // Never let background prewarm compete with an active user request or storm upstream APIs.
  if(prewarm&&inflightResolve.size>=1)return {url:null,reason:'skipped'}
 
  const saveCache=(url,q)=>{
   if(generation!==cacheGeneration||isKuwoUrlExpired(url)||isOggUrl(url))return
-  failCache.delete(cacheKey)
   const exp=Date.now()+15*60*1000
-  memUrlCache.set(cacheKey,{url,until:exp})
-  if(memUrlCache.size>500)memUrlCache.delete(memUrlCache.keys().next().value)
+  inflightUrlReads.delete(cacheKey)
+  cacheUrl(cacheKey,url,exp)
   const p=db.prepare('INSERT OR REPLACE INTO track_cache(key,url,quality,expiresAt) VALUES(?,?,?,?)').bind(cacheKey,url,q||'',exp).run().catch(()=>{})
   if(ctx?.waitUntil)ctx.waitUntil(p)
   else return p

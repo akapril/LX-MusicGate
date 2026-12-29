@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
 import {loadWorker} from '../scripts/load-worker.mjs'
-import {findTrack,rememberTracks,saveTrackIfNeeded,clearTrackCache,trackCacheSize} from '../src/cloud/track-store.js'
+import {findTrack,rememberTracks,saveTrackIfNeeded,clearTrackCache,evictUserTrack,trackCacheSize} from '../src/cloud/track-store.js'
 import {fetchCoverUrl,clearCoverCache} from '../src/cloud/extras.js'
 
 const {default:worker}=await loadWorker('src/cloud/cloud-music-worker.js')
+const {resolveWithFallback,clearPlaybackCache,playbackCacheStats}=await loadWorker('src/cloud/playback.js')
+const script='lx.on("request",async()=>"https://example.org/current.mp3")'
 function database(t){
  const sql=new DatabaseSync(':memory:')
  t.after(()=>sql.close())
@@ -33,6 +35,127 @@ function database(t){
  })
  return {sql,DB,request,api,save}
 }
+
+test('simultaneous streams share cold D1 reads and warm playback needs none',async t=>{
+ const {sql,DB,request,save}=database(t)
+ sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('active',?,'burst')").run(script)
+ const id='lx-burst'
+ save('lx',id,'50','并发播放')
+ const queries=t.mock.method(DB,'prepare').mock
+ const burst=()=>Promise.all(Array.from({length:8},()=>request('lx','stream',{id})))
+ const pending=burst()
+ const initial=queries.calls.map(c=>c.arguments[0])
+ const cold=await pending
+ assert.ok(cold.every(r=>r.status===302&&r.headers.get('Location')==='https://example.org/current.mp3'))
+ // A cold start can read the host circuit alongside the track and active script.
+ assert.ok(initial.some(q=>q.includes('key GLOB')), 'circuit read must not wait for metadata')
+ const reads=queries.calls.map(c=>c.arguments[0]).filter(q=>q.startsWith('SELECT'))
+ for(const table of ['FROM user_tracks','FROM lx_scripts','FROM track_cache WHERE key=?']){
+  assert.equal(reads.filter(q=>q.includes(table)).length,1,table)
+ }
+ assert.ok(reads.length<=4)
+ queries.resetCalls()
+ const warm=await burst()
+ assert.ok(warm.every(r=>r.headers.get('X-LX-Source')==='lx-mem-302'))
+ assert.equal(queries.callCount(),0)
+})
+
+test('overlapping lookups share only a matching database, user and track',async t=>{
+ clearTrackCache()
+ t.after(clearTrackCache)
+ const a=database(t),b=database(t),id='lx-same-id'
+ a.save('lx',id,'10','甲')
+ a.save('guest',id,'11','乙')
+ b.save('lx',id,'12','丙')
+ const queries=t.mock.method(a.DB,'prepare').mock
+ const songs=await Promise.all([findTrack(a.DB,'lx',id),findTrack(a.DB,'lx',id),findTrack(a.DB,'guest',id),findTrack(b.DB,'lx',id)])
+ assert.deepEqual(songs.map(s=>s.sourceId),['10','10','11','12'])
+ assert.equal(queries.callCount(),2)
+ assert.equal((await findTrack(a.DB,'lx',id)).sourceId,'10')
+ assert.equal((await findTrack(b.DB,'lx',id)).sourceId,'12')
+})
+
+test('invalidating a pending track lookup prevents a stale snapshot from refilling the cache',async t=>{
+ const {DB,sql,save}=database(t)
+ t.after(clearTrackCache)
+ const id='lx-invalidate'
+ save('guest',id,'31','旧版本')
+ for(const invalidate of [evictUserTrack,clearTrackCache]){
+  clearTrackCache()
+  const old=findTrack(DB,'guest',id)
+  invalidate('guest',id)
+  sql.exec("UPDATE user_tracks SET title=title||'+'")
+  const previous=await old
+  assert.equal((await findTrack(DB,'guest',id)).title,previous.title+'+')
+ }
+})
+
+function pendingUrlRead(t){
+ const {DB,sql}=database(t)
+ clearPlaybackCache()
+ t.after(clearPlaybackCache)
+ sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('active',?,'pending')").run(script)
+ const started=Promise.withResolvers(),release=Promise.withResolvers()
+ const prepare=DB.prepare.bind(DB)
+ let reads=0
+ t.mock.method(DB,'prepare',query=>{
+  if(query.startsWith('SELECT url,')&&++reads===1){
+   return {bind(){return this},first(){started.resolve();return release.promise}}
+  }
+  return prepare(query)
+ })
+ const resolve=(sourceId,options)=>resolveWithFallback(DB,{source:'kw',sourceId,title:'测试',artist:'甲'},null,options)
+ const finish=()=>release.resolve({url:'https://example.org/old.mp3',expiresAt:Date.now()+60000})
+ t.after(finish)
+ return {resolve,started:started.promise,finish,reads:()=>reads}
+}
+
+test('a busy prewarm skips D1 and a forced refresh bypasses a pending URL lookup',async t=>{
+ const {resolve,started,finish,reads}=pendingUrlRead(t)
+ const pending=resolve('1')
+ await started
+ const background=await resolve('2',{prewarm:true})
+ const fresh=await resolve('1',{bypassCache:true})
+ finish()
+ await pending
+ assert.equal(background.reason,'skipped')
+ assert.equal(reads(),1)
+ assert.equal(fresh.url,'https://example.org/current.mp3')
+ assert.equal((await resolve('1')).url,fresh.url)
+})
+
+test('an old D1 response cannot refill playback memory after a cache clear',async t=>{
+ const {resolve,started,finish}=pendingUrlRead(t)
+ const pending=resolve('3')
+ await started
+ clearPlaybackCache()
+ finish()
+ await pending
+ assert.equal(playbackCacheStats().memUrlCache,0)
+})
+
+test('a D1 hit from a different Worker supersedes a local failure for all waiters',async t=>{
+ const {sql,DB}=database(t)
+ clearPlaybackCache()
+ t.after(clearPlaybackCache)
+ sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('active',?,'failed')").run('lx.on("request",async()=>"")')
+ const keys=[],prepare=DB.prepare.bind(DB)
+ t.mock.method(DB,'prepare',query=>{
+  const stmt=prepare(query)
+  if(!query.startsWith('SELECT url,'))return stmt
+  return {bind(key){keys.push(key);return stmt.bind(key)}}
+ })
+ const resolve=()=>resolveWithFallback(DB,{source:'kw',sourceId:'7',title:'测试',artist:'甲'})
+ assert.equal((await resolve()).url,null)
+ assert.equal(playbackCacheStats().failCache,1)
+ const url='https://example.org/recovered.mp3'
+ sql.prepare('INSERT INTO track_cache VALUES(?,?,?,?)').run(keys[0],url,'128k',Date.now()+60000)
+ const hits=await Promise.all(Array.from({length:8},resolve))
+ assert.equal(keys.length,2)
+ assert.ok(hits.every(r=>r.url===url&&r.src==='lx-cache'))
+ assert.equal(playbackCacheStats().failCache,0)
+ assert.equal((await resolve()).src,'lx-mem')
+})
 
 test('a private track warmed by its owner is absent from other users’ queries and library writes',async t=>{
  const {api,save,sql}=database(t)

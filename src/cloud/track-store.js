@@ -4,27 +4,30 @@ import {searchAll} from './search.js'
 
 const maxTracks=1000
 const memTracks=new Map()
-const sharedHits=new Set()
+const sharedHits=new Map()
+const pendingTracks=new Map()
 const lastPlayedByUser=new Map()
 const trackKey=(username,id)=>JSON.stringify([username||'',id])
 
 // Only shared provider and chart rows have an empty owner.
-function cacheTrack(row){
+function cacheTrack(row,db){
  const key=trackKey(row.username,row.id)
  memTracks.delete(key)
- memTracks.set(key,row)
+ memTracks.set(key,{row,db})
  if(memTracks.size>maxTracks)memTracks.delete(memTracks.keys().next().value)
  return row
 }
 
 export function evictUserTrack(username,id){
  const key=trackKey(username,id)
+ pendingTracks.delete(key)
  memTracks.delete(key)
  sharedHits.delete(key)
  if(lastPlayedByUser.get(username)?.row.id===id)lastPlayedByUser.delete(username)
 }
 
 export function clearTrackCache(){
+ pendingTracks.clear()
  memTracks.clear()
  sharedHits.clear()
  lastPlayedByUser.clear()
@@ -37,7 +40,7 @@ export async function rememberTracks(rows,db){
  const valid=[]
  for(const r of rows){
   if(!r?.id||r.username)continue
-  valid.push(cacheTrack(r))
+  valid.push(cacheTrack(r,db))
  }
  if(db&&valid.length){
   const nowMs=Date.now()
@@ -66,28 +69,45 @@ export async function findTrack(db,username,id){
  if(!id)return null
  const key=trackKey(username,id)
  const own=memTracks.get(key)
- if(own)return own
- const shared=memTracks.get(trackKey('',id))
- if(shared&&sharedHits.has(key))return shared
+ if(own&&own.db===db)return own.row
+ const catalog=memTracks.get(trackKey('',id))
+ const shared=!catalog?.db||catalog.db===db?catalog?.row:null
+ if(shared&&sharedHits.get(key)===db)return shared
+ // Eviction detaches the whole batch, including any outstanding reads.
+ const batch=pendingTracks.get(key)||new Map()
+ if(batch.has(db))return batch.get(db)
+ pendingTracks.set(key,batch)
+ const current=()=>pendingTracks.get(key)===batch
+ const read=loadTrack(db,username,id,shared,current).finally(()=>{
+  batch.delete(db)
+  if(!batch.size&&current())pendingTracks.delete(key)
+ })
+ batch.set(db,read)
+ return read
+}
+
+async function loadTrack(db,username,id,shared,current){
+ const cache=row=>current()?cacheTrack(row,db):row
  const saved=await db.prepare('SELECT * FROM user_tracks WHERE username=? AND id=?').bind(username,id).first()
- if(saved)return cacheTrack(readTrack({...saved,username}))
+ if(saved)return cache(readTrack({...saved,username}))
  // Remember only that this user fell back to the catalog, never a stale copy of it.
  const useShared=row=>{
-  sharedHits.add(key)
-  if(sharedHits.size>maxTracks)sharedHits.delete(sharedHits.values().next().value)
+  if(!current())return row
+  sharedHits.set(trackKey(username,id),db)
+  if(sharedHits.size>maxTracks)sharedHits.delete(sharedHits.keys().next().value)
   return row
  }
  if(shared)return useShared(shared)
  for(const c of cachedCharts()){
   const t=c.tracks.find(x=>x.id===id)
-  if(t)return useShared(cacheTrack(t))
+  if(t)return useShared(cache(t))
  }
  const meta=await db.prepare('SELECT * FROM meta_tracks WHERE id=?').bind(id).first().catch(()=>null)
- if(meta)return useShared(cacheTrack(readTrack(meta)))
+ if(meta)return useShared(cache(readTrack(meta)))
  const charts=await loadCharts(db)
  for(const c of charts){
   const t=c.tracks.find(x=>x.id===id)
-  if(t)return useShared(cacheTrack(t))
+  if(t)return useShared(cache(t))
  }
  return null
 }
@@ -130,7 +150,7 @@ export async function findTrackByMeta(rawArtist,rawTitle,username=''){
  }
  const recent=username?lastPlayedByUser.get(username):null
  if(recent&&Date.now()-recent.at<180000&&score(recent.row)>=12)return recent.row
- let match=pick(memTracks.values())
+ let match=pick(Array.from(memTracks.values(),entry=>entry.row))
  if(!match){
   for(const c of cachedCharts()){match=pick(c.tracks||[]);if(match)break}
  }

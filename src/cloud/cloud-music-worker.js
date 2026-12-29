@@ -16,7 +16,7 @@ import {findTrack,findTrackByMeta,rememberTracks,rememberPlayback,saveTrackIfNee
 import {searchAll} from './search.js'
 import {fetchCoverUrl,fetchLyrics,parseStructured} from './extras.js'
 import {preferences,loadPool,refreshPool,refreshChartsInD1,loadCharts,cachedCharts} from './discovery.js'
-import {history,getActiveScript,resolveWithFallback,hasRecentFailure,evictTrackUrl} from './playback.js'
+import {history,getActiveScript,ensureCircuitHydrated,resolveWithFallback,hasRecentFailure,evictTrackUrl} from './playback.js'
 
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 
@@ -374,7 +374,9 @@ export default {
    return reply(lrc?{lyrics:{artist:reqArtist||tr.artist,title:reqTitle||tr.title,value:normalizeLrc(lrc)}}:{lyrics:{}})
   }
   if(action==='stream'||action==='download'){
-   const [tr,cfg]=await Promise.all([findTrack(db,currentUser,get('id')),getActiveScript(db)])
+   const [tr,cfg]=await Promise.all([
+    findTrack(db,currentUser,get('id')),getActiveScript(db),ensureCircuitHydrated(db,ctx)
+   ])
    if(!tr)return reply(missing,{'X-LX-Reason':'not-found'},404)
    rememberPlayback(currentUser,tr)
    const resolved=await resolveWithFallback(db,tr,ctx)
