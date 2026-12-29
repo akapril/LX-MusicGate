@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {randomBytes} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
+import {ffmpeg} from '../src/shared/ffmpeg.mjs'
 import assert from 'node:assert/strict'
 import {library} from '../src/library/local-library.mjs'
 import {collection} from '../src/library/collection.mjs'
@@ -27,7 +28,7 @@ async function api(action,params={}){
 }
 try{
  const stem=join(dir,'test')
- const make=(...a)=>execFileSync('/opt/homebrew/bin/ffmpeg',['-v','error','-nostdin','-f','lavfi','-i',...a],{timeout:5000})
+ const make=(...a)=>execFileSync(ffmpeg,['-v','error','-nostdin','-f','lavfi','-i',...a],{timeout:5000})
  make('anullsrc=r=8000:cl=mono','-t','1','-metadata','genre=Test','-metadata','artist=Artist','-metadata','title=Sound',stem+'.mp3')
  make('color=blue:size=40x20','-frames:v','1',stem+'.png')
  await writeFile(stem+'.lrc','[00:00.20]A & B')

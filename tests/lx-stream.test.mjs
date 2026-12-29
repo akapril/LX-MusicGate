@@ -1,4 +1,5 @@
 import {loadWorker} from '../scripts/load-worker.mjs'
+import {ffmpeg} from '../src/shared/ffmpeg.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Readable} from 'node:stream'
@@ -321,7 +322,7 @@ test('stream falls back to an exact match on another platform when the selected 
 
 test('Ogg prefers non-Ogg cross-platform source first, then falls back to ffmpeg MP3 transcode',async()=>{
  const {execFileSync}=await import('node:child_process')
- const oggBytes=execFileSync('/opt/homebrew/bin/ffmpeg',[
+ const oggBytes=execFileSync(ffmpeg,[
   '-nostdin','-v','error','-f','lavfi','-i','anullsrc=r=44100:cl=stereo','-t','0.4',
   '-c:a','vorbis','-strict','-2','-f','ogg','pipe:1'
  ])

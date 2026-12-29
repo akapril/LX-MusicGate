@@ -53,6 +53,8 @@ Node.js 和 Docker 版的设置页使用与 Subsonic 客户端相同的用户名
 
 ### Node.js（Node 22+）
 
+本地曲库扫描、封面提取、Ogg 转码及相关测试需要 FFmpeg。请将 `ffmpeg` 和 `ffprobe` 加入 `PATH`。Docker 镜像已包含这两个工具。
+
 从旧版升级时，请将单文件 `esbuild` 命令替换为 `npm run build`。部署时将 `dist/private.mjs` 和 `dist/lx-runtime.mjs` 放在同一目录，后者用于独立执行 LX 脚本。
 
 ```bash

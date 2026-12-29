@@ -17,6 +17,12 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      - name: Ensure FFmpeg is available for playback tests
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
       - name: Run core tests
         run: npm run test:core
       - name: Check server and isolated LX worker

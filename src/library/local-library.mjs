@@ -1,4 +1,5 @@
 import {readExtra,hasCover} from './extras.mjs'
+import {ffprobe} from '../shared/ffmpeg.mjs'
 import {fileKey} from './lx-sources.mjs'
 import {constants} from 'node:fs'
 import {open,opendir,realpath,stat} from 'node:fs/promises'
@@ -27,7 +28,7 @@ async function* walk(dir){
 
 async function describe(path,st){
   const suffix=extname(path).slice(1).toLowerCase()
-  const {stdout}=await probe('/opt/homebrew/bin/ffprobe',[
+  const {stdout}=await probe(ffprobe,[
     '-loglevel','error','-protocol_whitelist','file','-format_whitelist','mp3,mov,mp4,m4a,3gp,3g2,mj2,flac,ogg,aac,wav',
     '-show_entries','stream=codec_type:stream_disposition=attached_pic:format=duration,bit_rate:format_tags=title,artist,album,track,disc,date,genre','-of','json',path
   ],{timeout:12000,maxBuffer:65536})

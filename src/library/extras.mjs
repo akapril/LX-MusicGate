@@ -4,6 +4,7 @@ import {constants} from 'node:fs'
 import {open,realpath,stat} from 'node:fs/promises'
 import {basename,dirname,extname,isAbsolute,join,normalize} from 'node:path'
 import {spawn} from 'node:child_process'
+import {ffmpeg} from '../shared/ffmpeg.mjs'
 
 const maxText=256*1024,maxImage=12*1024*1024,maxAudio=2*1024**3
 const formats='mp3,mov,mp4,m4a,3gp,3g2,mj2,flac,ogg,aac,wav'
@@ -100,7 +101,7 @@ async function image(fd,demuxer,size,deadline){
   const timeout=Math.min(2400,deadline-Date.now())
   if(timeout<1)return null
   return await new Promise(resolve=>{
-   const child=spawn('/opt/homebrew/bin/ffmpeg',args,{
+   const child=spawn(ffmpeg,args,{
     stdio:[fd.fd,'pipe','ignore'],timeout,killSignal:'SIGKILL',env:{LC_ALL:'C'}
    })
    let length=0

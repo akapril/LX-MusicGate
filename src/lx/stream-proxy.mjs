@@ -1,14 +1,14 @@
 import {spawn} from 'node:child_process'
+import {ffmpeg} from '../shared/ffmpeg.mjs'
 import {followPublic,maxRedirects,isAudioMime,isHtmlLike,isOggStream,pickAudioContentType} from './stream-http.mjs'
 
-const defaultFfmpeg='/opt/homebrew/bin/ffmpeg'
 let activeTranscodes=0
 const maxTranscodes=4
 export const privateHeaders={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}
 
 // Pipe already-fetched Ogg bytes through local ffmpeg into streaming MP3.
 // Never pass a URL to ffmpeg; kill the subprocess immediately on client cancel.
-export function transcodeOggToMp3(upstreamRes,firstBuf,{ffmpegPath=defaultFfmpeg,signal,sourceLabel='lx-stream-transcode',iter}={}){
+export function transcodeOggToMp3(upstreamRes,firstBuf,{ffmpegPath=ffmpeg,signal,sourceLabel='lx-stream-transcode',iter}={}){
  if(activeTranscodes>=maxTranscodes){
   upstreamRes?.destroy?.()
   return null

@@ -4,10 +4,11 @@ import {mkdtemp,realpath,rm,writeFile,unlink,symlink,link,mkdir} from 'node:fs/p
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {execFileSync} from 'node:child_process'
+import {ffmpeg} from '../src/shared/ffmpeg.mjs'
 import {hasCover,readExtra} from '../src/library/extras.mjs'
 
 function encode(...args){
- return execFileSync('/opt/homebrew/bin/ffmpeg',['-nostdin','-v','error',...args],{timeout:5000})
+ return execFileSync(ffmpeg,['-nostdin','-v','error',...args],{timeout:5000})
 }
 async function fixture(t){
  const root=await mkdtemp(join(await realpath(tmpdir()),'lx-test-extras-'))
