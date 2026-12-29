@@ -166,6 +166,7 @@ export function createLXCharts({open=openPublic,primeCover,limit=100}={}){
   isChart:id=>chartIds.has(id),
   getChart,
   listCharts,
+  cachedCharts:enabledCharts=>enabledCharts.map(id=>cache.get(id)?.value).filter(Boolean),
   refreshAll:()=>listCharts({force:true}),
   get lastRefreshedAt(){return lastRefreshedAt},
   findTrack:id=>tracksById.get(id)||null,

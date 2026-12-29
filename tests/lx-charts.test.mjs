@@ -32,6 +32,8 @@ test('createLXCharts parses Kuwo and QQ toplists, primes covers and caches resul
  const list=await charts.listCharts({enabledCharts:[...charts.ids].slice(0,8)})
  assert.equal(list.length,8)
  const firstCalls=calls
+ assert.deepEqual(charts.cachedCharts(['chart-kw-hot','chart-wy-hot']).map(c=>c.id),['chart-kw-hot'])
+ assert.equal(calls,firstCalls)
  assert.equal((await charts.listCharts({enabledCharts:list.map(c=>c.id)})).length,8)
  assert.equal(calls,firstCalls)
  const kwHot=list.find(c=>c.id==='chart-kw-hot')
@@ -46,6 +48,65 @@ test('createLXCharts parses Kuwo and QQ toplists, primes covers and caches resul
  const before=calls
  assert.deepEqual((await charts.listCharts({force:true,enabledCharts:['chart-kw-hot']})).map(c=>c.id),['chart-kw-hot'])
  assert.equal(calls,before+1)
+})
+
+test('stream starts before prefetch, uses each personal queue and skips chart and local matching work',async t=>{
+ const {default:worker}=await loadWorker()
+ const events=[],stores={},lists={}
+ for(const username of ['lx','guest']){
+  const db=stores[username]=collection(':memory:',{username})
+  t.after(()=>db.close())
+  const tracks=['1',username==='lx'?'2':'3','4'].map(sourceId=>({
+   source:'kw',sourceId,title:'Song '+sourceId,artist:'A',refs:{rid:sourceId}
+  }))
+  db.importLists([{name:'Queue',tracks}])
+  lists[username]=db.handle('getPlaylists',new URLSearchParams(),[],'GET').playlists.playlist[0].id
+  db.resolve=()=>{events.push('local');return null}
+ }
+ const panel={lxStreamEnabled:true,binding:()=>false,
+  lxCharts:async()=>{events.push('load charts');return []},
+  lxStreamWarm:r=>events.push('warm '+r.sourceId),
+  lxStreamPlay:async(req,row)=>{events.push('play '+row.sourceId);return new Response(null,{status:206})}}
+ const env={users:{lx:'demo',guest:'demo'},collectionsFor:u=>stores[u],panel}
+ const call=(u,id,action='stream',init)=>worker.fetch(new Request('https://bench.test/rest/'+action+'?'+
+  new URLSearchParams({u,p:'demo',id,f:'json'}),init),env)
+ let first
+ for(const u of ['lx','guest']){
+  const entry=(await (await call(u,lists[u],'getPlaylist')).json())['subsonic-response'].playlist.entry
+  first=entry[0].id
+ }
+ events.length=0
+ await call('lx',first,'stream',{headers:{Range:'bytes=0-4095'}})
+ assert.deepEqual(events,['play 1','warm 2','warm 4'])
+ events.length=0
+ await call('guest',first)
+ assert.deepEqual(events,['play 1','warm 3','warm 4'])
+ events.length=0
+ await call('lx',first,'stream',{method:'HEAD'})
+ await call('lx',first,'stream',{headers:{Range:'bytes=2048-'}})
+ await call('lx',first,'download')
+ assert.deepEqual(events,['play 1','play 1','play 1'])
+ events.length=0
+ panel.lxStreamPlay=async()=>null
+ const failed=await call('lx',first)
+ assert.equal((await failed.json())['subsonic-response'].error.code,70)
+ assert.deepEqual(events,['local'])
+})
+
+test('stream prefetch can use an already cached chart without fetching any chart',async t=>{
+ const {default:worker}=await loadWorker()
+ const db=collection(':memory:')
+ t.after(()=>db.close())
+ const tracks=['a','b','c'].map(id=>({id:'lx-'+id,source:'kw',sourceId:id,title:id,artist:'A'}))
+ db.registerTracks(tracks)
+ const warmed=[]
+ const panel={lxStreamEnabled:true,binding:()=>false,lxCachedCharts:()=>[{tracks}],
+  lxCharts:async()=>assert.fail('no chart fetch during stream'),
+  lxStreamWarm:r=>warmed.push(r.id),lxStreamPlay:async()=>new Response(null,{status:302})}
+ const response=await worker.fetch(new Request('https://bench.test/rest/stream?u=lx&p=demo&id=lx-a'),{MUSIC_PASS:'demo',panel,collections:db})
+ assert.equal(response.status,302)
+ assert.deepEqual(warmed,['lx-b','lx-c'])
+ assert.equal(db.identify('lx-a').id,'lx-a')
 })
 
 test('collection exposes read-only chart playlists with coverArt and resolves album/playlist covers',t=>{

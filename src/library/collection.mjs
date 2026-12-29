@@ -372,7 +372,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     const row=readTrack(findLX.get(id))||transient.get(id)
     if(!row)return null
     const alts=storedFallbackTracks(row)
-    return {source:row.source,sourceId:row.sourceId,title:row.title,artist:row.artist,
+    return {id:row.id,source:row.source,sourceId:row.sourceId,title:row.title,artist:row.artist,
       album:row.album,duration:row.duration,refs:row.refs,...(alts.length?{alts}:{})}
   }
   // Exclude transient searches and include only platform records that the user saved.

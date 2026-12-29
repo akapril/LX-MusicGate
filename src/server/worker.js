@@ -38,26 +38,35 @@ function shouldPrewarmList(listId){
  plPrewarmAt.set(listId,now)
  return true
 }
-function prewarmNextLocal(env,username,trackId,charts){
- if(!env.panel?.lxStreamEnabled||!trackId)return
- const lists=[]
- const last=lastListByUser.get(username)
- if(last?.length)lists.push(last)
- if(Array.isArray(charts))for(const c of charts)if(c?.tracks?.length)lists.push(c.tracks)
+function rememberList(username,songs){
+ // Keep only IDs. Resolve upcoming songs in the requesting account, on demand.
+ lastListByUser.delete(username)
+ lastListByUser.set(username,songs.map(song=>song.id))
+ if(lastListByUser.size>64)lastListByUser.delete(lastListByUser.keys().next().value)
+}
+function prewarmNextLocal(panel,collections,username,trackId){
+ if(!panel.lxStreamWarm||!trackId)return
+ const queue=lastListByUser.get(username)||[]
+ const index=queue.indexOf(trackId)
  const seen=new Set([trackId])
- let warmed=0
- for(const list of lists){
-  const idx=list.findIndex(t=>t?.id===trackId)
-  if(idx>=0){
-   for(let j=idx+1;j<list.length&&warmed<2;j++){
-    const cand=list[j]
-    if(cand?.id&&!seen.has(cand.id)){
-     seen.add(cand.id);warmed++
-     env.panel.lxStreamWarm?.(cand)
-    }
-   }
-   break
+ if(index>=0){
+  for(let i=index+1;i<queue.length&&seen.size<3;i++){
+   const id=queue[i]
+   if(!id?.startsWith('lx-')||seen.has(id))continue
+   const row=collections?.identify(id)||panel.lxFindTrack?.(id)||panel.findPoolTrack?.(id)
+   if(row){seen.add(id);panel.lxStreamWarm(row)}
   }
+  return
+ }
+ // Refreshing a chart may take seconds. Playback can only consult the in-memory snapshot.
+ for(const {tracks} of panel.lxCachedCharts?.()||[]){
+  const idx=tracks.findIndex(t=>t.id===trackId)
+  if(idx<0)continue
+  for(let i=idx+1;i<tracks.length&&seen.size<3;i++){
+   const row=tracks[i]
+   if(row.id&&!seen.has(row.id)){seen.add(row.id);panel.lxStreamWarm(row)}
+  }
+  break
  }
 }
 // Only public, reviewed editions have client-facing destinations. Never copy
@@ -153,7 +162,6 @@ export default {async fetch(req,env){
    const chart=await env.panel.lxChart?.(get('id'))
    charts=chart?[chart]:[]
    if(chart?.tracks?.length){
-    lastListByUser.set(currentUser,chart.tracks)
     if(shouldPrewarmList(chart.id))for(const t of chart.tracks.slice(0,2))env.panel.lxStreamWarm?.(t)
    }
   }
@@ -182,10 +190,13 @@ export default {async fetch(req,env){
   if(tracks?.length)charts=[...charts,{id:'discovery',updated:pool.updatedAt,tracks}]
  }
  const result=userCollections?userCollections.handle(routed,p,songs,req.method,scope,env.panel?.binding(),charts,env.panel?.display):catalog(songs,routed,get)
+ if(action==='getPlaylist'&&env.panel?.lxStreamEnabled&&Array.isArray(result?.playlist?.entry)){
+  rememberList(currentUser,result.playlist.entry)
+ }
  if(action==='getRandomSongs'&&env.panel?.lxStreamEnabled&&Array.isArray(result?.randomSongs?.song)){
   const picked=result.randomSongs.song.map(s=>userCollections?.identify?.(s.id)||env.panel.lxFindTrack?.(s.id)).filter(Boolean)
   if(picked.length){
-   lastListByUser.set(currentUser,picked)
+   rememberList(currentUser,picked)
    if(shouldPrewarmList('random:'+currentUser))for(const t of picked.slice(0,3))env.panel.lxStreamWarm?.(t)
   }
  }
@@ -250,14 +261,23 @@ export default {async fetch(req,env){
   const row=userCollections?.identify(get('id'))||env.panel?.lxFindTrack?.(get('id'))||env.panel?.findPoolTrack?.(get('id'))
   const matched=env.panel?.matchService?.(row)
   if(matched)return playService(matched.id)
+  const streaming=env.panel?.lxStreamEnabled
+  if(streaming){
+   if(row)env.panel.recordPlayed?.(currentUser,row)
+   const streamed=await env.panel.lxStreamPlay?.(req,row,{canRedirect})
+   if(streamed){
+    const range=req.headers.get('range')
+    if(action==='stream'&&req.method!=='HEAD'&&!req.signal.aborted&&(!range||/^bytes=0-/i.test(range))&&
+       (streamed.ok||streamed.status===302)){
+     prewarmNextLocal(env.panel,userCollections,currentUser,get('id'))
+    }
+    return streamed
+   }
+  }
+  // Matching the local library builds an index. Only pay for it when a fallback is needed.
   const linked=userCollections?.resolve(get('id'),songs)
   const backup=env.panel?.fallback?.(row,linked)
-  if(env.panel?.lxStreamEnabled){
-   if(row)env.panel.recordPlayed?.(currentUser,row)
-   const warmCharts=await env.panel.lxCharts?.()||charts
-   prewarmNextLocal(env,currentUser,row?.id||get('id'),warmCharts)
-   const streamed=await env.panel.lxStreamPlay?.(req,row,{canRedirect})
-   if(streamed)return streamed
+  if(streaming){
    if(backup&&env.panel.fallback(row,linked)===backup){
     if(origins.has(backup))return canRedirect?redirectRecording(backup,'public-match'):streamPublic(req,backup)
     if(backup===linked)return await local?.stream(req,linked)??reply(missing)

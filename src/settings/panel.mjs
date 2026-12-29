@@ -540,6 +540,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   lxCoverForId,
   poolStatus,refreshPool,discoveryPool:()=>pool,findPoolTrack:id=>poolIndex.get(id),
   lxCharts:loadCharts,
+  lxCachedCharts:()=>lxCharts.cachedCharts(display.enabledCharts),
   refreshCharts:()=>loadCharts({force:true}),
   lxChart:getChart,
   lxFindTrack:id=>lxCharts.findTrack(id),
