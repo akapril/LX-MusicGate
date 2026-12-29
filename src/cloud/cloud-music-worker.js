@@ -19,7 +19,7 @@ import {isSafePublicHttpUrl} from './cloud-lx-wasm.js'
 import {privateHeaders,md5Hex,safeEq} from './auth.js'
 import {extraCredential,recordActivity} from './accounts.js'
 import {syncCloudSubscriptions} from './subscriptions.js'
-import {handleApi} from './settings-api.js'
+import {handleApi,refreshCloudScripts} from './settings-api.js'
 import {queueSelection,restoreQueue} from '../shared/play-queue.js'
 import {findTracks,persistTracks,findTrack,findTrackByMeta,beginCatalogRead,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
 import {searchAll} from './search.js'
@@ -92,13 +92,25 @@ export default {
   // Separate subscription searches from the half-hourly chart refresh.
   // Older installations have a single 30-minute trigger and still run both.
   const frequent=event.cron==='*/2 * * * *'
-  const charts=new Date(event.scheduledTime).getUTCMinutes()%30===0
+  const minute=new Date(event.scheduledTime).getUTCMinutes()
+  const charts=minute%30===0
   const tasks=[]
   if(!frequent||charts){
    const jobs=cloudMaintenance(env)
    tasks.push(jobs.execute('charts',true).then(result=>result?.count||0),jobs.execute('pool',true))
   }
-  if(!frequent||!charts)tasks.push(syncCloudSubscriptions(env).catch(()=>console.warn('Playlist sync deferred')))
+  if(!frequent||!charts){
+   // Use one slot per hour to check opt-in updates. Keep expensive catalog
+   // searches out of an invocation already processing a script update.
+   const sync=async()=>{
+    if(!frequent||minute===2){
+     const updated=await refreshCloudScripts(env.DB).catch(()=>{console.warn('Script update deferred');return false})
+     if(updated&&frequent)return
+    }
+    await syncCloudSubscriptions(env)
+   }
+   tasks.push(sync().catch(()=>console.warn('Playlist sync deferred')))
+  }
   ctx.waitUntil(Promise.all(tasks).then(([count])=>count))
  },
  async fetch(req,env,ctx){

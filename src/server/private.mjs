@@ -47,7 +47,7 @@ if(!testing){
  }
  void tick()
  const sync=async()=>{
-  try{await panel.syncSubscriptions(user=>userCollections.has(user)||existsSync(new URL(user+'.db',usersDir)))}
+  try{await panel.runScheduledSync(user=>userCollections.has(user)||existsSync(new URL(user+'.db',usersDir)))}
   catch{console.warn('Playlist sync deferred')}
   finally{setTimeout(sync,60000).unref()}
  }

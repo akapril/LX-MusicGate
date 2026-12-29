@@ -80,6 +80,13 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   rows.sort((a,b)=>a.dueAt-b.dueAt)
   await runDueSubscriptions(rows,username=>users[username]?subscriptions(username):null,8)
  }
+ async function runScheduledSync(available){
+  // Keep a failed or outdated script from blocking other users' subscriptions.
+  await Promise.all([
+   syncSubscriptions(available),
+   editScripts(null).catch(()=>console.warn('Script update deferred'))
+  ])
+ }
  const target=new URL('source-settings.json',dataDir)
  const key=read(new URL('panel-key',dataDir))
  let cloudOrigin=read(new URL('panel-origin',dataDir))
@@ -599,7 +606,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,
   lxCoverForId,
-  runMaintenance:()=>Promise.all([jobs.execute('charts',true),jobs.execute('pool',true)]),
+  runScheduledSync,runMaintenance:()=>Promise.all([jobs.execute('charts',true),jobs.execute('pool',true)]),
   poolStatus,refreshPool:()=>jobs.execute('pool'),discoveryPool:()=>pool,findPoolTrack:id=>poolIndex.get(id),
   lxCharts:loadCharts,
   lxCachedCharts:()=>lxCharts.cachedCharts(display.enabledCharts),

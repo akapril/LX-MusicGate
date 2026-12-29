@@ -25,7 +25,7 @@ async function fixture(t,cloud){
   return source.fetch?source.fetch():source.current
  }
  const search=q=>q==='demo'?[{source:'kw',sourceId:'7',title:'demo',artist:'test',duration:150,refs:{rid:'7'}}]:[]
- let dispatch,restart,refresh,sql
+ let dispatch,restart,refresh,sql,tick
  t.after(()=>{sql?.close();rmSync(dir,{force:true,recursive:true})})
  if(!cloud){
   restart=()=>{
@@ -33,6 +33,7 @@ async function fixture(t,cloud){
    panel.users.guest='demo'
    dispatch=req=>panel.handle(req)
    refresh=()=>panel.refreshScripts()
+   tick=()=>panel.runScheduledSync()
   }
  }else{
   sql=new DatabaseSync(':memory:')
@@ -58,6 +59,12 @@ async function fixture(t,cloud){
    const api=await loadWorker('src/cloud/settings-api.js')
    dispatch=req=>api.handleApi(req,env)
    refresh=()=>api.refreshCloudScripts(DB)
+   tick=async()=>{
+    const {default:worker}=await loadWorker('src/cloud/cloud-music-worker.js')
+    const jobs=[]
+    await worker.scheduled({cron:'*/2 * * * *',scheduledTime:Date.UTC(2026,1,17,2,2)},env,{waitUntil:p=>jobs.push(p)})
+    await Promise.all(jobs)
+   }
   }
  }
  await restart()
@@ -66,7 +73,7 @@ async function fixture(t,cloud){
    headers:{'content-type':'application/json'},body:JSON.stringify({u,p:'demo',action,...fields})}))
   return {status:r.status,...await r.json()}
  }
- return {send,source,restart,refresh:()=>refresh()}
+ return {send,source,restart,refresh:()=>refresh(),tick:()=>tick()}
 }
 
 test('per-script stats use the latest 100 resolution attempts, protect request details and reset on version change',()=>{
@@ -82,6 +89,18 @@ test('per-script stats use the latest 100 resolution attempts, protect request d
 
 for(const cloud of [false,true]){
  const side=cloud?'Cloud':'Node'
+ test(side+' background scheduler applies a due opt-in update and leaves current versions alone',async t=>{
+  const {send,tick,source}=await fixture(t,cloud)
+  const {scripts:[{id,updatedAt}]}=await send('addScript',{url})
+  source.current=script('2.1')
+  await tick()
+  assert.equal(source.requests,1)
+  await send('setScriptAutoUpdate',{id,updatedAt,enabled:true})
+  await tick()
+  assert.equal((await send('listScripts')).scripts[0].version,'2.1')
+  await tick()
+  assert.equal(source.requests,2)
+ })
  test(side+' browser manages probes, updates, rollback and drag order',async t=>{
   let chromium
   try{({chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright'))}
