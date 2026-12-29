@@ -1,5 +1,5 @@
 // Only project known fields. Never retain raw resolver errors, URLs or headers.
-function label(value){
+export function label(value){
  if(typeof value!=='string'||/[<>=?@\\/\r\n]|\b(?:token|cookie|pass(?:word)?|bearer|authorization|https?)\b|\w+\.\w{2,}\b/i.test(value))return ''
  return value.slice(0,120)
 }

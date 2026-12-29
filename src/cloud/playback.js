@@ -1,4 +1,5 @@
 import {createHistory,createPlaybackStats,audioDetails,failure} from '../shared/diagnostics.js'
+import {createSourceHealth} from '../shared/source-health.js'
 import {scriptList,enabledScripts} from '../lx/lx-scripts.js'
 import {resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler} from './cloud-lx-wasm.js'
 import {stripParens,matchesFallbackTrack,storedFallbackTracks,versionSignature} from '../shared/track-match.js'
@@ -72,6 +73,7 @@ const inflightUrlReads=new Map()
 const failCache=new Map()
 export const history=createHistory()
 export const playback=createPlaybackStats()
+export const sourceHealth=createSourceHealth()
 let cacheGeneration=0
 
 export function clearPlaybackCache(){
@@ -198,7 +200,8 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
   const onTrace=trace=>{if(trace.err&&/timeout|abort/i.test(trace.err))missing='timeout'}
   const tryOne=async target=>{
    let oggHit=null,expiredHit=null
-   for(const entry of enabledScripts(cfg,cfg.profile,target.source)){
+   const entries=enabledScripts(cfg,cfg.profile,target.source)
+   for(const entry of sourceHealth.order(target.source,entries)){
     const declared=entry.profile?.sources?.[target.source]
     if(target.source==='wy'&&!declared?.length)continue
     const qs=quality!=='auto'?[quality]:(Array.isArray(declared)&&declared.length?(declared.includes('128k')?['128k',...declared.filter(q=>q==='320k'||q==='flac')]:[declared[0]]):['128k'])
@@ -208,11 +211,15 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
      const url=await resolveWasmLX(entry.script,target,{quality:q,maxRequests:20,timeoutMs:2500,onTrace}).catch(()=>null)
      if(!url){if(quality==='auto'&&i===0)break;continue}
      const expired=isKuwoUrlExpired(url)
-     if(!expired&&!isOggUrl(url))return {url,quality:q}
+     if(!expired&&!isOggUrl(url)){
+      if(!prewarm&&generation===cacheGeneration)sourceHealth.record(target.source,entry,true)
+      return {url,quality:q}
+     }
      history.record(target,started,{url,mode:'lx-wasm',ok:false,reason:expired?'expired':'ogg'})
      if(expired){expiredHit={url,quality:q,expired:true};continue}
      if(!oggHit)oggHit={url,quality:q,ogg:true}
     }
+    if(!prewarm&&generation===cacheGeneration)sourceHealth.record(target.source,entry,false)
    }
    return oggHit||expiredHit
   }

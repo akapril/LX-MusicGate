@@ -1,14 +1,14 @@
 import {stripParens,matchesFallbackTrack,refsForStorage} from '../shared/track-match.js'
 import {displaySettings,validDisplay} from '../settings/display-settings.js'
 import {probeTrack,failure} from '../shared/diagnostics.js'
-import {scriptList,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from '../lx/lx-scripts.js'
+import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from '../lx/lx-scripts.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
 import {searchProvider,searchAll,clearSearchCache} from './search.js'
 import {privateHeaders,parseUsers,safeEq} from './auth.js'
 import {clearTrackCache,evictUserTrack,trackCacheSize} from './track-store.js'
 import {clearCoverCache} from './extras.js'
 import {preferences,poolStatus,refreshPool,refreshChartsInD1,hasFreshCharts,clearChartCache} from './discovery.js'
-import {history,playback,getActiveScript,ensureCircuitHydrated,checkAudio,clearPlaybackCache,playbackCacheStats} from './playback.js'
+import {history,playback,sourceHealth,getActiveScript,ensureCircuitHydrated,checkAudio,clearPlaybackCache,playbackCacheStats} from './playback.js'
 
 async function importCloudScript(value){
  if(!isSafePublicHttpUrl(value))throw Error('无效地址')
@@ -79,6 +79,7 @@ export async function handleApi(req,env){
   if(data.action==='resetCircuit'){
    await db.prepare("DELETE FROM track_cache WHERE key GLOB '__circuit__:*'").run()
    resetHostCircuit()
+   sourceHealth.reset()
   }else await ensureCircuitHydrated(db)
   if(data.action==='clearCache'){
    await db.prepare("DELETE FROM track_cache WHERE key NOT GLOB '__circuit__:*'").run()
@@ -89,7 +90,8 @@ export async function handleApi(req,env){
    clearChartCache()
   }
   const cache={...playbackCacheStats(),memTracks:trackCacheSize(),chartsCache:hasFreshCharts()}
-  return Response.json({ok:true,circuit:getHostCircuit(),logs:history.read(),cache,playback:playback.snapshot()},{headers:privateHeaders})
+  const health=sourceHealth.snapshot(enabledScripts(await getActiveScript(db)))
+  return Response.json({ok:true,circuit:getHostCircuit(),logs:history.read(),cache,playback:playback.snapshot(),health},{headers:privateHeaders})
  }
  if(data.action==='poolStatus')return Response.json({ok:true,...await poolStatus(db)})
  if(data.action==='refreshPool'){
@@ -118,6 +120,7 @@ export async function handleApi(req,env){
     db.prepare("DELETE FROM track_cache WHERE key NOT GLOB '__circuit__:*'")
    ])
    clearPlaybackCache()
+   sourceHealth.reset()
    return Response.json({ok:true,scripts:metadata(scripts),script:primary?.script||'',profile:primary?.profile||null,message:'脚本列表已保存到 D1。'})
   }catch{
    return Response.json({ok:false,message:'保存失败，请检查脚本、公开直链或列表状态。'},{status:400})

@@ -3,6 +3,69 @@ import test from 'node:test'
 import {matchesTrackMetadata,matchesFallbackTrack} from '../src/shared/track-match.js'
 import {normalizeLrc} from '../src/shared/lyrics.js'
 import {toDirectHttpsUrl} from '../src/shared/playback-url.js'
+import {createSourceHealth} from '../src/shared/source-health.js'
+
+test('source health demotes only failing scripts without changing manual priority or disabling the last option',()=>{
+ const h=createSourceHealth({now:()=>0})
+ const [a,b,c,d]=['a','b','c','d'].map(id=>({id,updatedAt:'v1'}))
+ const entries=Object.freeze([a,b,c,d])
+ for(const item of [a,c,a,c])h.record('kw',item,false)
+ assert.deepEqual(h.order('kw',entries),[a,b,c,d])
+ for(const item of [c,a])h.record('kw',item,false)
+ assert.deepEqual(h.order('kw',entries),[b,d,a,c])
+ assert.deepEqual(h.order('kw',[c]),[c])
+ assert.deepEqual(h.order('kw',[c,a]),[c,a])
+ assert.deepEqual(h.order('tx',entries),[a,b,c,d])
+ const edited={...a,updatedAt:'v2'}
+ assert.deepEqual(h.order('kw',[edited,b]),[edited,b])
+ h.record('kw',a,true)
+ assert.deepEqual(h.order('kw',entries),[a,b,d,c])
+ h.reset()
+ assert.deepEqual(h.order('kw',entries),[a,b,c,d])
+ assert.deepEqual(h.snapshot(),[])
+})
+
+test('a rolling minute of consecutive failures triggers a fixed cooldown and then restores priority',()=>{
+ let time=0
+ const h=createSourceHealth({now:()=>time})
+ const a={id:'active'},b={id:'backup'}
+ h.record('kg',a,false)
+ h.record('kg',a,false)
+ h.record('kg',a,true)
+ assert.deepEqual(h.snapshot(),[])
+ for(time of [0,59000,60000])h.record('kg',a,false)
+ assert.deepEqual(h.snapshot(),[{source:'kg',scriptId:'active',failures:2,remainingMs:0}])
+ time=61000
+ h.record('kg',a,false)
+ assert.deepEqual(h.snapshot(),[{source:'kg',scriptId:'active',failures:3,remainingMs:60000}])
+ time=120999
+ h.record('kg',a,false)
+ assert.deepEqual(h.order('kg',[a,b]),[b,a])
+ assert.equal(h.snapshot()[0].remainingMs,1)
+ time=121000
+ assert.deepEqual(h.order('kg',[a,b]),[a,b])
+ assert.deepEqual(h.snapshot(),[])
+ h.record('kg',a,false)
+ time+=60000
+ assert.deepEqual(h.snapshot(),[])
+})
+
+test('health diagnostics are bounded and never retain script details or malformed identifiers',()=>{
+ const h=createSourceHealth({now:()=>1})
+ const entry={id:'active',name:'private',script:'https://example.org/?token=secret',updatedAt:'2026-12-29'}
+ h.record('custom_1',entry,false)
+ h.record('https://example.org',entry,false)
+ h.record('kw',{...entry,id:entry.script},false)
+ assert.deepEqual(h.snapshot(),[{source:'custom_1',scriptId:'active',failures:1,remainingMs:0}])
+ assert.equal(h.snapshot([{...entry,name:'示例'}])[0].name,'示例')
+ assert.doesNotMatch(JSON.stringify(h.snapshot([{...entry,name:entry.script}])),/token|example|secret/)
+ assert.deepEqual(h.snapshot([{...entry,updatedAt:'new'}]),[])
+ for(let i=0;i<300;i++)h.record('kw',{id:'script-'+i},false)
+ const rows=h.snapshot()
+ assert.ok(rows.length<=256)
+ assert.equal(rows.at(-1).scriptId,'script-299')
+ assert.ok(!rows.some(r=>r.scriptId==='active'))
+})
 
 const track={source:'kw',title:'测试 A（备注）',artist:'甲组',duration:120}
 const other={source:'tx',title:'测试-Ａ',artist:'甲组、乙组',duration:125}

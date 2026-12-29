@@ -71,6 +71,28 @@ test('simultaneous streams share cold D1 reads and warm playback needs none',asy
  assert.doesNotMatch(JSON.stringify(playback),/example\.org|lx-burst|demo/)
 })
 
+test('Cloud script health defers recent misses by platform and honors manual reset',async t=>{
+ const {sql,request,save,diagnostics}=database(t)
+ const main='lx.on("request",async({info})=>Number(info.musicInfo.songmid)>3?"https://example.org/main.mp3":"")'
+ const scripts=[main,script].map((script,priority)=>({script,priority,id:'test-'+priority,name:'Source '+priority,profile:{sources:{kw:['128k']}}}))
+ const insert=sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES(?,?,'health')")
+ insert.run('active',main)
+ insert.run('scripts',JSON.stringify(scripts))
+ const play=async n=>{
+  const id='lx-health-'+n
+  save('lx',id,String(n),'测试')
+  return (await request('lx','stream',{id})).headers.get('Location')
+ }
+ for(const n of [1,2,3,4])assert.equal(await play(n),'https://example.org/current.mp3')
+ const {health}=await diagnostics()
+ assert.equal(health[0].source,'kw')
+ assert.equal(health[0].name,'Source 0')
+ assert.equal(health[0].failures,3)
+ assert.ok(health[0].remainingMs>0)
+ assert.deepEqual((await diagnostics('resetCircuit')).health,[])
+ assert.equal(await play(5),'https://example.org/main.mp3')
+})
+
 test('overlapping lookups share only a matching database, user and track',async t=>{
  clearTrackCache()
  t.after(clearTrackCache)

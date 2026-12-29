@@ -1,0 +1,56 @@
+import {validPlatform} from './lx-platforms.js'
+import {label} from './diagnostics.js'
+
+const windowMs=60000,cooldownMs=60000,threshold=3,maxEntries=256
+const keyOf=(source,entry)=>JSON.stringify([source,entry.id,entry.updatedAt])
+
+// Callers provide enabled scripts in manual priority order and one result per script attempt.
+export function createSourceHealth({now=Date.now}={}){
+ const states=new Map()
+ function current(key,time){
+  const state=states.get(key)
+  if(!state)return
+  if(state.until>time)return state
+  if(!state.until){
+   state.times=state.times.filter(at=>at>time-windowMs)
+   if(state.times.length)return state
+  }
+  states.delete(key)
+ }
+ function record(source,entry,ok){
+  if(!validPlatform(source)||typeof entry?.id!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(entry.id))return
+  const key=keyOf(source,entry)
+  if(ok){states.delete(key);return}
+  const time=now()
+  const state=current(key,time)||{source,scriptId:entry.id,times:[],until:0}
+  // A failed last-resort attempt must not keep extending the cooldown.
+  if(state.until)return
+  state.times.push(time)
+  if(state.times.length>=threshold)state.until=time+cooldownMs
+  states.delete(key)
+  states.set(key,state)
+  if(states.size>maxEntries)states.delete(states.keys().next().value)
+ }
+ function order(source,entries){
+  const time=now(),ready=[],deferred=[]
+  for(const entry of entries){
+   if(current(keyOf(source,entry),time)?.until)deferred.push(entry)
+   else ready.push(entry)
+  }
+  return ready.concat(deferred)
+ }
+ function snapshot(entries){
+  const time=now(),rows=[]
+  for(const key of states.keys()){
+   const state=current(key,time)
+   if(!state)continue
+   const entry=entries?.find(item=>keyOf(state.source,item)===key)
+   if(entries&&!entry)continue
+   const name=label(entry?.name)
+   rows.push({source:state.source,scriptId:state.scriptId,...(name?{name}:{}),failures:state.times.length,
+    remainingMs:Math.max(0,state.until-time)})
+  }
+  return rows
+ }
+ return {order,record,snapshot,reset:()=>states.clear()}
+}

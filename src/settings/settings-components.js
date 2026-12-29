@@ -1,4 +1,5 @@
 import {chartNames} from './display-settings.js'
+import {platforms} from '../shared/lx-platforms.js'
 export {settingsStyles} from './settings-styles.js'
 
 // Markup and browser bindings shared by the private server and the D1 Worker.
@@ -149,6 +150,11 @@ export const diagnosticsHtml=`
  <p role="status" id="healthStatus"></p>
  <div class="diagTable" id="circuitTable"></div>
 </div>
+<div class="card" id="sourceHealthCard" hidden>
+ <h2>音源健康度</h2>
+ <p class="note">仅列出近期解析失败的脚本。同一脚本在同一平台 60 秒内连续失败 3 次后，系统会优先尝试其他脚本，最多持续 60 秒。解析成功或重置熔断后立即恢复原顺序。</p>
+ <div class="diagTable" id="sourceHealth"></div>
+</div>
 <div class="card">
  <h2>单曲实测</h2>
  <form id="probeForm"><label>歌曲名或歌手<input id="probeQuery" required maxlength="160" placeholder="搜索并验证第一条匹配结果"></label>
@@ -165,6 +171,7 @@ export const diagnosticsJs=`
 function bindDiagnostics(api,session=()=>0){
  const el=id=>document.getElementById(id)
  const names={cache:'播放地址',memUrlCache:'播放地址',failCache:'失败',memTracks:'曲目',chartsCache:'榜单'}
+ const platformNames={__proto__:null,...${JSON.stringify(platforms)}}
  const reasons={timeout:'超时',expired:'已过期',ogg:'Ogg',unavailable:'无法解析',upstream:'音频校验失败','no-match':'未找到歌曲',skipped:'已跳过'}
  const outcome=r=>[r.ok?'成功':'失败',reasons[r.reason]||r.reason,r.mode].filter(Boolean).join(' · ')
  function playback(stats){
@@ -226,6 +233,12 @@ function bindDiagnostics(api,session=()=>0){
    const d=await api(action==='probeTrack'?'diagnostics':action)
    if(session()!==current)return
    playback(d.playback)
+   el('sourceHealthCard').hidden=!Array.isArray(d.health)
+   const health=Array.isArray(d.health)?d.health:[]
+   table('sourceHealth',['脚本','平台','连续失败','优先级'],health.map(r=>[
+    r.name||'未命名脚本',platformNames[r.source]||r.source,r.failures+' 次',
+    r.remainingMs>0?'已降低（剩余 '+Math.ceil(r.remainingMs/1000)+' 秒）':'未降低'
+   ]),'近期无脚本解析失败记录')
    el('cacheStats').textContent=Object.entries(d.cache).map(([k,v])=>names[k]+' '+(typeof v==='boolean'?(v?'有效':'未缓存'):v)).join('　')
    table('circuitTable',['域名','失败次数','剩余时间'],d.circuit.filter(c=>c.remainingMs>0).map(c=>[c.host,c.fails,Math.ceil(c.remainingMs/1000)+' 秒']),'当前无熔断域名')
    table('resolveLogs',['时间','歌名','平台','结果 / 原因','耗时','主机'],d.logs.map(r=>[new Date(r.at).toLocaleTimeString('zh-CN'),r.title,r.source,outcome(r),r.ms+' ms',r.host]),'暂无解析记录')

@@ -619,6 +619,29 @@ test('LX scripts respect priority, ignore disabled and unsupported entries, and 
  assert.deepEqual(attempts,['/miss','/audio.ogg','/win.mp3'])
 })
 
+test('Node script health changes resolver order without editing the saved priority',async()=>{
+ const calls=[]
+ const scripts=['main','backup'].map((id,priority)=>({id,priority,name:id,profile:{sources:{tx:['128k']}},
+  script:demoScript.replace('/api?', '/'+id+'?')}))
+ const stream=createLXStream({enabled:true,getConfig:()=>({mode:'lx',quality:'128k',scripts}),
+  open:async url=>{
+   const path=new URL(url).pathname
+   calls.push(path)
+   return path==='/main'?mockResponse(404,{'content-type':'application/json'},'{}'):resolvedAudio('good')
+  }})
+ for(const id of ['1','2','3','4'])assert.equal(await stream.resolve(warmRow(id)),'https://cdn.example.com/good.mp3')
+ assert.deepEqual(calls,['/main','/backup','/main','/backup','/main','/backup','/backup'])
+ const [bad]=stream.diagnostics().health
+ assert.equal(bad.name,'main')
+ assert.equal(bad.failures,3)
+ assert.ok(bad.remainingMs>0)
+ assert.deepEqual(scripts.map(s=>s.id),['main','backup'])
+ stream.resetHostCircuit()
+ assert.deepEqual(stream.diagnostics().health,[])
+ await stream.resolve(warmRow('5'))
+ assert.deepEqual(calls.slice(-2),['/main','/backup'])
+})
+
 test('diagnostics cap history, omit credentials, probe audio and clear both caches',async()=>{
  const row={source:'kw',sourceId:'12345',title:'Demo',artist:'Singer',duration:200,refs:{rid:'12345'}}
  const url='https://cdn.example.org/audio.mp3?sig=hidden-value'

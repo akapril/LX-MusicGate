@@ -63,7 +63,7 @@ function clear(secretMessage){
  notice('neteaseList','')
  notice('neteaseMessage','')
  byId('probeQuery').value=''
- for(const id of ['playbackStats','cacheStats','healthStatus','resolveLogs','circuitTable','probeResult','sourceSummary','searchSummary','poolInfo','poolMessage','userMessage'])byId(id).textContent=''
+ for(const id of ['playbackStats','sourceHealth','cacheStats','healthStatus','resolveLogs','circuitTable','probeResult','sourceSummary','searchSummary','poolInfo','poolMessage','userMessage'])byId(id).textContent=''
  byId('probeResult').hidden=true
  byId('legacyPanel').open=false
  version++

@@ -187,7 +187,10 @@ test('diagnostics on mobile and desktop render plain text and handle a failed tr
   const circuit=action==='resetCircuit'?[]:[{host:'cdn.example.org',fails:3,remainingMs:5000}]
   const playback=action==='resetCircuit'?undefined:action==='clearCache'?{limit:200,total:0,avgMs:null,p95Ms:null}:
    {limit:200,total:8,successes:7,failures:1,cacheHits:4,redirects:3,fallbacks:2,retries:0,avgMs:41,p95Ms:123,privateField:'redacted-value'}
-  return Response.json({ok:true,playback,circuit,cache:{cache:action==='clearCache'?0:2,failCache:1},
+  const health=action==='resetCircuit'?[]:action==='clearCache'?undefined:[
+   {source:'kw',name:'<b>备用</b>',scriptId:'hidden-id',failures:3,remainingMs:4901},
+   {source:'custom_src',scriptId:'hidden-id',failures:1,remainingMs:0}]
+  return Response.json({ok:true,playback,health,circuit,cache:{cache:action==='clearCache'?0:2,failCache:1},
    logs:[{at:1,title:'<b>Demo</b>',source:'kw',ok:true,mode:'cache',ms:20,host:'cdn.example.org'}]})
  }
  </script>`
@@ -211,14 +214,22 @@ test('diagnostics on mobile and desktop render plain text and handle a failed tr
   assert.deepEqual(await page.locator('#playbackStats dd').allTextContents(),['8','87.5%','41 ms','123 ms','50%','2','0','3'])
   assert.match(await page.innerText('#playbackCard'),/当前实例最近 200 次/)
   assert.doesNotMatch(await page.innerText('#playbackCard'),/redacted-value/)
+  assert.deepEqual(await page.locator('#sourceHealth td').allTextContents(),[
+   '<b>备用</b>','酷我','3 次','已降低（剩余 5 秒）',
+   '未命名脚本','custom_src','1 次','未降低'
+  ])
+  assert.equal(await page.locator('#sourceHealth b').count(),0)
+  assert.doesNotMatch(await page.innerText('#sourceHealth'),/hidden-id/)
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
   await page.click('#clearCache')
   await page.getByText('播放地址 0',{exact:false}).waitFor()
   assert.match(await page.innerText('#playbackCard'),/暂无起播请求/)
   assert.doesNotMatch(await page.innerText('#playbackCard'),/NaN|null|87.5%/)
+  assert.equal(await page.isVisible('#sourceHealthCard'),false)
   await page.click('#resetCircuit')
   await page.getByText('当前无熔断域名').waitFor()
   assert.equal(await page.isVisible('#playbackCard'),false)
+  assert.equal(await page.innerText('#sourceHealth'),'近期无脚本解析失败记录')
   await page.fill('#probeQuery','Demo')
   await page.click('#probeTrack')
   await page.getByText('未找到歌曲',{exact:false}).waitFor()
@@ -226,6 +237,7 @@ test('diagnostics on mobile and desktop render plain text and handle a failed tr
   if(!cloud){
    await page.click('#logout')
    assert.equal(await page.textContent('#playbackStats'),'')
+   assert.equal(await page.textContent('#sourceHealth'),'')
   }
  }
 })

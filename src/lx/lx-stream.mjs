@@ -2,6 +2,7 @@ import {stripParens,matchesFallbackTrack,storedFallbackTracks} from '../shared/t
 import {toDirectHttpsUrl} from '../shared/playback-url.js'
 import {sourceRank as rank,validPlatform} from '../shared/lx-platforms.js'
 import {createHistory,createPlaybackStats,probeTrack,audioDetails,failure} from '../shared/diagnostics.js'
+import {createSourceHealth} from '../shared/source-health.js'
 import {enabledScripts} from './lx-scripts.js'
 import {openPublic,followPublic,maxRedirects,readLimited,isAudioMime,isHtmlLike,isOggStream,pickAudioContentType} from './stream-http.mjs'
 import {getHostCircuit,resetHostCircuit} from './stream-port.mjs'
@@ -17,7 +18,8 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
  let streamMode=mode==='redirect'?'redirect':'proxy'
  const history=createHistory()
  const playback=createPlaybackStats()
- const {available,canResolve,reset,resolve,warm:preload,cacheStats}=createStreamResolver({getConfig,getProfile,open,history})
+ const health=createSourceHealth()
+ const {available,canResolve,reset,resolve,warm:preload,cacheStats}=createStreamResolver({getConfig,getProfile,open,history,health})
  const {proxyOnce,finalizeOgg}=createStreamProxy({open,transcodeOgg,ffmpegPath})
  function playableAlternatives(row){
   return storedFallbackTracks(row).filter(item=>canResolve(item.source))
@@ -29,7 +31,8 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   preload(canResolve(row.source)?row:playableAlternatives(row)[0])
  }
  function diagnostics(){
-  return {circuit:getHostCircuit(),logs:history.read(),cache:cacheStats(),playback:playback.snapshot()}
+  return {circuit:getHostCircuit(),logs:history.read(),cache:cacheStats(),playback:playback.snapshot(),
+   health:health.snapshot(enabledScripts(getConfig?.(),getProfile?.()))}
  }
  function state(){
   const ok=available()
@@ -239,7 +242,9 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
  }
 
  return {
-  state,reset,set,resolve,stream,test,warm,diagnostics,probe,resetHostCircuit,clearCache:reset,
+  state,set,resolve,stream,test,warm,diagnostics,probe,clearCache:reset,
+  reset(){reset();health.reset()},
+  resetHostCircuit(){resetHostCircuit();health.reset()},
   get enabled(){return available()&&enabled},
   get mode(){return streamMode},
   supports:source=>{

@@ -15,7 +15,7 @@ const maxCacheEntries=200
 const maxWarmTracks=3
 
 // Cache state and request coalescing belong to one stream configuration.
-export function createStreamResolver({getConfig,getProfile,open,history}){
+export function createStreamResolver({getConfig,getProfile,open,history,health}){
  const cache=new Map(),inflight=new Map(),failCache=new Map(),lastQuality=new Map()
  // Reset invalidates results, but running workers still occupy their slots until they settle.
  const warming=new Set()
@@ -205,10 +205,13 @@ export function createStreamResolver({getConfig,getProfile,open,history}){
    const started=Date.now()
    const onFailure=error=>{if(failure(error)==='timeout')info.reason='timeout'}
    let winner=null,ogg=null
-   for(const {script,profile} of scripts){
+   for(const entry of health.order(row.source,scripts)){
+    const {script,profile}=entry
     const candidates=qualityCandidates(cfg,profile,row.source)
     const hit=await resolveWithRace({...cfg,script,onFailure},profile,row,candidates).catch(onFailure)
     if(gen!==epoch)return null
+    // Count the script once, even when multiple qualities were tried.
+    if(!prewarm)health.record(row.source,entry,!!hit)
     if(!hit)continue
     if(isOggStream('',hit.url)){
      ogg??=hit
