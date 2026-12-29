@@ -2,6 +2,8 @@ import {loadWorker} from '../scripts/load-worker.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Readable} from 'node:stream'
+import {DatabaseSync} from 'node:sqlite'
+import {readFileSync} from 'node:fs'
 import {createLXCharts} from '../src/providers/lx-charts.mjs'
 import {collection} from '../src/library/collection.mjs'
 
@@ -255,8 +257,15 @@ test('display settings default to sixteen charts and preserve explicit selection
 
 test('scheduled cloud refresh stores all native charts without search and fills QQ page two',async t=>{
  const {default:worker}=await loadWorker('src/cloud/cloud-music-worker.js')
- const saved=new Map()
- const DB={prepare:sql=>({first:async()=>sql.includes('pool_meta')?{profile:JSON.stringify({count:1,updatedAt:new Date().toISOString()})}:null,bind:(id,name,comment,source,cover,updated,tracks)=>({run:async()=>saved.set(id,JSON.parse(tracks))})})}
+ const sqlite=new DatabaseSync(':memory:')
+ t.after(()=>sqlite.close())
+ sqlite.exec(readFileSync('cloud-schema.sql','utf8'))
+ sqlite.prepare("INSERT INTO lx_scripts(id,script,profile,updatedAt) VALUES('pool_meta','{}',?,'')").run(JSON.stringify({count:1,updatedAt:new Date().toISOString()}))
+ const DB={prepare(sql){
+  const statement=sqlite.prepare(sql)
+  function bind(...args){return {bind,first:async()=>statement.get(...args),run:async()=>statement.run(...args)}}
+  return bind()
+ }}
  const rows=Array.from({length:101},(_,i)=>({id:i+1,name:'歌'+i,artist:'甲',ar:[{name:'甲'}]}))
  let searches=0
  const urls=[]
@@ -273,6 +282,7 @@ test('scheduled cloud refresh stores all native charts without search and fills 
  let pending
  await worker.scheduled({},{DB},{waitUntil:task=>{pending=task}})
  assert.equal(await pending,16)
+ const saved=new Map(sqlite.prepare('SELECT id,tracks FROM charts').all().map(r=>[r.id,JSON.parse(r.tracks)]))
  assert.equal(searches,0)
  assert.equal(urls.length,18)
  assert.equal(urls.filter(p=>p.get('song_begin')==='50'&&p.get('song_num')==='50').length,2)

@@ -2,7 +2,7 @@ import {activeUsers} from './accounts.js'
 import {readJson} from './netease-import.js'
 import {searchAll} from './search.js'
 import {evictUserTrack} from './track-store.js'
-import {runDueSubscriptions} from '../providers/subscriptions.js'
+import {runDueSubscriptions,subscriptionTask} from '../providers/subscriptions.js'
 import {subscriptionSchema,subscriptionStore} from '../shared/subscription-store.js'
 
 const ready=new WeakMap()
@@ -41,4 +41,13 @@ export async function syncCloudSubscriptions(env){
   WHERE dueAt<=? AND leaseUntil<=? AND username IN (SELECT value FROM json_each(?))
   ORDER BY dueAt,rowid LIMIT 1`).bind(now,now,JSON.stringify(users)).all()
  await runDueSubscriptions(results,user=>service(db,user))
+}
+
+export async function cloudSubscriptionTasks(env){
+ const users=await activeUsers(env)
+ const db=env.DB
+ await prepare(db)
+ const {results}=await db.prepare(`SELECT username,summary,revision,leaseUntil FROM playlist_subscriptions
+  WHERE username IN (SELECT value FROM json_each(?)) ORDER BY username,rowid`).bind(JSON.stringify(users)).all()
+ return results.map(row=>subscriptionTask(row,service(db,row.username)))
 }

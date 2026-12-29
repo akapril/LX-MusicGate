@@ -373,3 +373,35 @@ for(const cloud of [false,true]){
   assert.deepEqual(await titles(),[['样本1','样本2','样本3']])
  })
 }
+
+for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' manages anonymous subscription tasks without leaking other lists',async t=>{
+ const {send,scheduled,source,titles}=await fixture(t,cloud)
+ const manage=(action='listTasks',id)=>send(action,{id},'lx')
+ const input='15151515151'
+ await send('subscribePlaylist',{input})
+ for(const action of ['listTasks','runTask','pauseTask','resumeTask']){
+  assert.equal((await send(action,{id:'pool'})).code,403)
+ }
+ const admin=await manage()
+ assert.equal(admin.code,200)
+ const job=admin.tasks.find(j=>j.owner==='guest')
+ assert.ok(job)
+ assert.equal(job.status,'ready')
+ assert.equal(job.total,3)
+ assert.equal(JSON.stringify(job).includes(input),false)
+ assert.doesNotMatch(JSON.stringify(job),/公开歌单|样本|pl-|wy:|https:/)
+ assert.equal((await manage('runTask','subscription:'+input)).code,404)
+ assert.equal((await manage('pauseTask',job.id)).code,200)
+ let now=Date.now()+86400001
+ t.mock.method(Date,'now',()=>now)
+ source.ids=[1,4,2]
+ await scheduled()
+ assert.deepEqual(await titles(),[['样本1','样本2','样本3']])
+ assert.equal((await manage()).tasks.find(j=>j.id===job.id).status,'paused')
+ assert.equal((await manage('resumeTask',job.id)).code,200)
+ assert.equal((await manage('runTask',job.id)).code,200)
+ assert.deepEqual(await titles(),[['样本1','样本4','样本2']])
+ assert.equal((await manage()).tasks.find(j=>j.id===job.id).history.length,2)
+ await send('unsubscribePlaylist',{id:input})
+ assert.equal((await manage('runTask',job.id)).code,404)
+})

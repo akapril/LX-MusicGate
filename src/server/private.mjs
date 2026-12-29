@@ -1,5 +1,4 @@
 // Same request handler as the Worker. Only Tailscale Serve terminates TLS.
-import {poolDay,poolDue} from '../providers/discovery-pool.js'
 import http from 'node:http'
 import {readFileSync,existsSync,mkdirSync} from 'node:fs'
 import {Readable} from 'node:stream'
@@ -42,9 +41,9 @@ const panel=createPanel({dataDir,pass:MUSIC_PASS,collectionsFor,testing,localLib
 const users=panel.users
 if(!testing){
  const tick=async()=>{
-  if(poolDue(panel.poolStatus()))await panel.refreshPool()
-  const age=Date.now()-Date.parse(panel.poolStatus().updatedAt)
-  setTimeout(tick,age>=0&&age<poolDay?poolDay-age:poolDay).unref()
+  try{await panel.runMaintenance()}
+  catch{console.warn('Catalog maintenance deferred')}
+  finally{setTimeout(tick,60000).unref()}
  }
  void tick()
  const sync=async()=>{
@@ -53,13 +52,6 @@ if(!testing){
   finally{setTimeout(sync,60000).unref()}
  }
  setTimeout(sync,15000).unref()
-}
-const chartRefreshMs=Math.max(5*60*1000,Number(process.env.LX_CHART_REFRESH_MS)||30*60*1000)
-if(!testing&&panel.lxStreamEnabled){
- void panel.refreshCharts?.().then(list=>{if(list?.length)console.log(new Date().toISOString(),'CHARTS refreshed:',list.length,'playlists')}).catch(()=>{})
- setInterval(()=>{
-  void panel.refreshCharts?.().then(list=>{if(list?.length)console.log(new Date().toISOString(),'CHARTS refreshed:',list.length,'playlists')}).catch(()=>{})
- },chartRefreshMs).unref()
 }
 const providerSearch=rawProviderSearch?panel.search(rawProviderSearch):null
 const port=testing?(process.env.PORT==='0'?0:18728):(Number(process.env.PORT)||18726)

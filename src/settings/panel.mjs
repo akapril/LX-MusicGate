@@ -1,6 +1,8 @@
 import {localAccounts} from './accounts.mjs'
 import {userActions} from '../shared/accounts.js'
 import {subscriptionActions,subscriptionRequest,runDueSubscriptions,subscribed} from '../providers/subscriptions.js'
+import {nodeMaintenance} from './maintenance.mjs'
+import {taskActions} from '../shared/maintenance.js'
 import {accountBackup,backupActions} from '../shared/account-backup.js'
 import {lyricScorer} from '../shared/lyrics.js'
 import {dashboard,nodeTotals} from '../shared/admin-dashboard.js'
@@ -141,6 +143,15 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   for(const chart of list)collections?.registerTracks?.(chart.tracks)
   return list
  }
+ const jobs=nodeMaintenance({dataDir,testing,read,atomic,users,subscriptions,poolStatus,refreshPool,
+  chartCount:()=>lxStream.enabled?display.enabledCharts.length:0,
+  async refreshCharts(){
+   // A failed fetch returns a cached chart, which is not a successful refresh.
+   const cached=new Set(lxCharts.cachedCharts(display.enabledCharts))
+   const charts=await loadCharts({force:true})
+   return charts.filter(chart=>!cached.has(chart)).length
+  }
+ })
  const getChart=async id=>{
   if(!lxStream.enabled||!display.enabledCharts.includes(id))return null
   const chart=await lxCharts.getChart(id)
@@ -364,6 +375,10 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   }
   if(data.action==='probeTrack')return send(await lxStream.probe(data.query))
   if(data.action==='diagnostics')return send({ok:true,...lxStream.diagnostics()})
+  if(taskActions.includes(data.action)){
+   const {body,status}=await jobs.request(data)
+   return send(body,status)
+  }
   if(data.action==='poolStatus')return send({ok:true,...poolStatus()})
   if(data.action==='listScripts')return send({ok:true,scripts:metadata(scriptList(current,profile),lxStream.scriptStats)})
   if(data.action==='probeScript'){
@@ -377,7 +392,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   if(data.action==='resetCircuit')lxStream.resetHostCircuit()
   if(data.action==='clearCache'){lxStream.clearCache();lxExtras.clear()}
   if(['resetCircuit','clearCache'].includes(data.action))return send({ok:true,...lxStream.diagnostics()})
-  if(data.action==='refreshPool')return send(await refreshPool())
+  if(data.action==='refreshPool')return send(await jobs.execute('pool'))
   if(scriptActions.includes(data.action)){
    try{
     const {preview}=await editScripts(data)
@@ -583,7 +598,8 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,
   lxCoverForId,
-  poolStatus,refreshPool,discoveryPool:()=>pool,findPoolTrack:id=>poolIndex.get(id),
+  runMaintenance:()=>Promise.all([jobs.execute('charts',true),jobs.execute('pool',true)]),
+  poolStatus,refreshPool:()=>jobs.execute('pool'),discoveryPool:()=>pool,findPoolTrack:id=>poolIndex.get(id),
   lxCharts:loadCharts,
   lxCachedCharts:()=>lxCharts.cachedCharts(display.enabledCharts),
   refreshCharts:()=>loadCharts({force:true}),

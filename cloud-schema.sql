@@ -160,3 +160,7 @@ CREATE TABLE IF NOT EXISTS account_activity (
   username TEXT PRIMARY KEY,
   lastMs INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS maintenance_tasks (
+  id TEXT PRIMARY KEY, version TEXT NOT NULL, state TEXT NOT NULL
+);

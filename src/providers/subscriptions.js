@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto'
+import {randomUUID,createHash} from 'node:crypto'
 import {syncPlaylistBatch} from './playlist-sync.js'
 
 export const subscriptionActions=['listSubscriptions','subscribePlaylist','syncSubscription','unsubscribePlaylist','pauseSubscription','resumeSubscription']
@@ -31,10 +31,10 @@ function subscriptionId(input){
  return query?new URLSearchParams(query[1]).get('id'):null
 }
 
-async function syncOne(id,service,{scheduled=false,continuation=false,initial=false,automatic=scheduled}={}){
+async function syncOne(id,service,{scheduled=false,continuation=false,initial=false,automatic=scheduled,revision}={}){
  const {store,readJson,search}=service
  const started=Date.now()
- const job=await store.claim(id,scheduled,continuation)
+ const job=await store.claim(id,scheduled,continuation,revision)
  if(!job)return {message:busy}
  const {summary,progress}=job
  function record(next){
@@ -128,5 +128,32 @@ export async function runDueSubscriptions(rows,getService,budget=1){
    const result=await syncOne(sourceId,service,resume?{continuation:true,automatic:true}:{scheduled:true})
    if(result.next)queue.push({username,sourceId,resume:true})
   }catch{console.warn('Playlist sync deferred')}
+ }
+}
+
+// The administrator can manage a subscription by an opaque task reference.
+// No source URL, playlist name or track IDs leave the owner's account.
+export function subscriptionTask(row,service){
+ const s=JSON.parse(row.summary)
+ const {history=[],paused=false}=s
+ const previous=history[0]
+ const active=row.leaseUntil>Date.now()
+ const id='sub-'+createHash('sha256').update(row.username+'|'+(s.taskId||row.revision)).digest('hex')
+ return {
+  task:{id,name:'歌单订阅',owner:row.username,history,paused,
+   status:active?'running':paused?'paused':s.status,message:s.message,
+   started:active?iso(row.leaseUntil-90000):null,
+   lastRun:previous?.lastRun??s.lastSync,nextRun:s.nextSync,
+   durationMs:previous?.durationMs??null,processed:s.processed,total:s.total},
+  async control(action){
+   if(action==='runTask'){
+    if(!service.search)return {message:'当前未开启在线搜索。'}
+    const result=await syncOne(s.id,service,{revision:row.revision})
+    return {message:result.message}
+   }
+   const stop=action==='pauseTask'
+   if(!await service.store.pause(s.id,stop,row.revision))return null
+   return {message:stop?'已暂停订阅同步。':'已恢复订阅同步。'}
+  }
  }
 }

@@ -24,7 +24,8 @@ import {queueSelection,restoreQueue} from '../shared/play-queue.js'
 import {findTracks,persistTracks,findTrack,findTrackByMeta,beginCatalogRead,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
 import {searchAll} from './search.js'
 import {fetchCoverUrl,fetchCoverImage,fetchLyrics,parseStructured} from './extras.js'
-import {preferences,loadPool,refreshPool,refreshChartsInD1,loadCharts,cachedCharts} from './discovery.js'
+import {cloudMaintenance} from './maintenance.js'
+import {preferences,loadPool,loadCharts,cachedCharts} from './discovery.js'
 import {history,playback,getActiveScript,ensureCircuitHydrated,resolveWithFallback,hasRecentFailure,evictTrackUrl} from './playback.js'
 
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;')
@@ -93,7 +94,10 @@ export default {
   const frequent=event.cron==='*/2 * * * *'
   const charts=new Date(event.scheduledTime).getUTCMinutes()%30===0
   const tasks=[]
-  if(!frequent||charts)tasks.push(refreshChartsInD1(env),refreshPool(env.DB,true).catch(()=>null))
+  if(!frequent||charts){
+   const jobs=cloudMaintenance(env)
+   tasks.push(jobs.execute('charts',true).then(result=>result?.count||0),jobs.execute('pool',true))
+  }
   if(!frequent||!charts)tasks.push(syncCloudSubscriptions(env).catch(()=>console.warn('Playlist sync deferred')))
   ctx.waitUntil(Promise.all(tasks).then(([count])=>count))
  },

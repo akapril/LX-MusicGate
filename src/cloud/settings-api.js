@@ -1,5 +1,7 @@
 import {subscriptionActions,subscriptionRequest,subscribed} from '../providers/subscriptions.js'
 import {cloudSubscriptions} from './subscriptions.js'
+import {taskActions} from '../shared/maintenance.js'
+import {cloudMaintenance} from './maintenance.js'
 import {accountBackup,backupActions} from '../shared/account-backup.js'
 import {cloudBackup} from './account-backup.js'
 import {cloudDashboard} from './admin-dashboard.js'
@@ -17,7 +19,7 @@ import {activeUsers,extraCredential,recordActivity,manageAccounts} from './accou
 import {userActions} from '../shared/accounts.js'
 import {clearTrackCache,trackCacheSize} from './track-store.js'
 import {clearCoverCache} from './extras.js'
-import {preferences,poolStatus,refreshPool,refreshChartsInD1,hasFreshCharts,clearChartCache} from './discovery.js'
+import {preferences,poolStatus,hasFreshCharts,clearChartCache} from './discovery.js'
 import {history,playback,sourceHealth,getActiveScript,ensureCircuitHydrated,checkAudio,clearPlaybackCache,playbackCacheStats} from './playback.js'
 
 async function importCloudScript(value){
@@ -102,9 +104,13 @@ export async function handleApi(req,env,ctx){
   const health=sourceHealth.snapshot(enabledScripts(await getActiveScript(db)))
   return Response.json({ok:true,circuit:getHostCircuit(),logs:history.read(),cache,playback:playback.snapshot(),health},{headers:privateHeaders})
  }
+ if(taskActions.includes(data.action)){
+  const {body,status}=await cloudMaintenance(env).request(data)
+  return Response.json(body,{status,headers:privateHeaders})
+ }
  if(data.action==='poolStatus')return Response.json({ok:true,...await poolStatus(db)})
  if(data.action==='refreshPool'){
-  return Response.json(await refreshPool(db))
+  return Response.json(await cloudMaintenance(env).execute('pool'))
  }
  if(data.action==='listScripts')return Response.json({ok:true,scripts:metadata(scriptList(await getActiveScript(db,true)),sourceHealth.summary)},{headers:privateHeaders})
  if(data.action==='probeScript'){
@@ -124,9 +130,7 @@ export async function handleApi(req,env,ctx){
   }
  }
  if(data.action==='refreshCharts'){
-  const n=await refreshChartsInD1(env)
-  clearChartCache()
-  return Response.json({ok:true,count:n,message:'已刷新 '+n+' 张榜单写入 D1。'})
+  return Response.json(await cloudMaintenance(env).execute('charts'))
  }
  if(data.action==='probe'){
   const t0=Date.now()
