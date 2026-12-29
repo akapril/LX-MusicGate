@@ -3,7 +3,8 @@ import {randomBytes} from 'node:crypto'
 import {recording,knownResults} from './lx-recordings.mjs'
 import {aggregateRedirect} from './lx-redirect.mjs'
 import {createLXAdapter} from './lx-adapter.mjs'
-import {createLXStream} from './lx-stream.mjs'
+import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from './lx-scripts.js'
+import {createLXStream,openPublic} from './lx-stream.mjs'
 import {createLXExtras} from './lx-extras.mjs'
 import {createLXCharts} from './lx-charts.mjs'
 import {parseNeteaseInput,fetchNeteaseUserPlaylists,fetchNeteasePlaylist,matchNeteaseTracks} from './netease-import.mjs'
@@ -14,6 +15,13 @@ import {access} from './panel-auth.mjs'
 import {selectScript,publicId,sample,describeScript} from './panel-library.mjs'
 import {settingsPage} from './settings-page.js'
 
+async function importPublicScript(value){
+ const address=importAddress(value)
+ if(address.startsWith('https:'))return importScript(value)
+ const res=await openPublic(address)
+ try{return await readSource(res,res.statusCode,res.headers['content-length'])}
+ finally{res.destroy()}
+}
 const defaults={providers:['kw','tx','kg'],mode:'library',script:''}
 const defaultPrivateOrigin=(process.env.PRIVATE_ORIGIN||'').replace(/\/+$/,'')
 function config(raw){
@@ -33,7 +41,7 @@ function atomic(file,value){
   renameSync(temp,file)
  }finally{rmSync(temp,{force:true})}
 }
-export function createPanel({dataDir,pass,passes,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importScript,fallbackSearch,transcodeOgg=true}){
+export function createPanel({dataDir,pass,passes,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true}){
  const target=new URL('source-settings.json',dataDir)
  const key=read(new URL('panel-key',dataDir))
  let cloudOrigin=read(new URL('panel-origin',dataDir))
@@ -44,7 +52,12 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
   try{
    const stored=JSON.parse(read(target))
    current=config(stored)||defaults
-   if(current.mode==='lx')profile=stored.profile||null
+   if(Array.isArray(stored.scripts)){
+    current={...current,scripts:scriptList(stored)}
+    const primary=enabledScripts(current)[0]
+    current.script=primary?.script||''
+    profile=primary?.profile||null
+   }else if(current.mode==='lx')profile=stored.profile||null
   }catch{}
   try{library=connectedLibrary(JSON.parse(read(libraryFile)),open)}catch{}
  }
@@ -132,7 +145,16 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
   const pending=memo.get(id)
   if(pending&&pending.expires>Date.now())return pending.work
   const gen=revision
-  const work=selectScript(current.script,row,localId,{quality:current.quality,profile,library}).then(result=>gen===revision?result:null)
+  const work=(async()=>{
+   const eligible=enabledScripts(current,profile,row.source)
+   if(!eligible.length)return localId||null
+   for(const entry of eligible){
+    const result=await selectScript(entry.script,row,localId,{quality:current.quality,profile:entry.profile,library}).catch(()=>null)
+    if(gen!==revision)return null
+    if(result)return result
+   }
+   return null
+  })()
   if(memo.size>=300)memo.delete(memo.keys().next().value)
   memo.set(id,{work,expires:Date.now()+120000})
   const result=await work
@@ -144,6 +166,10 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
   current=value
   profile=nextProfile
   reset()
+ }
+ function panelState(){
+  const {scripts,...config}=current
+  return {config,profile,scripts:metadata(scriptList(current,profile)),...playbackState()}
  }
  const search=provider=>(query,sources)=>{
   const selected=sources.filter(s=>current.providers.includes(s))
@@ -170,7 +196,21 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
   let data
   try{data=await request.json()}catch{return fail('请求格式错误')}
   if(!check(data?.password))return fail('登录已过期或密码错误，请刷新页面重试',401)
-  if(data.action==='read')return send({ok:true,config:current,profile,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect,...playbackState()})
+  if(data.action==='read')return send({ok:true,...panelState(),library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
+  if(data.action==='listScripts')return send({ok:true,scripts:metadata(scriptList(current,profile))})
+  if(scriptActions.includes(data.action)){
+   try{
+    let detail
+    if(['addScript','saveScript'].includes(data.action)){
+     if(data.url)data.script=await importer(data.url)
+     detail=await describeScript(checkSource(data.script))
+    }
+    const scripts=updateScripts(scriptList(current,profile),data,detail)
+    const primary=scripts.find(s=>s.enabled)
+    save({...current,scripts,script:primary?.script||''},primary?.profile||null)
+    return send({ok:true,...panelState(),message:'脚本列表已保存。'})
+   }catch{return fail('操作失败，请检查脚本、公开直链或列表状态。')}
+  }
   if(data.action==='setLXMatch'){
    if(typeof data.enabled!=='boolean'||data.enabled&&!lxRedirect.state().lxRedirectAvailable)return fail('请先保存兼容的洛雪脚本。')
    try{if(!testing)atomic(matchFile,data.enabled)}catch{return fail('保存失败，原设置未变。',500)}
@@ -274,7 +314,7 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
   if(data.action==='import'||data.action==='inspect'){
    let script=data.script
    if(data.action==='import'){
-    try{script=await importer(data.url)}catch{return fail('无法读取脚本。请使用公开 HTTPS 直链，或选择本机 .js 文件。')}
+    try{script=await importer(data.url)}catch{return fail('无法读取脚本。请使用公开 HTTP(S) 直链，或选择本机 .js 文件。')}
    }
    try{
     const detail=await describeScript(script)
@@ -309,8 +349,19 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
    const source=online?'在线公版录音':'Mac 本机文件'
    return send({ok:true,message:'已读到《友谊地久天长》的音频片段，来源为 '+source+'。测试未保存设置。'})
   }
+  const scripts=scriptList(current,profile)
+  if(next.mode==='lx'&&current.scripts){
+   next.scripts=updateScripts(scripts,{action:'saveScript',script:next.script},nextProfile)
+  }else if(current.scripts&&next.script===current.script){
+   next.scripts=current.scripts
+   nextProfile=profile
+  }else if(current.scripts?.length>1){
+   next.scripts=current.scripts
+   next.script=current.script
+   nextProfile=profile
+  }
   try{save(next,nextProfile)}catch{return fail('Mac 未能写入配置，原设置未变',500)}
-  return send({ok:true,config:current,profile,library:library.summary,...playbackState(),message:'已保存，下一次搜索或播放立即生效。'})
+  return send({ok:true,...panelState(),library:library.summary,message:'已保存，下一次搜索或播放立即生效。'})
  }
  function fallback(row,localId){
   if(!matching()||!row)return null
@@ -319,11 +370,11 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
  }
  function binding(){
   if(current.mode==='library'&&!service.summary&&!adapter.summary)return null
-  const mode=current.mode,active=profile,auto=matching(),onlineStream=lxStream.enabled
+  const mode=current.mode,sources=enabledScripts(current,profile),auto=matching(),onlineStream=lxStream.enabled
   return (row,local)=>{
    const matched=matchService(row)
    if(matched)return matched
-   if(onlineStream&&(!active||active.sources[row.source]?.length)){
+   if(onlineStream&&lxStream.supports(row.source)){
     return {id:local?.id,duration:local?.duration||row.duration,pending:true,onlinePlayable:true,coverArt:local?.coverArt||row.id,
      suffix:local?.suffix||'mp3',contentType:local?.contentType||'audio/mpeg',size:local?.size,bitRate:local?.bitRate}
    }
@@ -334,7 +385,7 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
    if(mode==='library')return local
    const online=publicTrack(publicId(row))
    if(mode==='public')return online||local
-   if(active&&!active.sources[row.source])return local||null
+   if(!sources.some(s=>!s.profile?.sources||s.profile.sources[row.source]?.length))return local||null
    // Custom sources resolve on play. A declaration alone is not proof of audio.
    return {id:local?.id,duration:local?.duration||row.duration,pending:true}
   }

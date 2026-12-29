@@ -113,3 +113,26 @@ test('playback hands actual track IDs, quality and local catalog requests to the
  assert.equal((await send('save',{config:{...custom,script,quality:'128k'}})).status,200)
  assert.equal(await panel.choose(song,'local-demo'),null)
 })
+
+test('legacy LX settings migrate on edit and preserve ordering, activation and source privacy',async t=>{
+ const {send,options,file}=panelFixture(t)
+ writeFileSync(file,JSON.stringify(custom))
+ const panel=createPanel(options)
+ const api=async(action,fields={})=>(await send(action,fields,privateOrigin,panel)).body
+ assert.equal((await api('read')).config.script,custom.script)
+ const initial=await api('listScripts')
+ assert.equal(initial.scripts.length,1)
+ assert.ok(!('script' in initial.scripts[0]))
+ const script='/* backup */'+custom.script
+ const added=await api('addScript',{script})
+ const id=added.scripts[1].id
+ assert.equal((await api('moveScript',{id,direction:'up'})).config.script,script)
+ assert.equal((await api('toggleScript',{id,enabled:false})).config.script,custom.script)
+ assert.equal((await api('save',{config:custom})).scripts.length,2)
+ const saved=JSON.parse(readFileSync(file))
+ assert.equal(saved.script,custom.script)
+ assert.equal(saved.scripts[0].enabled,false)
+ assert.equal((await api('deleteScript',{id})).scripts.length,1)
+ for(const url of ['http://127.0.0.1','http://100.64.0.1','https://a.ts.net','http://[::1]','file:///etc/passwd'])
+  assert.equal((await api('addScript',{url})).ok,false)
+})

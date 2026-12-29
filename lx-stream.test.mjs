@@ -419,3 +419,19 @@ test('tx stream hedges slow upstream with kw fallback after 1.8s',async()=>{
  assert.equal(res.headers.get('x-lx-source'),'lx-stream-fallback-kw')
  assert(elapsed<3200,'expected hedge to start kw well before tx timeout, got '+elapsed+'ms')
 })
+
+test('LX scripts respect priority, ignore disabled and unsupported entries, and fall through misses and Ogg',async()=>{
+ const attempts=[]
+ const open=async url=>{
+  const id=new URL(url).pathname
+  attempts.push(id)
+  return mockResponse(200,{'content-type':'application/json'},JSON.stringify(id==='/miss'?{}:{url:'https://media.example.com'+id}))
+ }
+ const entry=(id,priority,enabled=true,source='tx')=>({id,priority,enabled,
+  script:demoScript.replace('/api?', '/'+id+'?'),profile:{sources:{[source]:['128k']}}})
+ const cfg={mode:'lx',quality:'128k',scripts:[entry('win.mp3',4),entry('miss',2),entry('off',0,false),entry('other',1,true,'kw'),entry('audio.ogg',3)]}
+ const stream=createLXStream({getConfig:()=>cfg,open,enabled:true})
+ const row={source:'tx',sourceId:'001',title:'Demo',artist:'Artist',duration:200,refs:{mid:'001'}}
+ assert.equal(await stream.resolve(row),'https://media.example.com/win.mp3')
+ assert.deepEqual(attempts,['/miss','/audio.ogg','/win.mp3'])
+})

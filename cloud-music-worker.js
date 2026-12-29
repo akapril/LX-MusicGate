@@ -1,3 +1,5 @@
+import {scriptControls,scriptControlsJs} from './script-controls.js'
+import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from './lx-scripts.js'
 // Pure Cloudflare Workers Subsonic server backed by D1 + QuickJS WASM.
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
 import {Buffer} from 'node:buffer'
@@ -307,11 +309,21 @@ async function ensureCircuitHydrated(db,ctx){
   }
  }catch{}
 }
-async function getActiveScript(db){
- if(scriptCache.until>Date.now()&&scriptCache.val)return scriptCache.val
- const row=await db.prepare("SELECT * FROM lx_scripts WHERE id='active'").first()
+async function importCloudScript(value){
+ if(!isSafePublicHttpUrl(value))throw Error('无效地址')
+ const response=await fetch(importAddress(value),{redirect:'manual',signal:AbortSignal.timeout(10000)})
+ try{return await readSource(response.body,response.status,response.headers.get('content-length'))}
+ finally{if(response.body&&!response.body.locked)await response.body.cancel().catch(()=>{})}
+}
+
+async function getActiveScript(db,fresh=false){
+ if(!fresh&&scriptCache.db===db&&scriptCache.until>Date.now()&&scriptCache.val)return scriptCache.val
+ const {results}=await db.prepare("SELECT * FROM lx_scripts WHERE id IN ('active','scripts')").all()
+ const row=results.find(r=>r.id==='active')
+ const saved=results.find(r=>r.id==='scripts')
  const parsed=row?{...row,profile:row.profile?JSON.parse(row.profile):null}:null
- scriptCache={val:parsed,until:Date.now()+60*1000}
+ if(parsed&&saved)parsed.scripts=scriptList({scripts:JSON.parse(saved.script)})
+ scriptCache={db,val:parsed,until:Date.now()+60*1000}
  return parsed
 }
 
@@ -363,16 +375,18 @@ async function resolveWithFallback(db,row,ctx,{prewarm=false}={}){
 
  const innerWork=(async()=>{
   const tryOne=async target=>{
-   const declared=cfg.profile?.sources?.[target.source]
-   const qs=quality!=='auto'?[quality]:(Array.isArray(declared)&&declared.length?(declared.includes('128k')?['128k',...declared.filter(q=>q==='320k'||q==='flac')]:[declared[0]]):['128k'])
    let oggHit=null,expiredHit=null
-   for(let i=0;i<qs.length;i++){
-    const q=qs[i]
-    const url=await resolveWasmLX(cfg.script,target,{quality:q,maxRequests:20,timeoutMs:2500})
-    if(!url){if(quality==='auto'&&i===0)break;continue}
-    if(isKuwoUrlExpired(url)){expiredHit={url,quality:q,expired:true};continue}
-    if(!isOggUrl(url))return {url,quality:q}
-    if(!oggHit)oggHit={url,quality:q,ogg:true}
+   for(const entry of enabledScripts(cfg,cfg.profile,target.source)){
+    const declared=entry.profile?.sources?.[target.source]
+    const qs=quality!=='auto'?[quality]:(Array.isArray(declared)&&declared.length?(declared.includes('128k')?['128k',...declared.filter(q=>q==='320k'||q==='flac')]:[declared[0]]):['128k'])
+    for(let i=0;i<qs.length;i++){
+     const q=qs[i]
+     const url=await resolveWasmLX(entry.script,target,{quality:q,maxRequests:20,timeoutMs:2500}).catch(()=>null)
+     if(!url){if(quality==='auto'&&i===0)break;continue}
+     if(isKuwoUrlExpired(url)){expiredHit={url,quality:q,expired:true};continue}
+     if(!isOggUrl(url))return {url,quality:q}
+     if(!oggHit)oggHit={url,quality:q,ogg:true}
+    }
    }
    return oggHit||expiredHit
   }
@@ -536,6 +550,7 @@ ${settingsHeader}
  <section class="card" role="tabpanel" id="sources" aria-labelledby="tab-sources">
   <h2><label for="script">洛雪音源脚本</label></h2>
   <p class="note">使用 QuickJS WASM 识别脚本，保存后所有用户共享此音源。</p>
+  ${scriptControls()}
   <div class="tools">
    <label>播放音质<select id="quality"><option value="auto">自动</option><option value="128k">128k</option><option value="320k">320k</option><option value="flac">FLAC</option><option value="flac24bit">FLAC 24-bit</option></select></label>
    <label>播放方式<select id="streamMode"><option value="redirect">302 直连（推荐）</option><option value="proxy">Worker 流式代理</option></select></label>
@@ -581,6 +596,7 @@ $('loginCard').onsubmit=async event=>{
   $('loginCard').hidden=true;$('main').hidden=false
   $('quality').value=d.config?.quality||'auto'
   $('streamMode').value=d.config?.streamMode||'redirect'
+  showScripts(d.scripts)
   $('script').value=d.config?.script||''
   $('p').value=''
   $('logout').hidden=false
@@ -592,11 +608,17 @@ $('loginCard').onsubmit=async event=>{
  }catch(e){$('loginMsg').hidden=false;$('loginMsg').textContent=e.message}
  finally{$('loginBtn').disabled=false}
 }
-$('saveScript').onclick=async()=>{
+const scriptEditor=$('script')
+${scriptControlsJs}
+$('saveScript').onclick=()=>changeScript('saveScript',{script:scriptEditor.value})
+async function changeScript(action,fields){
  $('saveMsg').textContent='正在用 QuickJS WASM 识别脚本并写入 D1…'
  try{
-  const d=await call('saveScript',{script:$('script').value,quality:$('quality').value,streamMode:$('streamMode').value})
-  $('activeScript').textContent='音源脚本 · '+(d.profile?.name||'已配置')
+  const d=await call(action,{...fields,quality:$('quality').value,streamMode:$('streamMode').value})
+  showScripts(d.scripts)
+  scriptEditor.value=d.script
+  scriptAddress.value=''
+  $('activeScript').textContent='音源脚本 · '+(d.profile?.name||'未配置')
   $('saveMsg').textContent=d.message
  }catch(e){$('saveMsg').textContent=e.message}
 }
@@ -628,25 +650,38 @@ async function handleApi(req,env){
  if(!users[u]||!safeEq(p,users[u]))return Response.json({ok:false,message:'账号或密码错误'},{status:401})
  const db=env.DB
  if(data.action==='read'){
-  const cfg=await getActiveScript(db)
+  const cfg=await getActiveScript(db,true)
   const cc=await db.prepare('SELECT COUNT(*) as n FROM charts').first()
-  return Response.json({ok:true,user:u,chartCount:cc?.n||0,config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null})
+  return Response.json({ok:true,user:u,chartCount:cc?.n||0,scripts:metadata(scriptList(cfg)),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null})
  }
- if(data.action==='saveScript'){
-  const script=String(data.script||'')
-  const quality=['auto','128k','320k','flac','flac24bit'].includes(data.quality)?data.quality:'auto'
-  const streamMode=data.streamMode==='proxy'?'proxy':'redirect'
+ if(data.action==='listScripts')return Response.json({ok:true,scripts:metadata(scriptList(await getActiveScript(db,true)))})
+ if(scriptActions.includes(data.action)){
   try{
-   const profile=await describeWasmLX(script)
-   await db.prepare(`INSERT INTO lx_scripts(id,name,version,mode,quality,streamMode,script,profile,updatedAt)
-    VALUES('active',?,?,'lx',?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,version=excluded.version,quality=excluded.quality,streamMode=excluded.streamMode,script=excluded.script,profile=excluded.profile,updatedAt=excluded.updatedAt`)
-    .bind(profile.name||'',profile.version||'',quality,streamMode,script,JSON.stringify(profile),new Date().toISOString()).run()
-   await db.prepare('DELETE FROM track_cache').run()
+   let detail
+   if(['addScript','saveScript'].includes(data.action)){
+    if(data.url)data.script=await importCloudScript(data.url)
+    detail=await describeWasmLX(checkSource(data.script))
+   }
+   const cfg=await getActiveScript(db,true)
+   const scripts=updateScripts(scriptList(cfg),data,detail)
+   const primary=scripts.find(s=>s.enabled)
+   const quality=['auto','128k','320k','flac','flac24bit'].includes(data.quality)?data.quality:cfg?.quality||'auto'
+   const streamMode=['proxy','redirect'].includes(data.streamMode)?data.streamMode:cfg?.streamMode||'redirect'
+   const updatedAt=new Date().toISOString()
+   const put=(id,script,name='',version='',profile=null)=>db.prepare(
+    "INSERT OR REPLACE INTO lx_scripts(id,name,version,mode,quality,streamMode,script,profile,updatedAt) VALUES(?,?,?,'lx',?,?,?,?,?)")
+    .bind(id,name,version,quality,streamMode,script,JSON.stringify(profile),updatedAt)
+   await db.batch([
+    put('active',primary?.script||'',primary?.name,primary?.version,primary?.profile),
+    put('scripts',JSON.stringify(scripts)),
+    db.prepare('DELETE FROM track_cache')
+   ])
    scriptCache={val:null,until:0}
    memUrlCache.clear()
-   return Response.json({ok:true,profile,message:'已通过 QuickJS WASM 校验并保存到 D1：'+profile.name+' '+profile.version+'（平台：'+Object.keys(profile.sources).join(', ')+'）'})
-  }catch(e){
-   return Response.json({ok:false,message:'脚本识别失败：'+(e?.message||'未知错误')},{status:400})
+   failCache.clear()
+   return Response.json({ok:true,scripts:metadata(scripts),script:primary?.script||'',profile:primary?.profile||null,message:'脚本列表已保存到 D1。'})
+  }catch{
+   return Response.json({ok:false,message:'保存失败，请检查脚本、公开直链或列表状态。'},{status:400})
   }
  }
  if(data.action==='refreshCharts'){

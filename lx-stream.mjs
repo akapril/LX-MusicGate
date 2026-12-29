@@ -1,3 +1,4 @@
+import {enabledScripts} from './lx-scripts.js'
 // Generic runtime bridge and SSRF-safe public HTTP/HTTPS proxy for user-saved
 // LX custom source scripts. Runs only in the authenticated private service.
 import http from 'node:http'
@@ -470,13 +471,17 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
 
  function currentHash(){
   const cfg=getConfig?.()
-  const script=cfg?.mode==='lx'&&typeof cfg.script==='string'?cfg.script:''
-  if(script!==lastScript){lastScript=script;scriptHash=script?digest(script):''}
+  // Panel edits replace the array. Avoid serializing every source for every cache lookup.
+  const script=cfg?.mode==='lx'?(cfg.scripts||cfg.script||''):''
+  if(script!==lastScript){
+   lastScript=script
+   scriptHash=Array.isArray(script)?digest(JSON.stringify(enabledScripts(cfg).map(s=>s.script))):script?digest(script):''
+  }
   return scriptHash
  }
  function available(){
   const cfg=getConfig?.()
-  return cfg?.mode==='lx'&&typeof cfg.script==='string'&&cfg.script.trim().length>0
+  return cfg?.mode==='lx'&&enabledScripts(cfg).length>0
  }
  function state(){
   const ok=available()
@@ -603,8 +608,8 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
  async function resolve(row,{bypassCache=false,failedUrl}={}){
   if(!row||!available())return null
   const cfg=getConfig()
-  const profile=getProfile?.()
-  if(profile?.sources&&!profile.sources[row.source]?.length)return null
+  const scripts=enabledScripts(cfg,getProfile?.(),row.source)
+  if(!scripts.length&&!(row.source==='kw'&&open===openPublic&&enabledScripts(cfg).length>1))return null
   const key=cacheKey(row)
   const hit=cache.get(key)
   if(bypassCache&&failedUrl){
@@ -632,8 +637,17 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
      return fast.url
     }
    }
-   const candidates=qualityCandidates(cfg,profile,row.source)
-   const winner=await resolveWithRace(cfg,profile,row,candidates)
+   let winner=null,ogg=null
+   for(const {script,profile} of scripts){
+    const candidates=qualityCandidates(cfg,profile,row.source)
+    const hit=await resolveWithRace({...cfg,script},profile,row,candidates).catch(()=>null)
+    if(gen!==epoch)return null
+    if(!hit)continue
+    if(isOggStream('',hit.url)){ogg??=hit;continue}
+    winner=hit
+    break
+   }
+   winner??=ogg
    if(gen!==epoch)return null
    if(!winner){
     if(failCache.size>=maxCacheEntries)failCache.delete(failCache.keys().next().value)
@@ -933,8 +947,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   get mode(){return streamMode},
   supports:source=>{
    if(!available()||!enabled)return false
-   const profile=getProfile?.()
-   return !profile?.sources||Boolean(profile.sources[source]?.length)
+   return enabledScripts(getConfig(),getProfile?.(),source).length>0
   }
  }
 }

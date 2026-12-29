@@ -1,3 +1,4 @@
+import {scriptControls,scriptControlsJs} from './script-controls.js'
 export const settingsStyles=`
 :root{color-scheme:light;--paper:#f2f5f4;--panel:#fff;--ink:#182c2d;--muted:#54686c;--rule:#dce6e3;--brand:#006a58;--tint:#e9f6f0;--danger:#a03231;--alert:#fff0ed;--entry:#f7f9f9;--lift:0 3px 16px #18353305;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--paper);font-size:16px;-webkit-text-size-adjust:100%}
 *{box-sizing:border-box}
@@ -335,11 +336,12 @@ GET 返回授权文件音频流，HEAD 仅返回响应头。
       </section>
       <section id="custom" hidden>
         <h2 id="scriptTitle">洛雪音源脚本</h2>
+        ${scriptControls(true)}
         <div class="linkbox">
-          <input type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" id="url" placeholder="粘贴 HTTPS 脚本地址" aria-label="粘贴 HTTPS 脚本地址" aria-describedby="urlTip" enterkeyhint="go">
-          <button type="button" class="primary" id="import">导入</button>
+          <input type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" id="url" placeholder="粘贴 HTTP(S) 脚本地址" aria-label="粘贴 HTTP(S) 脚本地址" aria-describedby="urlTip" enterkeyhint="go">
+          <button type="button" class="primary" id="import">预览</button>
         </div>
-        <small id="urlTip">仅支持公开 HTTPS 直链，限 443 端口、256 KiB，不跟随重定向。</small>
+        <small id="urlTip">填入公开 HTTP(S) 直链后可预览或从 URL 新增。仅限默认端口和 256 KiB 以内，不跟随重定向。</small>
         <div id="profile" aria-live="polite" hidden></div>
         <div class="tools">
           <label class="pick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>选择 .js 文件<input id="file" type="file" accept=".js,application/javascript,text/javascript"></label>
@@ -442,6 +444,8 @@ function clear(secretMessage){
  byId('diagnosis').textContent=''
  version++
  pending?.abort()
+ showScripts()
+ scriptAddress.value=''
  key=origin=baseline=code.value=url.value=pwd.value=byId('file').value=''
  preset=null
  reveal(false)
@@ -491,6 +495,20 @@ async function request(path,body){
 function send(action,fields={}){
  return request(origin+'/api/sources',{password:key,action,...fields})
 }
+const scriptEditor=code
+${scriptControlsJs}
+function changeScript(action,fields){
+ run('正在保存脚本列表…',()=>send(action,fields),response=>{
+  showScripts(response.scripts)
+  scriptAddress.value=''
+  code.value=response.config.script
+  baseline=JSON.stringify({...JSON.parse(baseline),script:code.value})
+  refresh()
+  showProfile(response.profile)
+  renderLXRedirect(response)
+  notice('status',response.message)
+ })
+}
 function config(){
  return {providers:platforms.filter(k=>byId(k).checked),mode:modes.find(k=>byId(k).checked),script:code.value,quality:byId('quality').value||'auto'}
 }
@@ -533,7 +551,7 @@ async function signin(secret){
   key=secret
   const response=await send('read')
   if(id!==version)return
-  render(response.config)
+  showScripts(response.scripts);render(response.config)
   publicRedirect.checked=response.publicRedirect===true
   renderLXRedirect(response)
   renderLibrary(response.library)
@@ -973,7 +991,8 @@ function https(value,message,standardPort=false){
 }
 url.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();byId('import').click()}}
 byId('import').onclick=()=>run('正在导入脚本…',()=>{
- const address=https(url.value.trim(),'请输入公开的 HTTPS 脚本直链，仅支持 443 端口。',true)
+ const address=url.value.trim()
+ if(!/^https?:[/][/]/i.test(address))fail('请输入公开的 HTTP(S) 脚本直链。')
  return send('import',{url:address})
 },response=>fill(response.script,response.profile))
 byId('libraryForm').onsubmit=e=>{
@@ -1002,7 +1021,7 @@ for(const button of ['test','save','diagnose']){
   if(c.mode==='lx'||c.script)checkScript(c.script)
   return send(action,{config:c})
  },response=>{
-  if(saving){render(response.config);renderLXRedirect(response)}
+  if(saving){showScripts(response.scripts);render(response.config);renderLXRedirect(response)}
   if(response.profile)showProfile(response.profile)
   notice(output,response.message||(saving?'设置已保存，立即生效。':'测试通过。测试不会保存设置。'))
  },output)
