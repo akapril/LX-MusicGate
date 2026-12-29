@@ -132,3 +132,49 @@ for(const cloud of [false,true]){
   assert.equal(job.history.length,1)
  })
 }
+
+test('admin task page displays safe status, retries, pauses and clears late responses after logout',async t=>{
+ const {taskCard,taskJs}=await import('../src/settings/task-ui.js')
+ let chromium
+ try{({chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright'))}
+ catch(error){
+  if(process.env.PLAYWRIGHT_MODULE||error.code!=='ERR_MODULE_NOT_FOUND')throw error
+  return t.skip('Provide a local Playwright installation')
+ }
+ const {settingsStyles}=await import('../src/settings/settings-components.js')
+ const browser=await chromium.launch({channel:'chrome',headless:true})
+ t.after(()=>browser.close())
+ const page=await browser.newPage({viewport:{width:375,height:812}})
+ page.setDefaultTimeout(4000)
+ await page.setContent('<style>'+settingsStyles+'</style><main class="wrap"><button id="tab-tasks"></button><section id="tasks">'+taskCard+'</section></main>')
+ await page.addScriptTag({content:taskJs})
+ await page.evaluate(()=>{
+  window.log=[]
+  window.reset=bindTasks(async(action,payload)=>{
+   log.push([action,payload?.id])
+   if(window.stall)await new Promise(r=>{window.release=r})
+   const paused=action==='pauseTask'
+   const first=action==='listTasks'
+   return {ok:true,tasks:[{name:'榜单刷新',id:'charts',paused,status:paused?'paused':first?'error':'ready',processed:2,total:4,
+    message:'<i>结果</i>',lastRun:'2026-01-01T01:00:00Z',nextRun:paused?null:'2026-01-01T01:30:00Z',
+    durationMs:352,history:[{lastRun:'2026-01-01T01:00:00Z',status:'error',automatic:true,durationMs:352,message:'<b>故障</b>'}]}]}
+  })
+  reset(true)
+  document.querySelector('#tab-tasks').dispatchEvent(new Event('showtasks'))
+ })
+ const click=name=>page.getByRole('button',{name,exact:true}).click()
+ await page.getByText('榜单刷新').waitFor()
+ assert.equal(await page.locator('#tasks i').count(),0)
+ await page.locator('#tasks details summary').click()
+ await page.getByText(/<b>故障/).waitFor()
+ assert.equal(await page.locator('#tasks b').count(),0)
+ assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true)
+ await click('重试')
+ await click('暂停')
+ await click('恢复')
+ assert.deepEqual(await page.evaluate(()=>log),[['listTasks',undefined],['runTask','charts'],['pauseTask','charts'],['resumeTask','charts']])
+ await page.evaluate(()=>{window.stall=true})
+ await click('刷新列表')
+ await page.evaluate(()=>{reset(false);window.release()})
+ assert.doesNotMatch(await page.locator('#tasks').innerText(),/榜单刷新/)
+})
