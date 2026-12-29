@@ -16,7 +16,7 @@ import {isSafePublicHttpUrl} from './cloud-lx-wasm.js'
 import {privateHeaders,md5Hex,safeEq,parseUsers} from './auth.js'
 import {handleApi} from './settings-api.js'
 import {queueSelection,restoreQueue} from '../shared/play-queue.js'
-import {findTracks,persistTracks,findTrack,findTrackByMeta,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
+import {findTracks,persistTracks,findTrack,findTrackByMeta,beginCatalogRead,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
 import {searchAll} from './search.js'
 import {fetchCoverUrl,fetchCoverImage,fetchLyrics,parseStructured} from './extras.js'
 import {preferences,loadPool,refreshPool,refreshChartsInD1,loadCharts,cachedCharts} from './discovery.js'
@@ -173,9 +173,9 @@ export default {
   }
 
   if(['search','search2','search3'].includes(action)){
+   const snapshot=beginCatalogRead()
    const [{selected,rows:remote},stars]=await Promise.all([routeSearch(action,p,searchAll,req.method),ensureStars()])
-   if(remote.length){
-    await rememberTracks(remote,db)
+   if(remote.length&&await rememberTracks(remote,db,snapshot)){
     if(ctx?.waitUntil)ctx.waitUntil(resolveWithFallback(db,remote[0],ctx,{prewarm:true}).catch(()=>{}))
    }
    let hits=remote.length?remote.map(r=>({...toSong(r),remoteHit:true})):await ensureBaseSongs()
@@ -290,8 +290,9 @@ export default {
   if(action==='getTopSongs'){
    const artist=get('artist')||(get('id')?((await ensureBaseSongs()).find(s=>s.artistId===get('id'))?.artist||''):'')
    if(!artist)return reply({topSongs:{song:[]}})
+   const snapshot=beginCatalogRead()
    const extra=await searchAll(stripParens(artist)||artist,['kw','tx','kg'])
-   await rememberTracks(extra,db)
+   await rememberTracks(extra,db,snapshot)
    const count=Math.min(50,Number(get('count'))||20)
    return reply({topSongs:{song:extra.slice(0,count).map(r=>publicSong(toSong(r)))}})
   }
@@ -299,8 +300,9 @@ export default {
    const seed=await findTrack(db,currentUser,get('id'))
    let pool=await ensureBaseSongs()
    if(seed?.artist){
+    const snapshot=beginCatalogRead()
     const extra=await searchAll(stripParens(seed.artist)||seed.artist,['kw','tx','kg'])
-    await rememberTracks(extra,db)
+    await rememberTracks(extra,db,snapshot)
     pool=extra.map(r=>toSong(r)).concat(pool)
    }
    const list=pool.filter(s=>s.id!==get('id')).slice(0,Math.min(50,Number(get('count'))||20)).map(publicSong)

@@ -239,8 +239,12 @@ export function collection(file,{recommendations=false,username='lx'}={}){
         return allLX.all()
       }
       const saved=savedTracks().map(readTrack)
-      const known=new Set(saved.map(row=>row.id))
-      const shown=saved.concat([...selected.values()].filter(row=>!known.has(row.id)))
+      const known=new Map(saved.map(row=>[row.id,row]))
+      // Keep the provider's exact-match order, but use the owner's metadata
+      // when a search result is already saved. Local files still come first.
+      const shown=scope&&selected.size?
+        [...selected.values()].map(row=>known.get(row.id)||row).concat(saved.filter(row=>!selected.has(row.id))):
+        saved.concat([...selected.values()].filter(row=>!known.has(row.id)))
       let songs=local.concat(shown.map(row=>{
         const song=lxSong(row,idx,viaScript,display?.titleSuffix)
         if(scope&&selected.has(row.id))song.remoteHit=true

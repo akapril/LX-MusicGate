@@ -8,14 +8,17 @@ const memTracks=new Map()
 const sharedHits=new Map()
 const pendingTracks=new Map()
 let trackRevision=0
+let catalogWrites=new WeakMap(),lastStamp=0
 const lastPlayedByUser=new Map()
 const trackKey=(username,id)=>JSON.stringify([username||'',id])
 
 // Only shared provider and chart rows have an empty owner.
-function cacheTrack(row,db){
+function cacheTrack(row,db,stamp=0){
  const key=trackKey(row.username,row.id)
+ const prev=memTracks.get(key)
+ if(!row.username&&prev?.db===db&&prev?.stamp>stamp)return prev.row
  memTracks.delete(key)
- memTracks.set(key,{row,db})
+ memTracks.set(key,{row,db,stamp})
  if(memTracks.size>maxTracks)memTracks.delete(memTracks.keys().next().value)
  return row
 }
@@ -31,6 +34,7 @@ export function evictUserTrack(username,id){
 
 export function clearTrackCache(){
  trackRevision++
+ catalogWrites=new WeakMap()
  pendingTracks.clear()
  memTracks.clear()
  sharedHits.clear()
@@ -40,28 +44,82 @@ export function trackCacheSize(){
  return memTracks.size
 }
 
-export async function rememberTracks(rows,db){
+// Stamp the start of the lookup, not its completion. A cache reset detaches
+// running searches, and a slow D1 write must not replace a newer result.
+export function beginCatalogRead(){
+ lastStamp=Math.max(Date.now(),lastStamp+1)
+ return {writes:catalogWrites,stamp:lastStamp}
+}
+
+const pageBytes=128*1024
+const encoder=new TextEncoder()
+function catalogPages(rows){
+ const pages=[]
+ let page=[],size=2
+ for(const row of rows){
+  const refs=refsForStorage(row)
+  const fields=[String(row.id),String(row.source||''),String(row.sourceId||''),String(row.title||''),
+   String(row.artist||''),String(row.album||''),Number(row.duration)||0,JSON.stringify(refs),row.coverUrl||null]
+  let item=JSON.stringify(fields)
+  let length=encoder.encode(item).byteLength
+  // Keep the playable ID if an unusually large cover hint or set of
+  // alternates would otherwise make the whole page fail.
+  if(length+2>pageBytes){
+   delete refs._alts
+   fields[7]=JSON.stringify(refs)
+   fields[8]=null
+   item=JSON.stringify(fields)
+   length=encoder.encode(item).byteLength
+   if(length+2>pageBytes)continue
+  }
+  if(size+length+1>pageBytes&&page.length){
+   pages.push('['+page.join(',')+']')
+   page=[]
+   size=2
+  }
+  page.push(item)
+  size+=length+1
+ }
+ if(page.length)pages.push('['+page.join(',')+']')
+ return pages
+}
+
+async function writeCatalog(db,pages,snapshot){
+ const stmt=db.prepare(`INSERT INTO meta_tracks(id,source,sourceId,title,artist,album,duration,refs,coverUrl,updatedAt)
+  SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),
+   json_extract(value,'$[3]'),json_extract(value,'$[4]'),json_extract(value,'$[5]'),
+   json_extract(value,'$[6]'),json_extract(value,'$[7]'),json_extract(value,'$[8]'),?
+  FROM json_each(?) WHERE true
+  ON CONFLICT(id) DO UPDATE SET refs=json_patch(meta_tracks.refs,excluded.refs),coverUrl=coalesce(excluded.coverUrl,meta_tracks.coverUrl),
+   title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration,
+   updatedAt=excluded.updatedAt WHERE excluded.updatedAt>=meta_tracks.updatedAt`)
+ for(const page of pages){
+  if(snapshot.writes!==catalogWrites)return
+  await db.batch([stmt.bind(snapshot.stamp,page)])
+ }
+}
+
+export async function rememberTracks(rows,db,snapshot=beginCatalogRead()){
+ if(snapshot.writes!==catalogWrites)return false
  const valid=[]
- for(const r of rows){
-  if(!r?.id||r.username)continue
-  valid.push(cacheTrack(r,db))
+ for(const row of rows){
+  if(!row?.id||row.username)continue
+  if(cacheTrack(row,db,snapshot.stamp)===row)valid.push(row)
  }
  if(db&&valid.length){
-  const nowMs=Date.now()
-  const stmt=db.prepare(`INSERT INTO meta_tracks(id,source,sourceId,title,artist,album,duration,refs,coverUrl,updatedAt) VALUES(?,?,?,?,?,?,?,?,?,?)
-   ON CONFLICT(id) DO UPDATE SET refs=json_patch(meta_tracks.refs,excluded.refs),coverUrl=coalesce(excluded.coverUrl,meta_tracks.coverUrl),
-   title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration,
-   updatedAt=excluded.updatedAt`)
-  try{
-   await db.batch(valid.slice(0,40).map(r=>{
-    const storeRefs=refsForStorage(r)
-    return stmt.bind(
-     String(r.id),String(r.source||''),String(r.sourceId||''),String(r.title||''),String(r.artist||''),
-     String(r.album||''),Number(r.duration)||0,JSON.stringify(storeRefs),r.coverUrl||null,nowMs
-    )
-   }))
-  }catch{}
+  const pages=catalogPages(valid)
+  const pending=catalogWrites.get(db)||new Map()
+  catalogWrites.set(db,pending)
+  // The same IDs may have different cover hints, alternate versions or
+  // recording metadata. Share writes only for identical public snapshots.
+  const key=pages.join('\n')
+  if(!pending.has(key)){
+   const job=writeCatalog(db,pages,snapshot).catch(()=>{}).finally(()=>pending.delete(key))
+   pending.set(key,job)
+  }
+  await pending.get(key)
  }
+ return snapshot.writes===catalogWrites
 }
 
 function readTrack(row){
@@ -91,7 +149,7 @@ export async function findTrack(db,username,id){
 }
 
 async function loadTrack(db,username,id,shared,current){
- const cache=row=>current()?cacheTrack(row,db):row
+ const cache=row=>current()?cacheTrack(row,db,row.updatedAt||0):row
  const saved=await db.prepare('SELECT * FROM user_tracks WHERE username=? AND id=?').bind(username,id).first()
  if(saved)return cache(readTrack({...saved,username}))
  // Remember only that this user fell back to the catalog, never a stale copy of it.
