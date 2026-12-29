@@ -30,6 +30,10 @@ test('fixed public recording checks the GET itself and supports seeking', async 
  assert.equal(get.mock.callCount(),3)
  assert.equal(get.mock.calls[2].arguments[1].headers.Range,'bytes=4096-8191')
  assert.equal(partial.headers.get('Content-Range'),'bytes 4096-8191/'+track.size)
+ for(const span of ['bytes 0-4095/1943425','bytes 4096-8191/2000000','bytes 4096-8190/1943425']){
+  responses.push(new Response(null,{status:206,headers:{...ogg,'Content-Length':'4096','Content-Range':span}}))
+  assert.equal((await play('bytes=4096-8191')).status,502)
+ }
  responses.push(new Response(null,{headers:{...ogg,'Content-Length':'4096'}}))
  assert.equal((await play()).status,502)
  responses.push(new Response(null,{headers:{'Content-Type':'text/html','Content-Length':String(track.size)}}))

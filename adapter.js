@@ -1,3 +1,4 @@
+import {span} from './byte-range.js'
 const ua={'User-Agent':'LX-MusicGate/1.0 (public domain audio playback)'}
 export function adapter(original){
  const report={source:'none',resolved:false,reason:'No bundled third-party LX source script'}
@@ -5,8 +6,11 @@ export function adapter(original){
  async stream(req,{size}){
   const range=req.headers.get('Range')
   const invalid=()=>new Response(null,{status:416,headers:{'Content-Range':'bytes */'+size}})
-  if(range&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(range))return invalid()
-  // Validate the actual transfer headers with LX. A separate HEAD doubles startup
+  const wanted=span(range,size)
+  if(!wanted)return invalid()
+  const {first,last}=wanted
+  const contentRange=range?'bytes '+first+'-'+last+'/'+size:null
+  // Validate the actual transfer. A separate HEAD doubles startup
   // latency and may refer to different bytes than the client receives.
   let r
   for(let attempt=0;attempt<2;attempt++){
@@ -20,8 +24,9 @@ export function adapter(original){
     if(attempt)return new Response(null,{status:502,headers:{'Cache-Control':'no-store','X-LX-Error':'network'}})
    }finally{clearTimeout(timer)}
   }
-  if(r.status!==(range?206:200)||!r.headers.get('content-type')?.includes('ogg')||
-    (range&&!r.headers.has('content-range'))||!lx.validateMedia(Object.fromEntries(r.headers),r.status,size)){
+  const type=r.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+  if(r.status!==(range?206:200)||!['application/ogg','audio/ogg'].includes(type)||
+     r.headers.get('content-range')!==contentRange||r.headers.get('content-length')!==String(last-first+1)){
    await r.body?.cancel()
    if(r.status===429){
     const raw=r.headers.get('retry-after')||''
