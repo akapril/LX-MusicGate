@@ -1,0 +1,149 @@
+import {scriptControls,scriptControlsJs} from '../settings/script-controls.js'
+import {poolCard,poolJs,userCard,displayCard,managementJs,settingsStyles,settingsHeader,settingsTabs,settingsNavigation,diagnosticsHtml,diagnosticsJs} from '../settings/settings-components.js'
+
+export function cloudSettingsHtml(){
+ return `<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LX-MusicGate · 设置</title>
+<style>${settingsStyles}</style></head><body>
+<main class="wrap">
+${settingsHeader}
+<form class="card" id="loginCard">
+ <h2>连接 LX-MusicGate</h2>
+ <label>用户名<input id="u" type="text" autocomplete="username"></label>
+ <label>密码<input id="p" type="password" autocomplete="current-password"></label>
+ <button class="primary" id="loginBtn">连接服务</button>
+ <pre class="result" role="status" id="loginMsg" hidden></pre>
+</form>
+<div id="main" hidden>
+ ${settingsTabs}
+ <section role="tabpanel" id="overview" aria-labelledby="tab-overview" hidden>
+  <div class="card">
+   <h2>服务状态</h2>
+   <p id="account"></p>
+   <small id="activeScript"></small>
+   <small id="chartCount"></small>
+  </div>
+  ${userCard(true)}
+ </section>
+ <section role="tabpanel" id="sources" aria-labelledby="tab-sources">
+  <p class="card note" id="guestNote" hidden>当前账号仅可管理个人歌单，音源与系统设置需主账号 lx 操作。</p>
+  <div class="card" id="sourceCard">
+   <h2><label for="script">洛雪音源脚本</label></h2>
+   <p class="note">所有用户共享此音源。</p>
+   ${scriptControls()}
+   <div class="tools">
+    <label>播放音质<select id="quality"><option value="auto">自动</option><option value="128k">128k</option><option value="320k">320k</option><option value="flac">FLAC</option><option value="flac24bit">FLAC 24-bit</option></select></label>
+    <label>播放方式<select id="streamMode"><option value="redirect">302 直连（推荐）</option><option value="proxy">Worker 流式代理</option></select></label>
+   </div>
+   <textarea id="script" rows="8" spellcheck="false" placeholder="在此粘贴 LX 自定义源 .js 脚本"></textarea>
+   <div class="tools"><button class="primary" id="saveScript">保存脚本</button></div>
+   <pre class="result" role="status" id="saveMsg"></pre>
+  </div>
+ </section>
+ <section role="tabpanel" id="playlists" aria-labelledby="tab-playlists" hidden>
+  ${displayCard}
+  <div class="card">
+   <h2><label for="wyInput">导入网易云公开歌单</label></h2>
+   <p class="note">歌单将保存到当前账号。</p>
+   <div class="tools"><input type="text" id="wyInput" placeholder="粘贴歌单链接 / 歌单 ID"></div>
+   <button class="primary" id="wyBtn">导入歌单</button>
+   <pre class="result" role="status" id="wyMsg" hidden></pre>
+  </div>
+  <div class="card" id="chartCard">
+   <h2>公开榜单</h2>
+   <div class="tools"><button id="refreshCharts">立即刷新已启用榜单</button></div>
+   <pre class="result" role="status" id="chartMsg"></pre>
+  </div>
+  ${poolCard}
+ </section>
+ <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
+  ${diagnosticsHtml}
+  <div class="card" id="probeCard">
+  <h2>出口与 WASM 探测</h2>
+  <p class="note">检查 Cloudflare 网络出口、平台搜索与 QuickJS WASM 解析。</p>
+  <div class="tools"><button class="primary" id="probeBtn">开始探测</button></div>
+  <pre class="result" role="status" id="statusMsg"></pre>
+  </div>
+ </section>
+</div>
+</main>
+<script>
+${settingsNavigation}
+let auth={u:'',p:''}
+const $=id=>document.getElementById(id)
+const call=(action,extra={})=>fetch('/api/sources',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,...auth,...extra})}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.message||'请求失败');return d})
+${managementJs}
+const management=bindManagement(call,true)
+${poolJs}
+const renderPool=bindPool(call)
+${diagnosticsJs}
+bindDiagnostics(call)
+$('logout').onclick=()=>location.reload()
+$('loginCard').onsubmit=async event=>{
+ event.preventDefault()
+ $('loginBtn').disabled=true
+ auth={u:$('u').value.trim(),p:$('p').value}
+ try{
+  const d=await call('read')
+  management(d)
+  renderPool(d.pool)
+  const isAdmin=d.admin===true
+  $('guestNote').hidden=isAdmin
+  $('sourceCard').hidden=!isAdmin
+  $('chartCard').hidden=!isAdmin
+  $('refreshPool').hidden=!isAdmin
+  $('clearCache').hidden=$('resetCircuit').hidden=$('probeCard').hidden=!isAdmin
+  $('loginCard').hidden=true;$('main').hidden=false
+  $('quality').value=d.config?.quality||'auto'
+  $('streamMode').value=d.config?.streamMode||'redirect'
+  showScripts(d.scripts)
+  $('script').value=d.config?.script||''
+  $('p').value=''
+  $('logout').hidden=false
+  $('session').textContent='已登录 · '+d.user
+  $('session').dataset.on='yes'
+  $('account').textContent='当前用户 · '+d.user+(isAdmin?'（主账号）':'')
+  $('chartCount').textContent='公开榜单 · '+d.chartCount+' 张'
+  $('activeScript').textContent='音源脚本 · '+(d.config?.name||'未配置')
+ }catch(e){$('loginMsg').hidden=false;$('loginMsg').textContent=e.message}
+ finally{$('loginBtn').disabled=false}
+}
+const scriptEditor=$('script')
+${scriptControlsJs}
+$('saveScript').onclick=()=>changeScript('saveScript',{script:scriptEditor.value})
+async function changeScript(action,fields){
+ $('saveMsg').textContent='正在用 QuickJS WASM 识别脚本并写入 D1…'
+ try{
+  const d=await call(action,{...fields,quality:$('quality').value,streamMode:$('streamMode').value})
+  showScripts(d.scripts)
+  scriptEditor.value=d.script
+  scriptAddress.value=''
+  $('activeScript').textContent='音源脚本 · '+(d.profile?.name||'未配置')
+  $('saveMsg').textContent=d.message
+ }catch(e){$('saveMsg').textContent=e.message}
+}
+$('refreshCharts').onclick=async()=>{
+ $('chartMsg').textContent='正在刷新已启用榜单…'
+ try{
+  const d=await call('refreshCharts')
+  $('chartMsg').textContent=d.message
+  $('chartCount').textContent='公开榜单 · '+d.count+' 张'
+ }catch(e){$('chartMsg').textContent=e.message}
+}
+$('probeBtn').onclick=async()=>{
+ $('statusMsg').textContent='正在实测 CF 出口搜索与 QuickJS WASM 解析…'
+ try{
+  const d=await call('probe')
+  const sc=d.searchCounts||{}
+  const w=typeof d.wasmInit==='string'?d.wasmInit:d.wasmInit?.ok?'初始化 '+d.wasmInit.ms+' ms（'+(d.wasmInit.sources||[]).join('/')+'）':'失败'
+  const fmt=r=>r?(r.ok?'成功':'失败')+' '+r.ms+' ms'+(r.host?' · '+r.host:''):'无'
+  $('statusMsg').textContent=['搜索 '+d.searchMs+' ms（酷我 '+sc.kw+' / QQ '+sc.tx+' / 酷狗 '+sc.kg+'）','WASM · '+w,'试解 1 · '+fmt(d.firstResolve),'试解 2 · '+fmt(d.secondResolve)].join('\\n')
+ }catch(e){$('statusMsg').textContent=e.message}
+}
+$('wyBtn').onclick=async()=>{
+ $('wyMsg').hidden=false;$('wyMsg').textContent='正在读取网易云歌单并匹配曲目…'
+ try{const d=await call('importNetease',{input:$('wyInput').value.trim()});$('wyMsg').textContent=d.message}catch(e){$('wyMsg').textContent=e.message}
+}
+</script></body></html>`
+}

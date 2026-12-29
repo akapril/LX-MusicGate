@@ -1,0 +1,255 @@
+import {createHistory,audioDetails,failure} from '../shared/diagnostics.js'
+import {scriptList,enabledScripts} from '../lx/lx-scripts.js'
+import {resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler} from './cloud-lx-wasm.js'
+import {stripParens,sameSong} from './track.js'
+import {searchAll} from './search.js'
+
+function isOggUrl(url,ct=''){
+ const m=String(ct).split(';')[0].trim().toLowerCase()
+ if(m==='audio/ogg'||m==='audio/x-ogg'||m==='application/ogg')return true
+ try{const p=new URL(url).pathname.toLowerCase();return p.endsWith('.ogg')||p.endsWith('.oga')}catch{return false}
+}
+
+function isKuwoUrlExpired(rawUrl,maxAgeSec=6600){
+ if(typeof rawUrl!=='string')return false
+ try{
+  const u=new URL(rawUrl)
+  if(!/(?:^|\.)kuwo\.cn$/i.test(u.hostname))return false
+  const m=/^\/[0-9a-f]{32}\/([0-9a-f]{8})\//i.exec(u.pathname)
+  if(!m)return false
+  const signedAt=parseInt(m[1],16)
+  if(!Number.isFinite(signedAt)||signedAt<=1600000000)return false
+  return Math.floor(Date.now()/1000)-signedAt>maxAgeSec
+ }catch{return false}
+}
+
+let scriptCache={val:null,until:0}
+let circuitHydratedAt=0
+const memUrlCache=new Map()
+export async function ensureCircuitHydrated(db,ctx){
+ if(circuitHydratedAt&&Date.now()-circuitHydratedAt<5*60*1000)return
+ circuitHydratedAt=Date.now()
+ setCircuitTripHandler((host,skipUntil)=>{
+  const p=db.prepare('INSERT OR REPLACE INTO track_cache(key,url,quality,expiresAt) VALUES(?,?,?,?)')
+   .bind('__circuit__:'+host,'1','hard',skipUntil).run().catch(()=>{})
+  if(ctx?.waitUntil)ctx.waitUntil(p)
+ })
+ try{
+  const now=Date.now()
+  const {results}=await db.prepare("SELECT key,expiresAt FROM track_cache WHERE key GLOB '__circuit__:*' AND expiresAt>?").bind(now).all()
+  if(results?.length){
+   hydrateHostCircuit(results.map(r=>({host:r.key.slice('__circuit__:'.length),skipUntil:r.expiresAt})))
+  }
+ }catch{}
+}
+
+export async function getActiveScript(db,fresh=false){
+ if(!fresh&&scriptCache.db===db&&scriptCache.until>Date.now()&&scriptCache.val)return scriptCache.val
+ const {results}=await db.prepare("SELECT * FROM lx_scripts WHERE id IN ('active','scripts')").all()
+ const row=results.find(r=>r.id==='active')
+ const saved=results.find(r=>r.id==='scripts')
+ const parsed=row?{...row,profile:row.profile?JSON.parse(row.profile):null}:null
+ if(parsed&&saved)parsed.scripts=scriptList({scripts:JSON.parse(saved.script)})
+ scriptCache={db,val:parsed,until:Date.now()+60*1000}
+ return parsed
+}
+
+const inflightResolve=new Map()
+const failCache=new Map()
+export const history=createHistory()
+let cacheGeneration=0
+
+export function clearPlaybackCache(){
+ cacheGeneration++
+ inflightResolve.clear()
+ scriptCache={val:null,until:0}
+ memUrlCache.clear()
+ failCache.clear()
+}
+export function playbackCacheStats(){
+ return {memUrlCache:memUrlCache.size,failCache:failCache.size}
+}
+export function hasRecentFailure(row,now){
+ for(const [key,value] of failCache){
+  if(value?.until>now&&key.endsWith(':'+row.source+':'+row.sourceId))return true
+ }
+ return false
+}
+function cacheKeyFor(cfg,row){
+ return [cfg.updatedAt||'fast',cfg.quality||'auto',row.source,row.sourceId].join(':')
+}
+export async function evictTrackUrl(db,row){
+ const cfg=await getActiveScript(db)
+ if(!cfg)return
+ const key=cacheKeyFor(cfg,row)
+ memUrlCache.delete(key)
+ await db.prepare('DELETE FROM track_cache WHERE key=?').bind(key).run()
+}
+
+export async function resolveWithFallback(db,row,ctx,options={}){
+ const start=Date.now()
+ let result
+ try{
+  result=await resolveUrl(db,row,ctx,options)
+  return result
+ }catch(error){
+  result={reason:failure(error)}
+  throw error
+ }finally{
+  history.record(row,start,{url:result?.url,mode:result?.src||'lx-wasm',reason:result?.reason})
+ }
+}
+async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
+ const generation=cacheGeneration
+ const [cfg]=await Promise.all([getActiveScript(db),ensureCircuitHydrated(db,ctx)])
+ if(!cfg?.script)return {url:null,reason:'unavailable'}
+ const quality=cfg?.quality||'auto'
+ const cacheKey=cacheKeyFor(cfg,row)
+ const memHit=!bypassCache&&memUrlCache.get(cacheKey)
+ if(memHit&&memHit.until>Date.now()&&!isKuwoUrlExpired(memHit.url)&&!isOggUrl(memHit.url))return {url:memHit.url,src:'lx-mem'}
+ if(memHit){
+  history.record(row,Date.now(),{url:memHit.url,mode:'lx-mem',ok:false,reason:isOggUrl(memHit.url)?'ogg':'expired'})
+  memUrlCache.delete(cacheKey)
+ }
+ const cached=!bypassCache&&await db.prepare('SELECT url,expiresAt FROM track_cache WHERE key=?').bind(cacheKey).first()
+ if(cached&&cached.expiresAt>Date.now()&&!isKuwoUrlExpired(cached.url)&&!isOggUrl(cached.url)){
+  memUrlCache.set(cacheKey,{url:cached.url,until:cached.expiresAt})
+  if(memUrlCache.size>500)memUrlCache.delete(memUrlCache.keys().next().value)
+  return {url:cached.url,src:'lx-cache'}
+ }
+ if(cached&&!memHit)history.record(row,Date.now(),{url:cached.url,mode:'lx-cache',ok:false,reason:isOggUrl(cached.url)?'ogg':'expired'})
+ const failed=!bypassCache&&failCache.get(cacheKey)
+ if(failed&&failed.until>Date.now())return {url:null,src:'fail-cache',reason:failed.reason||'unavailable'}
+ if(inflightResolve.has(cacheKey))return inflightResolve.get(cacheKey)
+ // Never let background prewarm compete with an active user request or storm upstream APIs.
+ if(prewarm&&inflightResolve.size>=1)return {url:null,reason:'skipped'}
+
+ const saveCache=(url,q)=>{
+  if(generation!==cacheGeneration||isKuwoUrlExpired(url)||isOggUrl(url))return
+  failCache.delete(cacheKey)
+  const exp=Date.now()+15*60*1000
+  memUrlCache.set(cacheKey,{url,until:exp})
+  if(memUrlCache.size>500)memUrlCache.delete(memUrlCache.keys().next().value)
+  const p=db.prepare('INSERT OR REPLACE INTO track_cache(key,url,quality,expiresAt) VALUES(?,?,?,?)').bind(cacheKey,url,q||'',exp).run().catch(()=>{})
+  if(ctx?.waitUntil)ctx.waitUntil(p)
+  else return p
+ }
+ const rememberFail=reason=>{
+  if(generation===cacheGeneration&&!(prewarm&&reason==='timeout')){
+   const ttl=reason==='timeout'?10*1000:5*60*1000
+   failCache.set(cacheKey,{until:Date.now()+ttl,reason})
+   if(failCache.size>500)failCache.delete(failCache.keys().next().value)
+  }
+  return {url:null,reason}
+ }
+
+ const innerWork=(async()=>{
+  let missing='unavailable'
+  const onTrace=trace=>{if(trace.err&&/timeout|abort/i.test(trace.err))missing='timeout'}
+  const tryOne=async target=>{
+   let oggHit=null,expiredHit=null
+   for(const entry of enabledScripts(cfg,cfg.profile,target.source)){
+    const declared=entry.profile?.sources?.[target.source]
+    if(target.source==='wy'&&!declared?.length)continue
+    const qs=quality!=='auto'?[quality]:(Array.isArray(declared)&&declared.length?(declared.includes('128k')?['128k',...declared.filter(q=>q==='320k'||q==='flac')]:[declared[0]]):['128k'])
+    for(let i=0;i<qs.length;i++){
+     const q=qs[i]
+     const started=Date.now()
+     const url=await resolveWasmLX(entry.script,target,{quality:q,maxRequests:20,timeoutMs:2500,onTrace}).catch(()=>null)
+     if(!url){if(quality==='auto'&&i===0)break;continue}
+     const expired=isKuwoUrlExpired(url)
+     if(!expired&&!isOggUrl(url))return {url,quality:q}
+     history.record(target,started,{url,mode:'lx-wasm',ok:false,reason:expired?'expired':'ogg'})
+     if(expired){expiredHit={url,quality:q,expired:true};continue}
+     if(!oggHit)oggHit={url,quality:q,ogg:true}
+    }
+   }
+   return oggHit||expiredHit
+  }
+  if(row.source==='kw'){
+   const primary=await tryOne(row)
+   if(primary?.url&&!primary.ogg&&!primary.expired){
+    await saveCache(primary.url,primary.quality)
+    return {url:primary.url,src:'lx-wasm'}
+   }
+   // If kw missed and merged search already attached alternate platforms, try them before giving up.
+   const alts=Array.isArray(row.alts)?row.alts:[]
+   for(const alt of alts.slice(0,2)){
+    const fb=await tryOne(alt)
+    if(fb?.url&&!fb.ogg&&!fb.expired){
+     await saveCache(fb.url,fb.quality)
+     return {url:fb.url,src:'lx-wasm-'+alt.source}
+    }
+   }
+   if(primary?.ogg)return rememberFail('ogg')
+   if(primary?.expired)return rememberFail('expired')
+   return rememberFail(missing)
+  }
+  // For tx/kg/wy, race primary resolve against merged/searched Kuwo exact-match resolve in parallel.
+  let sawOgg=false,sawExpired=false
+  const pPrimary=tryOne(row).then(r=>{
+   if(r?.url&&!r.ogg&&!r.expired)return {url:r.url,quality:r.quality,src:'lx-wasm'}
+   if(r?.ogg)sawOgg=true
+   if(r?.expired)sawExpired=true
+   return Promise.reject()
+  })
+  const pKuwo=(async()=>{
+   const mergedKw=(Array.isArray(row.alts)?row.alts:[]).find(a=>a?.source==='kw')
+   const candidate=mergedKw||await (async()=>{
+    const q=((stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist||'')).trim()
+    return (await searchAll(q,['kw'])).filter(c=>sameSong(row,c))[0]
+   })()
+   if(!candidate)return Promise.reject()
+   const fb=await tryOne(candidate)
+   if(fb?.url&&!fb.ogg&&!fb.expired)return {url:fb.url,quality:fb.quality,src:'lx-wasm-kw'}
+   if(fb?.ogg)sawOgg=true
+   if(fb?.expired)sawExpired=true
+   return Promise.reject()
+  })()
+  const winner=await Promise.any([pPrimary,pKuwo]).catch(()=>null)
+  if(winner?.url){
+   await saveCache(winner.url,winner.quality)
+   return {url:winner.url,src:winner.src}
+  }
+  if(sawOgg)return rememberFail('ogg')
+  if(sawExpired)return rememberFail('expired')
+  return rememberFail(missing)
+ })()
+
+ let timer
+ const work=Promise.race([
+  innerWork,
+  new Promise(resolve=>{timer=setTimeout(()=>resolve(rememberFail('timeout')),6500)})
+ ]).finally(()=>{clearTimeout(timer);if(inflightResolve.get(cacheKey)===work)inflightResolve.delete(cacheKey)})
+
+ inflightResolve.set(cacheKey,work)
+ return work
+}
+
+export async function checkAudio(db,row){
+ const result=await resolveWithFallback(db,row,null,{bypassCache:true})
+ if(!result.url)return {reason:result.reason}
+ let url=result.url
+ try{
+  const signal=AbortSignal.timeout(8000)
+  let res
+  for(let hop=0;hop<=3;hop++){
+   if(!isSafePublicHttpUrl(url))return {reason:'unavailable'}
+   res=await fetch(url,{headers:{Range:'bytes=0-2047'},redirect:'manual',signal})
+   if(![301,302,303,307,308].includes(res.status)||!res.headers.has('location')||hop===3)break
+   await res.body?.cancel()
+   url=new URL(res.headers.get('location'),url).href
+  }
+  const details=audioDetails(url,res.status,res.headers.get('content-type'))
+  const reader=res.body?.getReader()
+  try{
+   if([403,410].includes(res.status))return {...details,reason:'expired'}
+   if(![200,206].includes(res.status)||!reader||!details.contentType)return {...details,reason:'upstream'}
+   const {value}=await reader.read()
+   const prefix=new TextDecoder().decode(value?.subarray(0,128))
+   if(isOggUrl(url,details.contentType)||prefix.startsWith('OggS'))return {...details,reason:'ogg'}
+   const ok=!!value?.length&&!/^\s*[<{]/.test(prefix)
+   return {...details,ok,reason:ok?'':'upstream'}
+  }finally{await reader?.cancel().catch(()=>{})}
+ }catch(error){return {url,reason:failure(error)}}
+}
