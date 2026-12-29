@@ -1,5 +1,6 @@
-import {defaultHeaders,readNeteasePlaylist,matchNeteaseTracks} from './netease-core.js'
-import {neteaseCharts,displaySettings,validDisplay} from './display-settings.js'
+import {neteaseRow,kugouRows,kugouUrl} from './chart-tracks.js'
+import {defaultHeaders,readNeteasePlaylist,readNeteaseLyrics} from './netease-core.js'
+import {kugouCharts,neteaseCharts,displaySettings,validDisplay} from './display-settings.js'
 import {createHistory,probeTrack,audioDetails,failure} from './diagnostics.js'
 import {scriptControls,scriptControlsJs} from './script-controls.js'
 import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from './lx-scripts.js'
@@ -12,7 +13,7 @@ import {catalog,publicSong} from './catalog.js'
 import {mergeSearchRows} from './merge-tracks.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
 
-const platforms={kw:'酷我',tx:'QQ音乐',kg:'酷狗'}
+const platforms={kw:'酷我',tx:'QQ音乐',kg:'酷狗',wy:'网易云'}
 const privateHeaders={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}
 const shaHex=async value=>createHash('sha256').update(value).digest('hex')
 const md5Hex=value=>createHash('md5').update(value).digest('hex')
@@ -158,7 +159,7 @@ const chartDefs=[
  {id:'chart-kw-short',name:'短视频热歌榜',comment:'短视频流行热歌排行（Cloudflare 定时刷新）',source:'kw',bangId:'158',time:'T23:00:00.000Z'},
  {id:'chart-tx-hot',name:'QQ音乐热歌榜',comment:'QQ音乐热歌流行指数排行（Cloudflare 定时刷新）',source:'tx',topId:'26',time:'T23:00:00.000Z'},
  {id:'chart-tx-new',name:'QQ音乐新歌榜',comment:'QQ音乐最新上榜新歌（Cloudflare 定时刷新）',source:'tx',topId:'27',time:'T23:50:00.000Z'},
- ...neteaseCharts.map(c=>({...c,time:'T23:00:00.000Z'}))
+ ...[...neteaseCharts,...kugouCharts].map(c=>({...c,time:'T23:00:00.000Z'}))
 ]
 
 async function preferences(env){
@@ -179,11 +180,14 @@ async function refreshChartsInD1(env){
     const pl=await readNeteasePlaylist(def.topId,async url=>{
      const res=await fetch(url,{headers:defaultHeaders,signal:AbortSignal.timeout(5000)})
      return res.ok?res.json():null
-    },60)
+    },100)
     coverUrl=pl.coverUrl
-    // Four charts run in parallel, one Kuwo lookup per chart at a time.
-    const {matched}=await matchNeteaseTracks(pl.tracks,q=>searchProvider('kw',q),{concurrency:1})
-    for(const item of matched)tracks.push({...item.track,coverUrl:item.track.coverUrl||item.coverUrl})
+    tracks.push(...pl.tracks.map(track=>neteaseRow(track,digest32)))
+   }else if(def.source==='kg'){
+    const res=await fetch(kugouUrl(def.rankId),{signal:AbortSignal.timeout(5000)})
+    if(!res.ok)return
+    tracks.push(...kugouRows(await res.json(),digest32))
+    coverUrl=tracks[0]?.coverUrl
    }else{
     const url=def.source==='kw'
      ?'http://kbangserver.kuwo.cn/ksong.s?from=pc&fmt=json&pn=0&rn=100&type=bang&data=content&id='+def.bangId+'&show_copyright_off=0'
@@ -202,11 +206,23 @@ async function refreshChartsInD1(env){
      }
     }else{
      coverUrl=typeof (data.topinfo?.pic_v12||data.topinfo?.pic_album)==='string'?(data.topinfo?.pic_v12||data.topinfo?.pic_album).replace(/^http:\/\//i,'https://'):null
-     for(const entry of (data.songlist||[]).slice(0,100)){
+     const list=[...(data.songlist||[])]
+     if(list.length<100&&Number(data.total_song_num)>list.length){
+      // Keep the first page available if the second request fails.
+      try{
+       const next=await fetch(url.replace('song_begin=0&song_num=100','song_begin=50&song_num=50'),
+        {headers:{Referer:'https://y.qq.com/'},signal:AbortSignal.timeout(5000)})
+       if(next.ok)list.push(...((await next.json()).songlist||[]))
+      }catch{}
+     }
+     const seen=new Set()
+     for(const entry of list){
+      if(tracks.length>=100)break
       const item=entry?.data
       const mid=String(item?.songmid||'').trim(),title=String(item?.songname||'').trim()
       const artist=Array.isArray(item?.singer)?item.singer.map(s=>String(s?.name||'').trim()).filter(Boolean).join('、'):''
-      if(!/^[A-Za-z0-9]{1,64}$/.test(mid)||!title||!artist)continue
+      if(!/^[A-Za-z0-9]{1,64}$/.test(mid)||!title||!artist||seen.has(mid))continue
+      seen.add(mid)
       const refs={mid}
       if(item.songid)refs.numericId=String(item.songid)
       if(item.strMediaMid)refs.mediaMid=String(item.strMediaMid)
@@ -422,6 +438,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
    let oggHit=null,expiredHit=null
    for(const entry of enabledScripts(cfg,cfg.profile,target.source)){
     const declared=entry.profile?.sources?.[target.source]
+    if(target.source==='wy'&&!declared?.length)continue
     const qs=quality!=='auto'?[quality]:(Array.isArray(declared)&&declared.length?(declared.includes('128k')?['128k',...declared.filter(q=>q==='320k'||q==='flac')]:[declared[0]]):['128k'])
     for(let i=0;i<qs.length;i++){
      const q=qs[i]
@@ -456,7 +473,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
    if(primary?.expired)return rememberFail('expired')
    return rememberFail(missing)
   }
-  // For tx/kg, race primary resolve against merged/searched Kuwo exact-match resolve in parallel.
+  // For tx/kg/wy, race primary resolve against merged/searched Kuwo exact-match resolve in parallel.
   let sawOgg=false,sawExpired=false
   const pPrimary=tryOne(row).then(r=>{
    if(r?.url&&!r.ogg&&!r.expired)return {url:r.url,quality:r.quality,src:'lx-wasm'}
@@ -530,6 +547,10 @@ async function fetchCoverUrl(row){
 
 async function fetchLyrics(row){
  try{
+  if(row.source==='wy')return await readNeteaseLyrics(row,async url=>{
+   const res=await fetch(url,{headers:defaultHeaders,signal:AbortSignal.timeout(3500)})
+   return res.ok?res.json():null
+  })
   if(row.source==='kw'){
    const rid=row.refs?.rid||row.sourceId
    const r=await fetch('https://www.kuwo.cn/openapi/v1/www/lyric/getlyric?musicId='+encodeURIComponent(rid),{headers:{Referer:'https://www.kuwo.cn/'},signal:AbortSignal.timeout(3500)})

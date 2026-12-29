@@ -466,3 +466,35 @@ test('diagnostics cap history, omit credentials, probe audio and clear both cach
  assert.deepEqual(stream.diagnostics().cache,{cache:0,failCache:0})
  assert.deepEqual(stream.diagnostics().circuit,[])
 })
+
+test('NetEase playback with a Kuwo-only profile resolves an exact match on demand',async()=>{
+ const queries=[],requests=[]
+ const stream=createLXStream({
+  enabled:true,getConfig:()=>({mode:'lx',script:demoScript,quality:'128k'}),
+  getProfile:()=>({sources:{kw:['128k']}}),
+  fallbackSearch:async(q,sources)=>{
+   queries.push([q,sources[0]])
+   return ['乙','甲'].map((artist,i)=>({source:'kw',sourceId:String(i+1),title:'歌',artist,refs:{rid:String(i+1)}}))
+  },
+  open:async url=>{
+   requests.push(url)
+   if(url.startsWith('https://resolver.example.com/'))return mockResponse(200,{'content-type':'application/json'},JSON.stringify({url:'https://cdn.example.com/test.mp3'}))
+   return mockResponse(200,{'content-type':'audio/mpeg'},Buffer.alloc(32,0x49))
+  }
+ })
+ assert(stream.supports('wy'))
+ const res=await stream.stream(new Request('http://localhost/rest/stream.view'),{source:'wy',sourceId:'9',title:'歌',artist:'甲',refs:{wyId:'9'}})
+ assert.deepEqual(queries,[['歌 甲','kw']])
+ assert.equal(requests[0],'https://resolver.example.com/api?source=kw&id=2')
+ assert.equal(res.headers.get('x-lx-source'),'lx-stream-fallback-kw')
+ await res.arrayBuffer()
+})
+
+test('NetEase lyrics use the anonymous original LRC',async()=>{
+ const extras=createLXExtras({open:async url=>{
+  assert.equal(url,'https://music.163.com/api/song/lyric?id=9&lv=1&tv=-1')
+  return mockResponse(200,{'content-type':'application/json'},JSON.stringify({lrc:{lyric:'[00:01.00]歌词'}}))
+ }})
+ const result=await extras.getLyrics('getLyrics',{source:'wy',sourceId:'9',refs:{wyId:'9'}})
+ assert.equal(result.lyrics.value,'[00:01.00]歌词')
+})

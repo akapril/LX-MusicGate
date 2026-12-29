@@ -82,3 +82,10 @@ export async function matchNeteaseTracks(tracks,search,{concurrency=5}={}){
  const matched=results.filter(Boolean)
  return {matched,unmatched:tracks.length-matched.length}
 }
+
+export async function readNeteaseLyrics(row,readJson){
+ const id=row.refs?.wyId||row.sourceId
+ const data=await readJson('https://music.163.com/api/song/lyric?id='+encodeURIComponent(id)+'&lv=1&tv=-1')
+ const lyric=data?.lrc?.lyric
+ return typeof lyric==='string'&&lyric.trim()?lyric:null
+}

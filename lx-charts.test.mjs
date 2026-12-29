@@ -28,10 +28,10 @@ test('createLXCharts parses Kuwo and QQ toplists, primes covers and caches resul
    })
   }
  })
- const list=await charts.listCharts()
+ const list=await charts.listCharts({enabledCharts:[...charts.ids].slice(0,8)})
  assert.equal(list.length,8)
  const firstCalls=calls
- assert.equal((await charts.listCharts()).length,8)
+ assert.equal((await charts.listCharts({enabledCharts:list.map(c=>c.id)})).length,8)
  assert.equal(calls,firstCalls)
  const kwHot=list.find(c=>c.id==='chart-kw-hot')
  assert.equal(kwHot.coverUrl,'https://img4.kuwo.cn/star/albumcover/300/s4s55/27/1.jpg')
@@ -134,7 +134,7 @@ test('default requests fetch 100 songs from each original chart without a search
   urls.push(new URL(url))
   return jsonRes({musiclist:rows,songlist:rows.map(r=>({data:{songmid:r.id,songname:r.name,singer:[{name:r.artist}]}}))})
  }})
- const list=await charts.listCharts()
+ const list=await charts.listCharts({enabledCharts:[...charts.ids].slice(0,8)})
  assert.equal(list.length,8)
  assert.equal(urls.length,8)
  assert.equal(urls.filter(u=>u.searchParams.get('rn')==='100').length,6)
@@ -150,80 +150,99 @@ test('default requests fetch 100 songs from each original chart without a search
  assert.equal(api('getArtists').artists.index.flatMap(i=>i.artist).length,100)
 })
 
-test('NetEase charts preserve playable source order, isolate failures and feed artist and playlist indexes',async t=>{
+test('NetEase charts skip search, preserve native order, isolate failures and feed artist and playlist indexes',async t=>{
  const ids=[],queries=[]
- let active=0,peak=0
  const charts=createLXCharts({open:async url=>{
   const params=new URL(url).searchParams
   ids.push([params.get('id'),params.get('n')])
   if(params.get('id')==='2884035')throw Error('timeout')
-  return jsonRes({code:200,playlist:{tracks:['kw','tx','kg','missing'].map((name,i)=>({id:i+1,name,ar:[{name:'歌手'+i}]}))}})
- },search:async(q,sources)=>{
-  queries.push(sources)
-  peak=Math.max(peak,++active)
-  await new Promise(resolve=>setImmediate(resolve))
-  active--
-  const [source,artist]=q.split(' ')
-  return [{source:source==='missing'?'kw':source,sourceId:'1',title:source==='missing'?'其他':source,artist,album:source,duration:200,refs:{}}]
- }})
+  return jsonRes({code:200,playlist:{tracks:['kw','tx','kg','missing'].map((name,i)=>({id:i+1,name,ar:[{name:'歌手'+i}],al:{name,picUrl:'http://example.com/cover.jpg'}}))}})
+ },search:async q=>queries.push(q)})
  const list=await charts.listCharts({enabledCharts:['chart-wy-hot','chart-wy-new','chart-wy-soar','chart-wy-orig']})
  assert.deepEqual(ids,['3778678','3779629','19723756','2884035'].map(id=>[id,'100']))
- assert.equal(queries.length,12)
- assert(queries.every(s=>s.join(',')==='kw,tx,kg'))
- assert(peak<=5)
+ assert.equal(queries.length,0)
  assert.equal(list.length,3)
  const chart=list[0]
- assert.deepEqual(chart.tracks.map(t=>t.source),['kw','tx','kg'])
+ assert.deepEqual(chart.tracks.map(t=>t.sourceId),['1','2','3','4'])
+ assert(chart.tracks.every(t=>t.source==='wy'&&t.refs.wyId===t.sourceId&&t.coverUrl==='https://example.com/cover.jpg'))
  for(const row of chart.tracks)assert.deepEqual(charts.findTrack(row.id),row)
  const db=collection(':memory:',{recommendations:false})
  t.after(()=>db.close())
+ db.registerTracks(chart.tracks)
+ assert.equal(db.identify(chart.tracks[0].id).source,'wy')
  const api=(action,params={})=>db.handle(action,new URLSearchParams(params),[],'GET',null,()=>({pending:true,onlinePlayable:true}),list)
  assert.equal(api('getPlaylists').playlists.playlist.length,3)
- assert.equal(api('getPlaylist',{id:chart.id}).playlist.entry.length,3)
- assert.equal(api('getArtists').artists.index.flatMap(i=>i.artist).length,3)
- assert.equal(api('getAlbumList2').albumList2.album.length,3)
+ assert.equal(api('getPlaylist',{id:chart.id}).playlist.entry.length,4)
+ assert.equal(api('getArtists').artists.index.flatMap(i=>i.artist).length,4)
+ assert.equal(api('getAlbumList2').albumList2.album.length,4)
 })
 
-test('display settings default to twelve charts and preserve explicit selections',async()=>{
+test('display settings default to sixteen charts and preserve explicit selections',async()=>{
  const {displaySettings,validDisplay,chartNames}=await import('./display-settings.js')
  const ids=Object.keys(chartNames)
- const legacy=ids.filter(id=>!id.startsWith('chart-wy-'))
- assert.equal(legacy.length,8)
+ const legacy=ids.slice(0,8)
+ assert.equal(ids.length,16)
+ assert.deepEqual(displaySettings({enabledCharts:ids.slice(0,12)}).enabledCharts,ids.slice(0,12))
  assert.deepEqual(displaySettings().enabledCharts,ids)
- assert.deepEqual(ids.slice(8),['chart-wy-hot','chart-wy-new','chart-wy-soar','chart-wy-orig'])
+ assert.deepEqual(ids.slice(8,12),['chart-wy-hot','chart-wy-new','chart-wy-soar','chart-wy-orig'])
  const old={includeChartsInPlaylists:true,titleSuffix:false,enabledCharts:legacy}
  assert(validDisplay(old))
  assert.deepEqual(displaySettings(old),old)
  assert.deepEqual(displaySettings({enabledCharts:[]}).enabledCharts,[])
 })
 
-test('scheduled cloud refresh stores only compact tracks and caps NetEase at 60',async t=>{
+test('scheduled cloud refresh stores all native charts without search and fills QQ page two',async t=>{
  const {build}=await import('esbuild')
  const bundle=await build({entryPoints:['cloud-music-worker.js'],bundle:true,platform:'node',format:'esm',loader:{'.wasm':'binary'},write:false})
  const {default:worker}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
  const saved=new Map()
  const DB={prepare:()=>({first:async()=>null,bind:(id,name,comment,source,cover,updated,tracks)=>({run:async()=>saved.set(id,JSON.parse(tracks))})})}
  const rows=Array.from({length:101},(_,i)=>({id:i+1,name:'歌'+i,artist:'甲',ar:[{name:'甲'}]}))
+ let searches=0
  const urls=[]
  t.mock.method(globalThis,'fetch',async url=>{
   const {hostname,searchParams:p}=new URL(url)
   urls.push(p)
   if(hostname==='music.163.com')return Response.json({code:200,playlist:{tracks:rows}})
-  if(hostname==='search.kuwo.cn'){
-   const title=p.get('all').split(' ')[0]
-   return Response.json({abslist:[{MUSICRID:title.slice(1),SONGNAME:title,ARTIST:'甲',DURATION:200}]})
-  }
+  if(hostname==='search.kuwo.cn')searches++
+  if(hostname==='mobilecdnbj.kugou.com')return Response.json({data:{info:rows.map(r=>({filename:'甲 - '+r.name,audio_id:r.id,hash:'a'.repeat(32)}))}})
   if(hostname==='kbangserver.kuwo.cn')return Response.json({musiclist:rows})
-  return Response.json({songlist:rows.map(r=>({data:{songmid:r.id,songname:r.name,singer:r.ar}}))})
+  const page=p.get('song_begin')==='50'?rows.slice(50,100):rows.slice(0,50)
+  return Response.json({total_song_num:101,songlist:page.map(r=>({data:{songmid:r.id,songname:r.name,singer:r.ar}}))})
  })
  let pending
  await worker.scheduled({},{DB},{waitUntil:task=>{pending=task}})
- assert.equal(await pending,12)
- assert.equal(urls.filter(p=>p.get('n')==='60').length,4)
+ assert.equal(await pending,16)
+ assert.equal(searches,0)
+ assert.equal(urls.length,18)
+ assert.equal(urls.filter(p=>p.get('song_begin')==='50'&&p.get('song_num')==='50').length,2)
+ assert.deepEqual(saved.get('chart-tx-hot').map(t=>t.sourceId),rows.slice(0,100).map(r=>String(r.id)))
+ assert.equal(saved.get('chart-wy-hot')[0].source,'wy')
+ assert.equal(urls.filter(p=>p.get('n')==='100').length,4)
  assert.equal(urls.filter(p=>p.get('rn')==='100').length,6)
  assert.equal(urls.filter(p=>p.get('song_num')==='100').length,2)
  for(const [id,tracks] of saved){
-  assert.equal(tracks.length,id.startsWith('chart-wy-')?60:100)
+  assert.equal(tracks.length,100,id)
   assert.deepEqual(Object.keys(tracks[0]).sort(),['album','artist','coverUrl','duration','id','refs','source','sourceId','title'])
  }
+})
+
+test('Kugou ranks normalize hash, filename, identifiers and covers',async()=>{
+ const ranks=[],covers=[]
+ const charts=createLXCharts({primeCover:(_,url)=>covers.push(url),open:async url=>{
+  ranks.push(new URL(url).searchParams.get('rankid'))
+  return jsonRes({data:{info:[
+   {filename:'甲 - 歌 - Live',audio_id:12,album_audio_id:34,hash:'ab'.repeat(16),remark:' 专辑 ',duration:209.6,trans_param:{union_cover:'http://img.example.com/{size}/a.jpg'}},
+   {songname:'乙',singername:'丙',hash:'b'.repeat(32),album_img:'http://img.example.com/{size}/b.jpg'},
+   {filename:'甲 - 无效',hash:'invalid'}
+  ]}})
+ }})
+ const list=await charts.listCharts({enabledCharts:[...charts.ids].filter(id=>id.startsWith('chart-kg-'))})
+ assert.deepEqual(ranks,['8888','6666','74534','31308'])
+ assert.equal(list.length,4)
+ const [a,b]=list[0].tracks
+ assert.equal(list[0].tracks.length,2)
+ assert.deepEqual(a,{id:a.id,source:'kg',sourceId:'12',artist:'甲',title:'歌 - Live',album:'专辑',duration:210,refs:{hash:'AB'.repeat(16),albumAudioId:'34'},coverUrl:'https://img.example.com/400/a.jpg'})
+ assert.equal(b.sourceId,'B'.repeat(32))
+ assert.deepEqual(covers.slice(0,2),[a.coverUrl,'https://img.example.com/400/b.jpg'])
 })

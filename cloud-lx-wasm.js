@@ -14,7 +14,7 @@ function getModule(){
 }
 
 const qualities=['128k','320k','flac','flac24bit']
-const platforms=['kw','tx','kg']
+const platforms=['kw','tx','kg','wy']
 const blockedHost=/^(?:localhost|.*\.local|.*\.internal|0\.\d+\.\d+\.\d+|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|\[::1\])$/i
 
 export function isSafePublicHttpUrl(value){
@@ -85,7 +85,7 @@ const bootstrap=`
    if(inspecting){
     const sources=own(value,'sources')
     if(answer!==undefined)deny()
-    const mask=declares(sources,'kw')|(declares(sources,'tx')<<4)|(declares(sources,'kg')<<8)
+    const mask=declares(sources,'kw')|(declares(sources,'tx')<<4)|(declares(sources,'kg')<<8)|(declares(sources,'wy')<<12)
     if(!mask)deny()
     answer=encode(mask)
    }
@@ -300,7 +300,7 @@ export async function describeWasmLX(script){
     text=ctx.getString(out)
    }finally{out.dispose()}
    const mask=JSON.parse(text)
-   if(!Number.isInteger(mask)||mask<1||mask>4095)throw Error('INVALID_MASK')
+   if(!Number.isInteger(mask)||mask<1||mask>65535)throw Error('INVALID_MASK')
    const sources={}
    for(const [idx,source] of platforms.entries()){
     const q=qualities.filter((_,j)=>mask&(1<<(4*idx+j)))

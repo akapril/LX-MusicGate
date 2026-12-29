@@ -867,10 +867,11 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   if(!enabled||!available()||!row)return null
   // For slower/flakier non-kw platforms, hedge with an exact cross-platform kw
   // match after 1.8s so playback starts fast instead of waiting on a 9.5s timeout.
-  const hedgeFallback=row.source!=='kw'&&!!fallbackSearch
+  const skipPrimary=row.source==='wy'||!enabledScripts(getConfig(),getProfile?.(),row.source).length
+  const hedgeFallback=!skipPrimary&&row.source!=='kw'&&!!fallbackSearch
   if(!hedgeFallback){
    let deferredOgg=null
-   const primary=await tryPlayRow(req,row,{canRedirect,sourceLabel:'lx-stream',deferOgg:true})
+   const primary=skipPrimary?null:await tryPlayRow(req,row,{canRedirect,sourceLabel:'lx-stream',deferOgg:true})
    if(primary instanceof Response)return primary
    if(primary?.deferredOgg)deferredOgg=primary
    if(req.signal?.aborted){deferredOgg?.res?.destroy?.();return new Response(null,{status:499,headers:privateHeaders})}
@@ -993,7 +994,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   get mode(){return streamMode},
   supports:source=>{
    if(!available()||!enabled)return false
-   return enabledScripts(getConfig(),getProfile?.(),source).length>0
+   return source==='wy'||enabledScripts(getConfig(),getProfile?.(),source).length>0
   }
  }
 }

@@ -109,7 +109,7 @@ export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,co
  const lxStream=createLXStream({getConfig:()=>current,getProfile:()=>profile,enabled:savedStream?.enabled===true,mode:savedStream?.mode||'proxy',
   persist:value=>{if(!testing)atomic(lxStreamFile,value)},fallbackSearch,transcodeOgg})
  const lxExtras=createLXExtras()
- const lxCharts=createLXCharts({open,search:fallbackSearch,primeCover:(row,url)=>lxExtras.primeCover(row,url)})
+ const lxCharts=createLXCharts({open,primeCover:(row,url)=>lxExtras.primeCover(row,url)})
  const loadCharts=async({force=false}={})=>{
   if(!lxStream.enabled)return []
   const list=await lxCharts.listCharts({force,wyWaitMs:force?0:4000,enabledCharts:display.enabledCharts})

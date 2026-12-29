@@ -5,12 +5,19 @@ export const neteaseCharts=[
  {id:'chart-wy-orig',name:'网易云原创榜',topId:'2884035'}
 ].map(chart=>({...chart,source:'wy',comment:'网易云公开榜单（自动定时刷新，只读）'}))
 
+export const kugouCharts=[
+ {id:'chart-kg-top500',name:'酷狗 TOP500',rankId:'8888'},
+ {id:'chart-kg-soar',name:'酷狗飙升榜',rankId:'6666'},
+ {id:'chart-kg-new',name:'酷狗新歌榜',rankId:'74534'},
+ {id:'chart-kg-cn',name:'酷狗内地榜',rankId:'31308'}
+].map(chart=>({...chart,source:'kg',comment:'酷狗公开榜单（自动定时刷新，只读）'}))
+
 export const chartNames={
  'chart-kw-hot':'酷我热歌榜','chart-kw-soar':'酷我飙升榜',
  'chart-kw-new':'酷我新歌榜','chart-kw-classic':'酷我经典榜',
  'chart-kw-western':'酷我欧美榜','chart-kw-short':'短视频热歌榜',
  'chart-tx-hot':'QQ音乐热歌榜','chart-tx-new':'QQ音乐新歌榜',
- ...Object.fromEntries(neteaseCharts.map(c=>[c.id,c.name]))
+ ...Object.fromEntries([...neteaseCharts,...kugouCharts].map(c=>[c.id,c.name]))
 }
 
 export function displaySettings(raw={},suffix=false){

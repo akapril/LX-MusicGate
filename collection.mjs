@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import { catalog, publicSong } from './catalog.js'
 
+const chartPlatforms={...platforms,wy:'网易云'}
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32)
 const clean = text => String(text??'').replace(/[\x00-\x1f\x7f]/g,' ').trim()
 const now = () => new Date().toISOString()
@@ -33,7 +34,7 @@ function readTrack(row){
 function lxSong(row,index,viaScript=false,suffix=showTitleSuffix()){
   const local=index(row)
   const linked=viaScript?viaScript(row,local):local
-  const source=platforms[row.source]
+  const source=chartPlatforms[row.source]
   const kind=linked?.id?.startsWith('svc-')?'授权曲库':linked?.pending?'LX 点播':linked?.id?.startsWith('live')?'在线公版':'本地'
   const label=[source,linked?kind:'仅记录'].filter(Boolean).join(' · ')
   const title=suffix&&label?row.title+' 〔'+label+'〕':row.title
@@ -137,7 +138,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   function registerTracks(rows){
     if(!Array.isArray(rows))return
     for(const t of rows){
-      if(!Object.hasOwn(platforms,t?.source)||!t.sourceId||!t.title)continue
+      if(!Object.hasOwn(chartPlatforms,t?.source)||!t.sourceId||!t.title)continue
       const id=t.id||trackId(t)
       const row={...t,id}
       transient.delete(id)
@@ -187,7 +188,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
         for(const chart of charts){
           const stamp=chart.updated||now()
           for(const t of chart.tracks||[]){
-            if(!Object.hasOwn(platforms,t?.source)||!t.sourceId||!t.title)continue
+            if(!Object.hasOwn(chartPlatforms,t?.source)||!t.sourceId||!t.title)continue
             const id=t.id||trackId(t)
             const row={...t,id,added:t.added||stamp}
             if(includeAll||(action==='getPlaylist'&&currentListId===chart.id)){

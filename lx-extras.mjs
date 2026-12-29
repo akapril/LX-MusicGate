@@ -1,3 +1,4 @@
+import {defaultHeaders,readNeteaseLyrics} from './netease-core.js'
 // Optional online cover art and lyrics lookup for search/playlist tracks.
 // Uses SSRF-safe public requests with bounded size, timeouts and memory cache.
 import {followPublic,openPublic} from './lx-stream.mjs'
@@ -187,7 +188,9 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
   if(hit!==undefined)return hit
   let lrc=null
   try{
-   if(row.source==='kw'){
+   if(row.source==='wy'){
+    lrc=await readNeteaseLyrics(row,async url=>JSON.parse(await fetchJson(url,{open,headers:defaultHeaders})))
+   }else if(row.source==='kw'){
     const rid=row.refs?.rid||row.sourceId
     const raw=await fetchJson('https://www.kuwo.cn/openapi/v1/www/lyric/getlyric?musicId='+encodeURIComponent(rid),{
      open,headers:{Referer:'https://www.kuwo.cn/'}
