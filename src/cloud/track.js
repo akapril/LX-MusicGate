@@ -2,9 +2,6 @@ import {createHash} from 'node:crypto'
 import {platforms} from '../shared/lx-platforms.js'
 
 export const digest32=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32)
-const norm=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/\s+/gu,'')
-export const stripParens=s=>String(s||'').replace(/[（(][^()（）]{0,48}[)）]/gu,' ').replace(/\s+/gu,' ').trim()
-const normText=s=>norm(s).replace(/[()（）【】\[\]·・\-_,.，。!！?？'"“”‘’]/gu,'')
 export const clean=s=>String(s??'').replace(/[\x00-\x1f\x7f]/g,' ').trim()
 
 const htmlEntities={amp:'&',lt:'<',gt:'>',nbsp:' ',quot:'"',apos:"'"}
@@ -25,15 +22,4 @@ export function formatSong(row,added,cloudTitleSuffix){
   duration:row.duration||0,coverArt:row.id,suffix:'mp3',contentType:'audio/mpeg',
   ...(added||row.added?{created:added||row.added}:{}),onlinePlayable:true
  }
-}
-
-export function sameSong(t,c){
- if(!t||!c||t.source===c.source)return false
- const tf=normText(t.title),cf=normText(c.title)
- const tb=normText(stripParens(t.title)),cb=normText(stripParens(c.title))
- if((!tf||tf!==cf)&&(!tb||!cb||tb!==cb))return false
- const ta=normText(stripParens(t.artist)||t.artist),ca=normText(stripParens(c.artist)||c.artist)
- if(ta&&ca&&!ca.includes(ta)&&!ta.includes(ca))return false
- if(t.duration>0&&c.duration>0&&Math.abs(t.duration-c.duration)>5)return false
- return true
 }

@@ -2,6 +2,9 @@
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
 import {Buffer} from 'node:buffer'
 import {createHash,timingSafeEqual} from 'node:crypto'
+import {stripParens,matchesFallbackTrack} from '../shared/track-match.js'
+import {toDirectHttpsUrl} from '../shared/playback-url.js'
+import {normalizeLrc} from '../shared/lyrics.js'
 import {catalog,publicSong} from '../shared/catalog.js'
 import {poolActions} from '../providers/discovery-pool.js'
 import {displaySettings,validDisplay} from '../settings/display-settings.js'
@@ -10,9 +13,9 @@ import {scriptList,metadata,scriptActions,updateScripts,checkSource,importAddres
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
 import {searchPrefix} from '../providers/search-routing.js'
 import {cloudSettingsHtml} from './settings-html.js'
-import {clean,stripParens,formatSong,sameSong} from './track.js'
+import {clean,formatSong} from './track.js'
 import {searchProvider,searchAll,clearSearchCache} from './search.js'
-import {fetchCoverUrl,clearCoverCache,fetchLyrics,parseStructured,normalizeLrc} from './extras.js'
+import {fetchCoverUrl,clearCoverCache,fetchLyrics,parseStructured} from './extras.js'
 import {preferences,poolStatus,loadPool,refreshPool,refreshChartsInD1,loadCharts,cachedCharts,hasFreshCharts,clearChartCache} from './discovery.js'
 import {history,getActiveScript,ensureCircuitHydrated,resolveWithFallback,checkAudio,clearPlaybackCache,playbackCacheStats,hasRecentFailure,evictTrackUrl} from './playback.js'
 
@@ -85,19 +88,6 @@ async function rememberTracks(rows,db){
  }
 }
 
-function toDirectHttpsUrl(rawUrl){
- if(typeof rawUrl!=='string')return null
- if(rawUrl.startsWith('https://'))return rawUrl
- if(!rawUrl.startsWith('http://'))return null
- try{
-  const u=new URL(rawUrl)
-  if(/(?:^|\.)(?:kuwo\.cn|qqmusic\.qq\.com|kugou\.com|music\.126\.net)$/i.test(u.hostname)){
-   u.protocol='https:'
-   return u.href
-  }
- }catch{}
- return null
-}
 function isFlacUrl(url){
  try{return new URL(url).pathname.toLowerCase().endsWith('.flac')}catch{return false}
 }
@@ -243,7 +233,7 @@ async function handleApi(req,env){
    const dt=Math.round((Number(raw?.dt)||0)/1000)
    if(!title||!artist)continue
    const rows=await searchAll(stripParens(title)+' '+stripParens(artist),['kw','tx','kg'])
-   const hit=rows.find(c=>sameSong({source:'wy',title,artist,duration:dt},c))
+   const hit=rows.find(c=>matchesFallbackTrack({source:'wy',title,artist,duration:dt},c))
    if(!hit)continue
    const cUrl=typeof raw?.al?.picUrl==='string'?raw.al.picUrl.replace(/^http:\/\//i,'https://'):hit.coverUrl
    await db.prepare(`INSERT OR REPLACE INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)

@@ -1,7 +1,6 @@
+import {stripParens,matchesTrackMetadata} from '../shared/track-match.js'
 // Shared anonymous playlist metadata and matching for Node and Workers.
 export const defaultHeaders={'User-Agent':'Mozilla/5.0','Referer':'https://music.163.com/'}
-const stripParens=s=>String(s||'').replace(/[（(][^()（）]{0,48}[)）]/gu,' ').replace(/\s+/gu,' ').trim()
-const normText=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,'').replace(/[()（）【】\[\]·・\-_,.，。!！?？'"“”‘’]/gu,'')
 
 function mapTrack(raw){
  const id=raw?.id
@@ -48,17 +47,6 @@ export async function readNeteasePlaylist(playlistId,readJson,maxTracks=200){
  }
 }
 
-function sameSong(target,candidate){
- const tFull=normText(target.title),cFull=normText(candidate.title)
- const tBase=normText(stripParens(target.title)),cBase=normText(stripParens(candidate.title))
- if((!tFull||tFull!==cFull)&&(!tBase||!cBase||tBase!==cBase))return false
- const tArtist=normText(stripParens(target.artist)||target.artist)
- const cArtist=normText(stripParens(candidate.artist)||candidate.artist)
- if(tArtist&&cArtist&&!cArtist.includes(tArtist)&&!tArtist.includes(cArtist))return false
- if(target.duration>0&&candidate.duration>0&&Math.abs(target.duration-candidate.duration)>5)return false
- return true
-}
-
 export async function matchNeteaseTracks(tracks,search,{concurrency=5}={}){
  if(!search||!Array.isArray(tracks)||!tracks.length)return {matched:[],unmatched:tracks?.length||0}
  const results=new Array(tracks.length).fill(null)
@@ -72,7 +60,7 @@ export async function matchNeteaseTracks(tracks,search,{concurrency=5}={}){
     const q=((stripParens(t.title)||t.title)+' '+(stripParens(t.artist)||t.artist||'')).trim()
     const candidates=await search(q,['kw','tx','kg'])
     if(!Array.isArray(candidates)||!candidates.length)continue
-    const hits=candidates.filter(c=>sameSong(t,c))
+    const hits=candidates.filter(c=>matchesTrackMetadata(t,c))
     hits.sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9))
     if(hits[0])results[idx]={track:hits[0],coverUrl:t.coverUrl}
    }catch{}

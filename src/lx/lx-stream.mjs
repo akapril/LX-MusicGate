@@ -1,9 +1,11 @@
+import {stripParens,matchesFallbackTrack} from '../shared/track-match.js'
+import {toDirectHttpsUrl} from '../shared/playback-url.js'
 import {sourceRank as rank,validPlatform} from '../shared/lx-platforms.js'
 import {createHistory,probeTrack,audioDetails,failure} from '../shared/diagnostics.js'
 import {enabledScripts} from './lx-scripts.js'
 import {openPublic,followPublic,maxRedirects,readLimited,isAudioMime,isHtmlLike,isOggStream,pickAudioContentType} from './stream-http.mjs'
 import {getHostCircuit,resetHostCircuit} from './stream-port.mjs'
-import {createStreamProxy,privateHeaders,toDirectHttpsUrl} from './stream-proxy.mjs'
+import {createStreamProxy,privateHeaders} from './stream-proxy.mjs'
 import {createStreamResolver} from './stream-resolver.mjs'
 
 export {openPublic,followPublic,isAudioMime,pickAudioContentType,getHostCircuit,resetHostCircuit}
@@ -37,18 +39,6 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   return state()
  }
 
- const stripParens=s=>String(s||'').replace(/[（(][^()（）]{0,48}[)）]/gu,' ').replace(/\s+/gu,' ').trim()
- const normText=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,'').replace(/[()（）【】\[\]·・\-_,.，。!！?？'"“”‘’]/gu,'')
- function sameSong(target,candidate){
-  if(!target||!candidate||candidate.source===target.source)return false
-  const tFull=normText(target.title),cFull=normText(candidate.title)
-  const tBase=normText(stripParens(target.title)),cBase=normText(stripParens(candidate.title))
-  if((!tFull||tFull!==cFull)&&(!tBase||!cBase||tBase!==cBase))return false
-  const tArtist=normText(stripParens(target.artist)||target.artist),cArtist=normText(stripParens(candidate.artist)||candidate.artist)
-  if(tArtist&&cArtist&&!cArtist.includes(tArtist)&&!tArtist.includes(cArtist))return false
-  if(target.duration>0&&candidate.duration>0&&Math.abs(target.duration-candidate.duration)>5)return false
-  return true
- }
  async function findFallbackRows(row){
   const preMerged=Array.isArray(row?.alts)&&row.alts.length?row.alts:(Array.isArray(row?.refs?._alts)?row.refs._alts:[])
   if(preMerged.length){
@@ -67,7 +57,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
    const q=(stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist||'')
    const list=await fallbackSearch(q.trim(),others)
    if(!Array.isArray(list))return []
-   const matches=list.filter(item=>validPlatform(item?.source)&&sameSong(row,item))
+   const matches=list.filter(item=>validPlatform(item?.source)&&matchesFallbackTrack(row,item))
    // Prefer kw first because it resolves fastest and most reliably.
    matches.sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9))
    return matches.slice(0,2)

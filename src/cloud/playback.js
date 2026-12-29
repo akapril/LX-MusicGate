@@ -1,7 +1,7 @@
 import {createHistory,audioDetails,failure} from '../shared/diagnostics.js'
 import {scriptList,enabledScripts} from '../lx/lx-scripts.js'
 import {resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler} from './cloud-lx-wasm.js'
-import {stripParens,sameSong} from './track.js'
+import {stripParens,matchesFallbackTrack} from '../shared/track-match.js'
 import {searchAll} from './search.js'
 
 function isOggUrl(url,ct=''){
@@ -197,7 +197,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
    const mergedKw=(Array.isArray(row.alts)?row.alts:[]).find(a=>a?.source==='kw')
    const candidate=mergedKw||await (async()=>{
     const q=((stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist||'')).trim()
-    return (await searchAll(q,['kw'])).filter(c=>sameSong(row,c))[0]
+    return (await searchAll(q,['kw'])).filter(c=>matchesFallbackTrack(row,c))[0]
    })()
    if(!candidate)return Promise.reject()
    const fb=await tryOne(candidate)

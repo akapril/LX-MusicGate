@@ -1,10 +1,8 @@
+import {matchesTrackMetadata} from '../shared/track-match.js'
 import {sourceRank,validPlatform} from '../shared/lx-platforms.js'
 // Pure JS helper to merge duplicate recordings across music platforms in search results
 // while preserving alternate candidates for faster parallel playback fallback.
 
-const norm=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/\s+/gu,'')
-const stripParens=s=>String(s||'').replace(/[（(][^()（）]{0,48}[)）]/gu,' ').replace(/\s+/gu,' ').trim()
-const normText=s=>norm(s).replace(/[()（）【】\[\]·・\-_,.，。!！?？'"“”‘’]/gu,'')
 const versionTags=/(?:live|dj|remix|伴奏|纯音乐|翻唱|cover|3d|环绕|现场|演唱会|ktv|instrumental|acoustic|demo|sped|slowed|电音|降调|升调|钢琴版|吉他版|笛子版|合唱版|对唱版|男女对唱)/i
 
 
@@ -16,13 +14,7 @@ function versionSignature(title){
 export function canMergeTracks(a,b){
  if(!a||!b)return false
  if(versionSignature(a.title)!==versionSignature(b.title))return false
- const af=normText(a.title),bf=normText(b.title)
- const ab=normText(stripParens(a.title)),bb=normText(stripParens(b.title))
- if((!af||af!==bf)&&(!ab||!bb||ab!==bb))return false
- const aa=normText(stripParens(a.artist)||a.artist),ba=normText(stripParens(b.artist)||b.artist)
- if(aa&&ba&&!ba.includes(aa)&&!aa.includes(ba))return false
- if(a.duration>0&&b.duration>0&&Math.abs(a.duration-b.duration)>5)return false
- return true
+ return matchesTrackMetadata(a,b)
 }
 
 function compactAlt(row){

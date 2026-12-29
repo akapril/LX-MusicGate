@@ -1,3 +1,5 @@
+import {stripParens} from '../shared/track-match.js'
+import {normalizeLrc} from '../shared/lyrics.js'
 import {defaultHeaders,readNeteaseLyrics} from '../providers/netease-core.js'
 // Optional online cover art and lyrics lookup for search/playlist tracks.
 // Uses SSRF-safe public requests with bounded size, timeouts and memory cache.
@@ -8,7 +10,6 @@ const maxTextBytes=256*1024
 const ttlMs=10*60*1000
 const maxCache=240
 const clean=value=>String(value??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/gu,'')
-const stripParens=s=>String(s||'').replace(/[（(][^()（）]{0,48}[)）]/gu,' ').replace(/\s+/gu,' ').trim()
 const htmlEntities={amp:'&',lt:'<',gt:'>',nbsp:' ',quot:'"',apos:"'"}
 const decodeEntities=text=>text.replace(/&(amp|lt|gt|nbsp|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi,(_,name)=>{
  const n=name.toLowerCase()
@@ -229,26 +230,6 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
   cacheSet(lyricCache,key,lrc)
   return lrc
  }
-
-function normalizeLrc(text){
- const lines=String(text||'').replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').split('\n')
- let offset=0
- const timed=[]
- for(const raw of lines){
-  const line=raw.trim()
-  const off=/^\[offset:([+-]?\d{1,6})\]$/i.exec(line)
-  if(off){offset=Number(off[1]);continue}
-  const m=/^\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\](.*)$/.exec(line)
-  if(!m)continue
-  const ms=Number((m[3]||'0').padEnd(3,'0'))
-  const tMs=Math.max(0,(Number(m[1])*60+Number(m[2]))*1000+ms-offset)
-  const cs=Math.round(tMs/10)
-  const sec=Math.floor(cs/100)
-  timed.push({t:cs,line:`[${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}.${String(cs%100).padStart(2,'0')}]${m[4].trim()}`})
- }
- if(!timed.length)return lines.map(l=>l.trim()).filter(Boolean).join('\n')
- return timed.sort((a,b)=>a.t-b.t).map(x=>x.line).join('\n')
-}
  async function getLyrics(action,row){
   if(!row)return null
   const text=await fetchLrc(row)
