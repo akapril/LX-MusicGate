@@ -60,14 +60,14 @@ function parseKuwoJson(text){
  for(let i=0;i<text.length;i++){
   const ch=text[i]
   if(ch==="'"){quoted=!quoted;json+='"'}
-  else if(quoted&&ch==='\\'){const next=text[++i];json+=next==="'"?next:'\\'+next}
+  else if(quoted&&ch==='\\'){const next=text[++i];json+=(next==="'"||next==='&')?next:'\\'+next}
   else if(ch==='"'){if(!quoted)throw Error('BAD_JSON');json+='\\"'}
   else json+=ch
  }
  return JSON.parse(json)
 }
 const htmlEntities={amp:'&',lt:'<',gt:'>',nbsp:' ',quot:'"',apos:"'"}
-const decodeHtml=s=>String(s||'').replace(/\\u0026/gi,'&').replace(/<\/?em>/gi,'').replace(/&(amp|lt|gt|nbsp|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi,(_,n)=>{
+const decodeHtml=s=>String(s||'').replace(/\\(?:&|u0026)/gi,'&').replace(/<\/?em>/gi,'').replace(/&(amp|lt|gt|nbsp|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi,(_,n)=>{
  const k=n.toLowerCase()
  if(k[0]!=='#')return htmlEntities[k]
  const c=k.startsWith('#x')?parseInt(k.slice(2),16):Number(k.slice(1))

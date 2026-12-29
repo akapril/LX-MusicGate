@@ -64,7 +64,7 @@ test('coalesces requests, caps each result set at 20, caches by source and isola
  const search=createProviderSearch({fetchImpl:async url=>{
   count++
   if(new URL(url).host==='c.y.qq.com')return qq([tx])
-  return kuwo(Array.from({length:30},(_,i)=>({...kw,MUSICRID:'MUSIC_'+(i+1)})))
+  return kuwo(Array.from({length:30},(_,i)=>({...kw,MUSICRID:'MUSIC_'+(i+1),SONGNAME:'Track '+i})))
  }})
  const [a,b]=await Promise.all([search('标题',['kw','kw']),search('标题',['kw'])])
  assert.equal(a.length,20)
@@ -97,4 +97,14 @@ test('metadata-only requests reject unexpected content types and malformed ident
  assert.deepEqual(await search('test',['kw']),[])
  const bad=createProviderSearch({fetchImpl:()=>kugou([{...kg,Audioid:['345']},{...kg,FileHash:[kg.FileHash]}])})
  assert.deepEqual(await bad('test',['kg']),[])
+})
+
+test('Kuwo decodes escaped ampersands in single-quoted and standard JSON metadata',async()=>{
+ const raw=String.raw`{'abslist':[{'MUSICRID':'MUSIC_91','SONGNAME':'A\u0026B','ARTIST':'韩红\&陈奕迅','ALBUM':'C\\u0026amp;D','DURATION':'142'}]}`
+ const row={...kw,SONGNAME:'A\\u0026B',ARTIST:'韩红\\&陈奕迅',ALBUM:'C\\&amp;D'}
+ for(const fetchImpl of [()=>new Response(raw),()=>kuwo([row]),()=>respond({abslist:[row]})]){
+  const search=createProviderSearch({fetchImpl})
+  const results=await search('韩红',['kw'])
+  assert.deepEqual(results.map(r=>[r.title,r.artist,r.album]),[['A&B','韩红&陈奕迅','C&D']])
+ }
 })

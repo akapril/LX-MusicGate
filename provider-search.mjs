@@ -19,7 +19,7 @@ function keyword(input){
 }
 
 // Kuwo sometimes returns single-quoted JSON. Only translate the string
-// delimiters and escaped quotes. Any executable syntax fails JSON.parse.
+// delimiters, escaped apostrophes and ampersands. Any executable syntax fails JSON.parse.
 function parseKuwo(text){
  try{return JSON.parse(text)}catch{}
  let quoted=false,json=''
@@ -28,7 +28,7 @@ function parseKuwo(text){
   if(ch==="'"){quoted=!quoted;json+='"'}
   else if(quoted&&ch==='\\'){
    const next=text[++i]
-   json+=next==="'"?next:'\\'+next
+   json+=(next==="'"||next==='&')?next:'\\'+next
   }else if(ch==='"'){
    if(!quoted)throw Error('Invalid delimiter')
    json+='\\"'
@@ -39,7 +39,7 @@ function parseKuwo(text){
 const entities={amp:'&',lt:'<',gt:'>',nbsp:' ',quot:'"',apos:"'"}
 function label(value){
  if(typeof value!=='string'||value.length>2048)return ''
- const text=value.replace(/<\/?em>/gi,'').replace(/&(amp|lt|gt|nbsp|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi,(_,name)=>{
+ const text=value.replace(/\\(?:&|u0026)/gi,'&').replace(/<\/?em>/gi,'').replace(/&(amp|lt|gt|nbsp|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi,(_,name)=>{
   const n=name.toLowerCase()
   if(n[0]!=='#')return entities[n]
   const code=n.startsWith('#x')?parseInt(n.slice(2),16):Number(n.slice(1))

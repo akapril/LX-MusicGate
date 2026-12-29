@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Run core tests
+        # esbuild's binary loader uses Uint8Array.fromBase64, unavailable in Node 22.
+        run: >-
+          node --import "data:text/javascript,if(!Uint8Array.fromBase64)Uint8Array.fromBase64=s=>Buffer.from(s,'base64')"
+          --test panel.test.mjs lx-stream.test.mjs lx-charts.test.mjs
+          multi-user.test.mjs netease-import.test.mjs merge-tracks.test.mjs
+          provider-search.test.mjs custom-stream.test.mjs
+      - name: Check private server bundle
+        run: >-
+          node_modules/.bin/esbuild private.mjs --bundle --platform=node --format=esm
+          --loader:.mp3=binary --external:quickjs-emscripten --outfile=/tmp/lx-private-check.mjs
