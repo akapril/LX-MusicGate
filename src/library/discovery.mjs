@@ -2,6 +2,8 @@
 // are stored. No third-party listening history, biographies or charts are used.
 import {queueSelection,restoreQueue} from '../shared/play-queue.js'
 import {publicSong} from '../shared/catalog.js'
+import {playable,unique,taste,rank,recommend} from '../shared/recommendations.js'
+export {daily} from '../shared/recommendations.js'
 
 const writes=new Set(['scrobble','setRating','savePlayQueue','savePlayQueueByIndex','createBookmark','deleteBookmark'])
 const actions=new Set([...writes,'getNowPlaying','getTopSongs','getSimilarSongs','getSimilarSongs2',
@@ -9,7 +11,6 @@ const actions=new Set([...writes,'getNowPlaying','getTopSongs','getSimilarSongs'
  'getAlbumInfo','getAlbumInfo2','getAlbumList','getAlbumList2'])
 const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,'')
 const clean=s=>String(s||'').replace(/[\x00-\x1f\x7f]/g,' ').trim()
-const playable=s=>s.playable!==false&&(!s.id.startsWith('lx-')||!!s.fileId||!!s.onlinePlayable)
 const iso=n=>new Date(n).toISOString()
 function check(value,code=10){
  if(!value)throw Object.assign(new Error(code===70?'Not found':'Invalid or missing parameter'),{apiCode:code})
@@ -21,65 +22,6 @@ function integer(value,fallback){
  return +value
 }
 const limited=(value,fallback)=>Math.min(integer(value,fallback),500)
-const recording=s=>JSON.stringify([norm(s.artist),norm(s.displayTitle||s.title).replace(/(?:〔[^〕]*〕|\((?:在线公版|mp3)\))$/u,''),s.duration])
-const prefer=s=>s.fileId?0:s.suffix==='mp3'?2:1
-function unique(songs,seed){
- // A linked imported track and a local track can have different names and
- // album ids. Deduplicate the file first, then the two public encodings.
- const byFile=new Map(),byTitle=new Map()
- for(const s of songs){
-  if(!playable(s))continue
-  const key=s.fileId||s.id
-  if(seed&&key===(seed.fileId||seed.id))continue
-  const prev=byFile.get(key)
-  if(!prev||prefer(s)>prefer(prev))byFile.set(key,s)
- }
- const skip=seed&&recording(seed)
- for(const s of byFile.values()){
-  const key=recording(s)
-  if(key===skip)continue
-  const prev=byTitle.get(key)
-  if(!prev||prefer(s)>prefer(prev))byTitle.set(key,s)
- }
- return [...byTitle.values()]
-}
-
-function taste(s,stars){
- return (stars.has(s.id)?3:0)+(stars.has(s.albumId)?1:0)+(stars.has(s.artistId)?1:0)+
-  (s.userRating||0)*.6+Math.min(3,Math.log1p(s.playCount||0))
-}
-function rank(songs,score){
- return songs.map(song=>({song,value:score(song)})).sort((a,b)=>b.value-a.value).map(r=>r.song)
-}
-function recommend(songs,stars,random){
- const candidates=unique(songs)
- const artists=new Map(),genres=new Map()
- for(const s of songs){
-  const affinity=taste(s,stars)
-  if(affinity){
-   artists.set(s.artist,Math.max(affinity,artists.get(s.artist)||0))
-   if(s.genre)genres.set(s.genre,Math.max(affinity,genres.get(s.genre)||0))
-  }
- }
- // Weighted sampling without replacement. Keep an exploration component for
- // unheard tracks, and use separate entropy for shuffle and the daily mix.
- return rank(candidates,s=>{
-  const weight=1+(!s.playCount?1:0)+taste(s,stars)+(artists.get(s.artist)||0)*.5+(genres.get(s.genre)||0)*.25
-  return Math.log(Math.max(Number.EPSILON,random(s.id)))/weight
- })
-}
-export function daily(songs,stars=new Map()){
- const date=new Date()
- const day=[date.getFullYear(),date.getMonth()+1,date.getDate()].join('-')
- return recommend(songs,stars,id=>{
-  // Stable non-secret shuffle per local day, independent of catalog order.
-  let n=2166136261
-  for(const ch of day+'/'+id)n=Math.imul(n^ch.codePointAt(0),16777619)
-  n=Math.imul(n^(n>>>16),0x7feb352d)
-  n=Math.imul(n^(n>>>15),0x846ca68b)
-  return ((n^(n>>>16))>>>0)/4294967296
- }).slice(0,30)
-}
 function related(songs,seed,stars){
  const score=s=>(s.albumId===seed.albumId?20:0)+(norm(s.artist)===norm(seed.artist)?15:0)+
   (s.genre&&norm(s.genre)===norm(seed.genre)?8:0)+(Math.abs(s.year-seed.year)<=5?2:0)+taste(s,stars)/4

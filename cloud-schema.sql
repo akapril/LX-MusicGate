@@ -58,6 +58,12 @@ CREATE TABLE IF NOT EXISTS user_queue (
   changedBy TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS user_daily (
+  username TEXT PRIMARY KEY,
+  day TEXT NOT NULL,
+  entries TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS user_marks (
   username TEXT NOT NULL,
   id TEXT NOT NULL,

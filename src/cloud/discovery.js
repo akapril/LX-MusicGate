@@ -147,10 +147,10 @@ export async function refreshChartsInD1(env){
 
 let chartsCache={val:null,until:0}
 export async function loadCharts(db){
- if(hasFreshCharts())return chartsCache.val
+ if(chartsCache.db===db&&hasFreshCharts())return chartsCache.val
  const {results}=await db.prepare('SELECT * FROM charts').all()
  const val=results?.length?results.map(r=>({...r,tracks:JSON.parse(r.tracks||'[]')})):[]
- chartsCache={val,until:Date.now()+60*1000}
+ chartsCache={db,val,until:Date.now()+60*1000}
  return val
 }
 

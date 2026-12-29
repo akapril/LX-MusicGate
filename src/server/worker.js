@@ -1,3 +1,4 @@
+import {dailyId} from '../shared/recommendations.js'
 import {poolActions} from '../providers/discovery-pool.js'
 import {routeSearch} from '../providers/search-routing.js'
 import {catalog} from '../shared/catalog.js'
@@ -156,7 +157,8 @@ export default {async fetch(req,env){
  let charts=[]
  const discoverNeedsCharts=new Set(['getScanStatus','startScan','getSimilarSongs','getSimilarSongs2','getTopSongs','getRandomSongs','getAlbumList','getAlbumList2','getAlbum','getArtists','getArtist','getArtistInfo','getArtistInfo2','getSong'])
  if(env.panel?.lxStreamEnabled){
-  if((action==='getPlaylists'&&env.panel.display?.includeChartsInPlaylists!==false)||discoverNeedsCharts.has(action)){
+  if((action==='getPlaylists'&&env.panel.display?.includeChartsInPlaylists!==false)||
+     (discoverNeedsCharts.has(action)&&!(action==='getSong'&&userCollections?.identify?.(get('id'))))){
    charts=await env.panel.lxCharts?.()||[]
   }else if(action==='getPlaylist'&&get('id').startsWith('chart-')){
    const chart=await env.panel.lxChart?.(get('id'))
@@ -183,13 +185,19 @@ export default {async fetch(req,env){
  }
  const demoSongs=env.hideDemoTracks?[]:[song,...origins.values(),trial]
  const songs=[...demoSongs,...localSongs,...(env.panel?.serviceTracks?.()||[])]
- const routed=action==='startScan'?'getScanStatus':action
+ const dailyCover=action==='getCoverArt'&&get('id')===dailyId
+ const routed=dailyCover?'getPlaylist':action==='startScan'?'getScanStatus':action
  if(poolActions.has(routed)||routed==='getSong'){
   const pool=env.panel?.discoveryPool?.()
   const tracks=routed==='getSong'?[env.panel?.findPoolTrack?.(get('id'))].filter(Boolean):pool?.tracks
   if(tracks?.length)charts=[...charts,{id:'discovery',updated:pool.updatedAt,tracks}]
  }
- const result=userCollections?userCollections.handle(routed,p,songs,req.method,scope,env.panel?.binding(),charts,env.panel?.display):catalog(songs,routed,get)
+ // Daily generation consumes only the discovery snapshot and already cached charts.
+ const dailyRows=()=>env.panel?.lxStreamEnabled?[
+  ...(env.panel.discoveryPool?.()?.tracks||[]),
+  ...(charts.length?charts:env.panel.lxCachedCharts?.()||[]).flatMap(chart=>chart.tracks||[])
+ ]:[]
+ const result=userCollections?userCollections.handle(routed,p,songs,req.method,scope,env.panel?.binding(),charts,env.panel?.display,dailyRows):catalog(songs,routed,get)
  if(action==='getPlaylist'&&env.panel?.lxStreamEnabled&&Array.isArray(result?.playlist?.entry)){
   rememberList(currentUser,result.playlist.entry)
  }
@@ -201,7 +209,7 @@ export default {async fetch(req,env){
   }
  }
  if(result?.scanStatus)result.scanStatus.scanning=!!local?.scanning
- if(result)return reply(result)
+ if(result&&!dailyCover)return reply(result)
  const missing={error:{code:70,message:'Not found'}}
  switch(action){
  case 'ping':return reply({})
@@ -210,7 +218,7 @@ export default {async fetch(req,env){
   return reply({openSubsonicExtensions:names.map(name=>({name,versions:[1]}))})
  }
  case 'getCoverArt':case 'getLyrics':case 'getLyricsBySongId':{
-  const rawId=get('id')
+  const rawId=dailyCover?result?.playlist?.coverArt||'':get('id')
   let id=rawId
   const lxRow=rawId.startsWith('lx-')?(userCollections?.identify(rawId)||env.panel?.lxFindTrack?.(rawId)||env.panel?.findPoolTrack?.(rawId)):null
   if(id.startsWith('lx-'))id=userCollections?.resolve(id,songs)||''

@@ -1,7 +1,9 @@
 import {collectionBackup} from './account-backup.mjs'
 import {validPlatform} from '../shared/lx-platforms.js'
 import {refsForStorage,storedFallbackTracks} from '../shared/track-match.js'
-import {discovery,daily} from './discovery.mjs'
+import {discovery} from './discovery.mjs'
+import {dailySnapshot} from './daily.mjs'
+import {dailyId,dailyStamp} from '../shared/recommendations.js'
 import {stations} from './stations.mjs'
 import {platforms,sourceIndex} from './lx-sources.mjs'
 import { DatabaseSync } from 'node:sqlite'
@@ -15,7 +17,6 @@ const now = () => new Date().toISOString()
 const mutations = new Set(['createPlaylist','updatePlaylist','deletePlaylist','star','unstar',
   'scrobble','setRating','createBookmark','deleteBookmark','savePlayQueue','savePlayQueueByIndex',
   'createInternetRadioStation','updateInternetRadioStation','deleteInternetRadioStation'])
-const dailyId='auto-daily'
 const saveActions=new Set(['star','createPlaylist','updatePlaylist','savePlayQueue','savePlayQueueByIndex','createBookmark','setRating'])
 const detailActions=new Set(['getSong','getAlbum','getAlbumInfo','getAlbumInfo2','getArtist','getArtistInfo','getArtistInfo2',
  'getMusicDirectory','getSimilarSongs','getSimilarSongs2','getTopSongs','scrobble'])
@@ -71,6 +72,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   const history=discovery(db,username),radio=stations(db)
   // Unselected search results exist only in a bounded, per-service memory cache.
   const transient=new Map()
+  const mix=recommendations?dailySnapshot(db,username):null
   const query='SELECT t.*,r.extra,a.added FROM lx_tracks t LEFT JOIN lx_identifiers r ON r.id=t.id LEFT JOIN lx_added a ON a.id=t.id'
   const addDate=db.prepare('INSERT OR IGNORE INTO lx_added VALUES(?,?)')
   const allLX=db.prepare(query)
@@ -102,7 +104,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   function trackId(t){
     const id='lx-'+digest([t.source,t.sourceId])
     if(t.source==='kg'&&t.refs?.hash){
-      const prev=readTrack(findLX.get(id))||transient.get(id)
+      const prev=readTrack(findLX.get(id))||transient.get(id)||mix?.rows.get(id)
       if(prev?.refs?.hash&&t.refs.hash!==prev.refs.hash)return 'lx-'+digest([t.source,t.sourceId,t.refs.hash])
     }
     return id
@@ -153,7 +155,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     })
   }
   function resolve(id,local){
-    const row=readTrack(findLX.get(id))||transient.get(id)
+    const row=readTrack(findLX.get(id))||transient.get(id)||mix?.rows.get(id)
     return row?(lxSong(row,sourceIndex(local)).fileId??null):null
   }
   function registerTracks(rows){
@@ -167,7 +169,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       if(transient.size>3000)transient.delete(transient.keys().next().value)
     }
   }
-  function handle(action,p,local,method,scope,viaScript=false,charts=[],display){
+  function handle(action,p,local,method,scope,viaScript=false,charts=[],display,dailyRows){
     if(display)charts=action==='getPlaylists'&&!display.includeChartsInPlaylists?[]:
       charts.filter(c=>!c.id.startsWith('chart-')||display.enabledCharts.includes(c.id))
     const get=k=>p.get(k)||''
@@ -179,6 +181,8 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       const idx=sourceIndex(local)
       const wanted=new Set(['id','songId','songIdToAdd','artistId','albumId'].flatMap(multi))
       const selected=new Map()
+      const listId=get('playlistId')||get('id')
+      const stamp=mix&&(action==='getPlaylists'||(action==='getPlaylist'&&listId===dailyId))?dailyStamp():null
       if(scope){
         for(const t of scope.rows){
           if(!validPlatform(t.source)||!t.sourceId||!t.title)continue
@@ -191,7 +195,8 @@ export function collection(file,{recommendations=false,username='lx'}={}){
         }
       }else if(detailActions.has(action)||saveActions.has(action)){
         const matchGroup=[...wanted].some(id=>id.startsWith('lxa-')||id.startsWith('lxr-'))
-        for(const [id,t] of transient){
+        for(const rows of mix?[transient,mix.rows]:[transient])for(const [id,t] of rows){
+          if(rows!==transient&&transient.has(id))continue
           let hit=wanted.has(id)
           if(!hit&&matchGroup){
             const song=lxSong(t,idx)
@@ -223,12 +228,19 @@ export function collection(file,{recommendations=false,username='lx'}={}){
           }
         }
       }
-      const listId=get('playlistId')||get('id')
+      if(stamp){
+        const candidates=mix.current(stamp)?mix.rows.values():
+          dailyRows?.()??(charts||[]).flatMap(chart=>chart.tracks||[])
+        for(const t of candidates){
+          if(t.id&&t.sourceId&&t.title&&validPlatform(t.source)&&!selected.has(t.id))selected.set(t.id,t)
+        }
+      }
       const renameOnly=p.has('name')&&!p.has('songId')&&!p.has('songId[]')
       function savedTracks(){
         // One narrow query keeps a small playlist or queue independent of the
         // rest of the collection. Daily recommendations still need every song.
         if(action==='getPlayQueue'||action==='getPlayQueueByIndex')return queuedLX.all()
+        if(action==='getPlaylist'&&stamp&&mix.current(stamp))return selectedLX.all(JSON.stringify(mix.ids()))
         if(action==='getPlaylist'&&!(recommendations&&listId===dailyId)){
           if(charts?.some(c=>c.id===listId))return selectedLX.all(JSON.stringify([...selected.keys()]))
           return listedLX.all(listId)
@@ -256,12 +268,8 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       const tracks=new Map(songs.map(s=>[s.id,s]))
       const stars=new Map(listStars.all().map(r=>[r.id,r.at]))
       function recommendation(detail){
-        const entries=daily(songs,stars).map(s=>s.id)
-        const midnight=new Date()
-        midnight.setHours(0,0,0,0)
-        const stamp=midnight.toISOString()
-        return playlist({id:dailyId,name:'每日推荐',comment:'按私人曲库、收藏和播放记录生成，仅含可播放曲目',
-          shared:0,created:stamp,changed:stamp,entries:JSON.stringify(entries)},detail)
+        for(const id of known.keys())selected.delete(id)
+        return mix.get(songs,stars,tracks,selected,detail,stamp)
       }
       function playlist(row,detail){
         const {id,name,comment,shared,created,changed}=row
@@ -346,10 +354,15 @@ export function collection(file,{recommendations=false,username='lx'}={}){
             }else for(const id of ids)delStar.run(id)
             return {}
           }
-          case 'getPlaylists':
-            return {playlists:{playlist:allLists.all().map(r=>playlist(r,false)).concat(recommendations?[recommendation(false)]:[]).concat(Array.isArray(charts)?charts.map(c=>chartPlaylist(c,false)):[])}}
+          case 'getPlaylists':{
+            const lists=allLists.all().map(r=>playlist(r,false))
+            const daily=mix&&recommendation(false)
+            if(daily)lists.push(daily)
+            if(Array.isArray(charts))lists.push(...charts.map(c=>chartPlaylist(c,false)))
+            return {playlists:{playlist:lists}}
+          }
           case 'getPlaylist':{
-            if(recommendations&&listId===dailyId)return {playlist:recommendation(true)}
+            if(recommendations&&listId===dailyId)return {playlist:requireItem(recommendation(true))}
             const chart=Array.isArray(charts)?charts.find(c=>c.id===listId):null
             if(chart)return {playlist:chartPlaylist(chart,true)}
             return {playlist:playlist(getById(listId),true)}
@@ -405,7 +418,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     }
   }
   function identify(id){
-    const row=readTrack(findLX.get(id))||transient.get(id)
+    const row=readTrack(findLX.get(id))||transient.get(id)||mix?.rows.get(id)
     if(!row)return null
     const alts=storedFallbackTracks(row)
     return {id:row.id,source:row.source,sourceId:row.sourceId,title:row.title,artist:row.artist,
@@ -417,9 +430,8 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     if(!id)return null
     if(id.startsWith('lx-'))return identify(id)
     if(id===dailyId){
-      const songs=local.concat(allLX.all().map(readTrack).map(r=>lxSong(r,sourceIndex(local))))
-      const hit=daily(songs,new Map(listStars.all().map(r=>[r.id,r.at]))).find(s=>s.coverArt)
-      return hit?.coverArt?.startsWith('lx-')?identify(hit.coverArt):null
+      const cover=mix?.cover()
+      return cover?.startsWith('lx-')?identify(cover):null
     }
     if(id.startsWith('pl-')){
       const row=getList.get(id)

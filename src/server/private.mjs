@@ -27,12 +27,12 @@ const dataDir=new URL('../data/',import.meta.url)
 mkdirSync(dataDir,{recursive:true,mode:0o700})
 const usersDir=new URL('users/',dataDir)
 mkdirSync(usersDir,{recursive:true,mode:0o700})
-const collections=collection(testing?':memory:':fileURLToPath(new URL('music.db',dataDir)),{recommendations:false,username:'lx'})
+const collections=collection(testing?':memory:':fileURLToPath(new URL('music.db',dataDir)),{recommendations:true,username:'lx'})
 const userCollections=new Map([['lx',collections]])
 const collectionsFor=user=>{
  if(userCollections.has(user))return userCollections.get(user)
  if(!/^[a-zA-Z0-9_-]{1,32}$/.test(user))return collections
- const db=collection(testing?':memory:':fileURLToPath(new URL(user+'.db',usersDir)),{recommendations:false,username:user})
+ const db=collection(testing?':memory:':fileURLToPath(new URL(user+'.db',usersDir)),{recommendations:true,username:user})
  userCollections.set(user,db)
  return db
 }

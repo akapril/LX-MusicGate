@@ -1,5 +1,7 @@
 // Pure Cloudflare Workers Subsonic server backed by D1 + QuickJS WASM.
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
+import {dailyId} from '../shared/recommendations.js'
+import {cloudDaily} from './daily.js'
 import {Buffer} from 'node:buffer'
 import {stripParens} from '../shared/track-match.js'
 import {toDirectHttpsUrl} from '../shared/playback-url.js'
@@ -184,6 +186,7 @@ export default {
    markStars(res,stars);return reply(res)
   }
 
+  const dailyForUser=detail=>cloudDaily(db,currentUser,ensureCharts,ensureStars,toSong,detail)
   if(action==='getPlaylists'){
    const [charts,plRes]=await Promise.all([
     display.includeChartsInPlaylists?ensureCharts():[],
@@ -203,10 +206,19 @@ export default {
     id:c.id,name:c.name,owner:'system',comment:c.comment,public:true,created:c.updated,changed:c.updated,
     songCount:c.tracks.length,duration:c.tracks.reduce((s,t)=>s+(t.duration||0),0),coverArt:c.id
    }))
+   const mix=await dailyForUser(false)
+   if(mix)userPls.push(mix.playlist)
    return reply({playlists:{playlist:userPls.concat(chartPls)}})
   }
   if(action==='getPlaylist'){
    const id=get('id')
+   if(id===dailyId){
+    const mix=await dailyForUser(true)
+    if(!mix)return reply(missing)
+    lastListByUser.set(currentUser,mix.rows)
+    markStars(mix.playlist,await ensureStars())
+    return reply({playlist:mix.playlist})
+   }
    if(id.startsWith('chart-')){
     const charts=await ensureCharts()
     const ch=charts.find(c=>c.id===id)
@@ -232,6 +244,8 @@ export default {
    }
    return reply({playlist:{id:row.id,name:row.name,owner:currentUser,comment:row.comment,public:!!row.shared,created:row.created,changed:row.changed,songCount:entry.length,duration:dur,...(entry[0]?{coverArt:entry[0].id}:{}),entry}})
   }
+  if(['createPlaylist','updatePlaylist','deletePlaylist'].includes(action)&&
+     (get('playlistId')===dailyId||get('id')===dailyId))return reply({error:{code:50,message:'每日推荐为只读歌单'}})
   if(action==='createPlaylist'||action==='updatePlaylist'){
    const create=action==='createPlaylist'
    const existing=get('playlistId')||(create?'':get('id'))
@@ -325,6 +339,16 @@ export default {
    }
    return reply({randomSongs:{song:picked.map(r=>publicSong(toSong(r,r.added)))}})
   }
+  if(action==='setRating'){
+   const id=get('id'),rating=get('rating')
+   if(req.method==='HEAD'||!id||!/^[0-5]$/.test(rating))return reply({error:{code:10,message:'Invalid or missing parameter'}})
+   const row=await findTrack(db,currentUser,id)
+   if(!row)return reply(missing)
+   const update=db.prepare(`INSERT INTO user_stats(username,id,rating) VALUES(?,?,?)
+    ON CONFLICT(username,id) DO UPDATE SET rating=excluded.rating`).bind(currentUser,id,Number(rating))
+   await persistTracks(db,currentUser,new Map([[id,row]]),update)
+   return reply({})
+  }
   if(action==='scrobble'){
    const id=get('id'),nowMs=Date.now()
    const tr=await findTrack(db,currentUser,id);if(tr)await saveTrackIfNeeded(db,currentUser,tr)
@@ -361,7 +385,8 @@ export default {
    return reply({[indexed?'playQueueByIndex':'playQueue']:body})
   }
   if(action==='getCoverArt'){
-   const rawId=get('id'),cleanId=rawId.replace(/^(?:al|ar|so)-/,'')
+   const rawId=get('id')===dailyId?(await dailyForUser(false))?.playlist.coverArt||'':get('id')
+   const cleanId=rawId.replace(/^(?:al|ar|so)-/,'')
    let imgUrl=null
    for(const cid of [rawId,cleanId]){
     if(cid.startsWith('chart-')){
@@ -520,6 +545,10 @@ export default {
     }
    }
    const res=catalog(baseSongs,action,get,stars)
+   if(action==='getSong'&&res?.song){
+    const stats=await db.prepare('SELECT rating FROM user_stats WHERE username=? AND id=?').bind(currentUser,get('id')).first()
+    if(stats?.rating)res.song.userRating=res.song.averageRating=stats.rating
+   }
    if(res){markStars(res,stars);return reply(res)}
   }
   return reply(missing)
