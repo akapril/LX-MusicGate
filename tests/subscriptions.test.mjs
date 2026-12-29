@@ -111,6 +111,56 @@ async function fixture(t,cloud){
 
 for(const cloud of [false,true]){
  const side=cloud?'Cloud':'Node'
+ test(side+' subscription owners can pause, resume and inspect bounded batch history',async t=>{
+  const {send,scheduled,restart,source,titles}=await fixture(t,cloud)
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  source.ids=Array.from({length:10},(_,i)=>i+1)
+  const id='1234'
+  const start=await send('subscribePlaylist',{input:id})
+  assert.equal(start.next,id)
+  const stopped=await send('pauseSubscription',{id})
+  assert.equal(stopped.code,200)
+  assert.equal(stopped.subscriptions[0].paused,true)
+  assert.equal(stopped.subscriptions[0].nextSync,null)
+  assert.equal((await send('resumeSubscription',{id},'lx')).code,404)
+  restart()
+  now+=3600000
+  await scheduled()
+  assert.deepEqual(await titles(),[])
+  assert.equal((await send('syncSubscription',{id,continue:true})).next,null)
+  assert.deepEqual(await titles(),[])
+  assert.equal((await send('resumeSubscription',{id})).subscriptions[0].paused,false)
+  await scheduled()
+  assert.deepEqual(await titles(),[source.ids.map(n=>'样本'+n)])
+  const done=(await send('listSubscriptions')).subscriptions[0]
+  assert.deepEqual(done.history.map(h=>h.status),['ready','syncing'])
+  assert.equal(done.history[0].automatic,true)
+  assert.equal(done.history[0].durationMs,0)
+  source.offline=true
+  for(let i=0;i<11;i++)await send('syncSubscription',{id})
+  const history=(await send('listSubscriptions')).subscriptions[0].history
+  assert.equal(history.length,10)
+  assert.equal(history[0].status,'error')
+  assert.doesNotMatch(JSON.stringify(history),/http|offline/)
+ })
+
+ test(side+' pausing while matching prevents a late batch from replacing a playlist',async t=>{
+  const {send,source,titles}=await fixture(t,cloud)
+  const id='158'
+  await send('subscribePlaylist',{input:id})
+  source.ids=[1,3,5]
+  source.wait=Promise.withResolvers()
+  source.started=Promise.withResolvers()
+  const late=send('syncSubscription',{id})
+  await source.started.promise
+  const result=await send('pauseSubscription',{id})
+  source.wait.resolve()
+  await late
+  assert.equal(result.code,200)
+  assert.deepEqual(await titles(),[['样本1','样本2','样本3']])
+  assert.equal((await send('listSubscriptions')).subscriptions[0].paused,true)
+ })
  test(side+' an earlier manual import cannot publish into a subscription that started while reading metadata',async t=>{
   const {send,source,importAction,titles}=await fixture(t,cloud)
   source.ids=Array.from({length:15},(_,i)=>i+1)

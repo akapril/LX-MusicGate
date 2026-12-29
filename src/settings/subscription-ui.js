@@ -54,7 +54,7 @@ function bindSubscriptions(api,inputId){
    item.setAttribute('aria-label',row.name||'网易云歌单 '+row.id)
    const title=document.createElement('div')
    title.className='line'
-   title.append(node('strong',row.name||'网易云歌单 '+row.id),node('span',labels[row.status]||'待同步'))
+   title.append(node('strong',row.name||'网易云歌单 '+row.id),node('span',row.paused?'已暂停':labels[row.status]||'待同步'))
    const progress='已匹配 '+row.matched+' / '+row.total+' 首'+(row.status==='syncing'?' · 已处理 '+row.processed+' 首':'')
    const dates=node('small','')
    dates.className='syncDates'
@@ -66,8 +66,10 @@ function bindSubscriptions(api,inputId){
    if((row.status==='error'||row.status==='conflict')&&row.message)item.append(node('p',row.message))
    const tools=document.createElement('div')
    tools.className='tools'
-   tools.append(action(row.status==='syncing'?'继续同步':'立即同步','syncSubscription',row.id),
-    action('取消订阅','unsubscribePlaylist',row.id))
+   if(!row.paused)tools.append(action(row.status==='syncing'?'继续同步':'立即同步','syncSubscription',row.id))
+   if(row.status!=='conflict')tools.append(row.paused?action('恢复同步','resumeSubscription',row.id):
+    action('暂停同步','pauseSubscription',row.id))
+   tools.append(action('取消订阅','unsubscribePlaylist',row.id))
    item.append(tools)
    list.append(item)
   }

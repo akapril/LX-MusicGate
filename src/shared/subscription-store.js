@@ -34,7 +34,7 @@ export function subscriptionStore(db,user,cloud,identify){
  async function add(id){
   const now=Date.now()
   const before=await find(id)
-  const summary={id,name:'歌单 '+id,playlistId:before?.id||null,matched:0,total:0,processed:0,status:'syncing',
+  const summary={id,taskId:randomUUID(),name:'歌单 '+id,playlistId:before?.id||null,matched:0,total:0,processed:0,status:'syncing',
    message:'等待首次同步',lastSync:null,nextSync:new Date(now).toISOString()}
   return changes(await db.run('INSERT OR IGNORE INTO playlist_subscriptions(username,sourceId,revision,dueAt,summary,progress) VALUES(?,?,?,?,?,?)',
    [user,id,randomUUID(),now,JSON.stringify(summary),JSON.stringify({importKey:before?.importKey})]))
@@ -42,13 +42,26 @@ export function subscriptionStore(db,user,cloud,identify){
  async function remove(id,token){
   await db.run('DELETE FROM playlist_subscriptions WHERE '+owner+(token?' AND revision=?':''),token?[user,id,token]:[user,id])
  }
+ // Rotate the claim token when pausing. An in-flight match can finish its
+ // network requests, but cannot publish or advance the saved checkpoint.
+ async function pause(id,paused){
+  const now=Date.now()
+  const q=`UPDATE playlist_subscriptions SET leaseUntil=0,revision=?,dueAt=?,
+   summary=json_set(summary,'$.paused',json(?),'$.nextSync',?,
+     '$.taskId',coalesce(json_extract(summary,'$.taskId'),?))
+   WHERE ${owner} AND coalesce(json_extract(summary,'$.paused'),0)<>?
+    AND json_extract(summary,'$.status')<>'conflict'`
+  return changes(await db.run(q,[randomUUID(),paused?null:now,JSON.stringify(paused),
+   paused?null:new Date(now).toISOString(),randomUUID(),user,id,Number(paused)]))
+ }
  // A lease covers one bounded network batch. No DB transaction remains
  // open while fetching the catalog, and an expired writer loses its token.
  async function claim(id,scheduled,continuation){
   const token=randomUUID(),now=Date.now()
   const guard=scheduled?' AND dueAt<=?':continuation?" AND json_extract(summary,'$.status')='syncing'":''
   const row=await db.first(`UPDATE playlist_subscriptions SET revision=?,leaseUntil=? WHERE ${owner}
-   AND leaseUntil<=?${guard} RETURNING summary,progress`,[token,now+90000,user,id,now,...(scheduled?[now]:[])])
+   AND leaseUntil<=? AND coalesce(json_extract(summary,'$.paused'),0)=0${guard}
+   RETURNING summary,progress`,[token,now+90000,user,id,now,...(scheduled?[now]:[])])
   if(!row)return null
   return {id,token,summary:JSON.parse(row.summary),progress:JSON.parse(row.progress)}
  }
@@ -110,7 +123,7 @@ export function subscriptionStore(db,user,cloud,identify){
   return {id:identify(track),source:track.source,sourceId:track.sourceId,title:track.title,artist:track.artist,
    album:track.album||'',duration:track.duration||0,refs:refsForStorage(track),coverUrl:coverUrl||track.coverUrl||null}
  }
- return {list,find,add,remove,claim,save,snapshot,
+ return {list,find,add,remove,pause,claim,save,snapshot,
   has:id=>db.first('SELECT 1 FROM playlist_subscriptions WHERE '+owner,[user,id]),
   due:now=>db.all('SELECT sourceId,dueAt FROM playlist_subscriptions WHERE username=? AND dueAt<=? AND leaseUntil<=? ORDER BY dueAt LIMIT 4',[user,now,now])}
 }

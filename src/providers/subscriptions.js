@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {syncPlaylistBatch} from './playlist-sync.js'
 
-export const subscriptionActions=['listSubscriptions','subscribePlaylist','syncSubscription','unsubscribePlaylist']
+export const subscriptionActions=['listSubscriptions','subscribePlaylist','syncSubscription','unsubscribePlaylist','pauseSubscription','resumeSubscription']
 const minute=60000,hour=60*minute,day=24*hour
 const iso=ms=>new Date(ms).toISOString()
 const failures={
@@ -31,11 +31,18 @@ function subscriptionId(input){
  return query?new URLSearchParams(query[1]).get('id'):null
 }
 
-async function syncOne(id,service,{scheduled=false,continuation=false,initial=false}={}){
+async function syncOne(id,service,{scheduled=false,continuation=false,initial=false,automatic=scheduled}={}){
  const {store,readJson,search}=service
+ const started=Date.now()
  const job=await store.claim(id,scheduled,continuation)
  if(!job)return {message:busy}
  const {summary,progress}=job
+ function record(next){
+  const {status,message}=next
+  const entry={status,message,automatic,lastRun:iso(started),durationMs:Math.max(0,Date.now()-started)}
+  next.taskId??=randomUUID()
+  next.history=[entry,...(summary.history||[])].slice(0,10)
+ }
  try{
   const before=await store.find(id)
   if(summary.playlistId!==(before?.id??null)||
@@ -52,6 +59,7 @@ async function syncOne(id,service,{scheduled=false,continuation=false,initial=fa
    message:pending?'已处理 '+processed+'/'+total+' 首，正在同步。':
     '已同步 '+matched+'/'+total+' 首。'+(matched<total?'未匹配的曲目将在下次重试。':'')}
   const state={pending,saved:saved||progress.saved,importKey:importKey||before?.importKey}
+  record(next)
   if(!await store.save(job,next,state,{before,tracks,entries,importKey}))throw Error('SYNC_EDITED')
   if(!pending&&entries!==before?.entries)service.published?.(saved.slots)
   return {next:pending?id:null,message:next.message}
@@ -68,6 +76,7 @@ async function syncOne(id,service,{scheduled=false,continuation=false,initial=fa
   const next={...summary,status:conflict?'conflict':'error',message,
    nextSync:conflict?null:iso(Date.now()+(code==='SYNC_TOO_LARGE'?day:backoff))}
   const retry={...progress,backoff}
+  record(next)
   if(reset)retry.pending=null
   // A cancellation or another owner of the lease wins over this late reply.
   if(!await store.save(job,next,retry))return {message:busy}
@@ -90,6 +99,12 @@ export async function subscriptionRequest(data,service){
    await store.remove(id)
    return await respond({message:'已取消订阅，保留已同步的歌单。'})
   }
+  if(action==='pauseSubscription'||action==='resumeSubscription'){
+   if(!await store.has(id))return fail('未找到此订阅。',404)
+   const paused=action==='pauseSubscription'
+   if(!await store.pause(id,paused))return fail('订阅状态已变化，请刷新列表。',409)
+   return await respond({message:paused?'已暂停同步，保留当前进度。':'已恢复同步，后台将继续处理。'})
+  }
   if(!search)return fail('当前未开启在线搜索。')
   if(add){
    if(!await store.add(id))return await respond({message:'已订阅此歌单，可在我的订阅中手动同步。'})
@@ -110,7 +125,7 @@ export async function runDueSubscriptions(rows,getService,budget=1){
   try{
    const service=getService(username)
    if(!service?.search)continue
-   const result=await syncOne(sourceId,service,resume?{continuation:true}:{scheduled:true})
+   const result=await syncOne(sourceId,service,resume?{continuation:true,automatic:true}:{scheduled:true})
    if(result.next)queue.push({username,sourceId,resume:true})
   }catch{console.warn('Playlist sync deferred')}
  }
