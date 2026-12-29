@@ -310,21 +310,19 @@ const menu=document.getElementById('menuToggle')
 const theme=document.getElementById('themeToggle')
 const device=matchMedia('(prefers-color-scheme: dark)')
 const small=matchMedia('(max-width: 799px)')
-function loadTheme(){
- let selected
- try{selected=localStorage.getItem('lx-theme')}catch{}
- const dark=selected?selected==='dark':device.matches
+function applyTheme(dark){
  document.documentElement.dataset.theme=dark?'dark':'light'
  theme.title=dark?'使用浅色模式':'使用深色模式'
  theme.setAttribute('aria-label',theme.title)
 }
+function loadTheme(){
+ let selected
+ try{selected=localStorage.getItem('lx-theme')}catch{}
+ applyTheme(selected?selected==='dark':device.matches)
+}
 theme.onclick=()=>{
- const dark=document.documentElement.dataset.theme==='dark'
- const value=dark?'light':'dark'
- try{localStorage.setItem('lx-theme',value)}catch{}
- document.documentElement.dataset.theme=value
- theme.title=dark?'使用深色模式':'使用浅色模式'
- theme.setAttribute('aria-label',theme.title)
+ applyTheme(document.documentElement.dataset.theme!=='dark')
+ try{localStorage.setItem('lx-theme',document.documentElement.dataset.theme)}catch{}
 }
 device.addEventListener('change',loadTheme)
 loadTheme()

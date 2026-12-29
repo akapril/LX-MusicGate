@@ -203,7 +203,7 @@ nav{position:sticky;top:20px;grid-area:1/1/3;z-index:4}
 .dashMetrics,.dashGrid{display:grid;gap:16px;margin-bottom:16px;grid-template-columns:repeat(4,minmax(0,1fr))}
 .dashGrid{grid-template-columns:minmax(0,1.6fr) minmax(294px,1fr)}
 .dashGrid .card,.metric{min-width:0;margin:0}
-.metric{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:start;text-align:left;gap:4px;color:var(--muted);font-size:14px;font-weight:500;padding:18px 20px}
+.metric{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:start;text-align:left;gap:4px;color:var(--muted);font-size:14px;font-weight:500;padding:18px 20px;transition-property:border-color}
 .metric strong{color:var(--ink);font-size:clamp(24px,2.45vw,32px);letter-spacing:-.035em;line-height:1.3;grid-column:1/-1}
 .metric svg{width:31px;height:31px;padding:6px;background:var(--tint);color:var(--brand);border-radius:10px}
 .metric small{grid-column:1/-1;font-size:12px}

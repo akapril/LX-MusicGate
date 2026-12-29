@@ -47,7 +47,11 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
  await page.locator('#dashboardIssues').getByText(/任务异常/).click()
  await page.locator('#taskList').getByText('榜单刷新',{exact:true}).waitFor()
  await page.click('#tab-overview')
- await page.click('#themeToggle')
+ assert.equal(await page.evaluate(()=>{
+  const bg=sel=>getComputedStyle(document.querySelector(sel)).backgroundColor
+  document.getElementById('themeToggle').click()
+  return bg('#metric-users')===bg('.hourly')
+ }),true,'metric backgrounds must switch with the other panels')
  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme),'dark')
  await page.reload()
  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme),'dark')
