@@ -12,7 +12,7 @@ export function clearCoverCache(){
 
 export async function fetchCoverUrl(row){
  if(row.coverUrl)return row.coverUrl
- const ck=row.source+':'+row.sourceId
+ const ck=JSON.stringify([row.username||'',row.source,row.sourceId])
  const hit=coverCache.get(ck)
  if(hit&&hit.until>Date.now())return hit.url
  let found=null

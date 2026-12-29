@@ -18,7 +18,8 @@ ${settingsHeader}
 <div id="main" hidden>
  ${settingsTabs}
  <section role="tabpanel" id="overview" aria-labelledby="tab-overview" hidden>
-  <div class="card">
+  <p class="card note" id="guestNote" hidden>当前账号可导入个人歌单。管理音源和系统设置需使用主账号 lx。</p>
+  <div class="card" id="sourceOverview">
    <h2>服务状态</h2>
    <p id="account"></p>
    <small id="activeScript"></small>
@@ -27,7 +28,6 @@ ${settingsHeader}
   ${userCard(true)}
  </section>
  <section role="tabpanel" id="sources" aria-labelledby="tab-sources">
-  <p class="card note" id="guestNote" hidden>当前账号仅可管理个人歌单，音源与系统设置需主账号 lx 操作。</p>
   <div class="card" id="sourceCard">
    <h2><label for="script">洛雪音源脚本</label></h2>
    <p class="note">所有用户共享此音源。</p>
@@ -87,25 +87,24 @@ $('loginCard').onsubmit=async event=>{
  try{
   const d=await call('read')
   management(d)
-  renderPool(d.pool)
   const isAdmin=d.admin===true
-  $('guestNote').hidden=isAdmin
-  $('sourceCard').hidden=!isAdmin
+  configureTabs(isAdmin)
   $('chartCard').hidden=!isAdmin
-  $('refreshPool').hidden=!isAdmin
-  $('clearCache').hidden=$('resetCircuit').hidden=$('probeCard').hidden=!isAdmin
+  if(isAdmin){
+   renderPool(d.pool)
+   $('quality').value=d.config?.quality||'auto'
+   $('streamMode').value=d.config?.streamMode||'redirect'
+   showScripts(d.scripts)
+   $('script').value=d.config?.script||''
+   $('account').textContent='当前用户 · '+d.user+'（主账号）'
+   $('chartCount').textContent='公开榜单 · '+d.chartCount+' 张'
+   $('activeScript').textContent='音源脚本 · '+(d.config?.name||'未配置')
+  }
   $('loginCard').hidden=true;$('main').hidden=false
-  $('quality').value=d.config?.quality||'auto'
-  $('streamMode').value=d.config?.streamMode||'redirect'
-  showScripts(d.scripts)
-  $('script').value=d.config?.script||''
   $('p').value=''
   $('logout').hidden=false
   $('session').textContent='已登录 · '+d.user
   $('session').dataset.on='yes'
-  $('account').textContent='当前用户 · '+d.user+(isAdmin?'（主账号）':'')
-  $('chartCount').textContent='公开榜单 · '+d.chartCount+' 张'
-  $('activeScript').textContent='音源脚本 · '+(d.config?.name||'未配置')
  }catch(e){$('loginMsg').hidden=false;$('loginMsg').textContent=e.message}
  finally{$('loginBtn').disabled=false}
 }

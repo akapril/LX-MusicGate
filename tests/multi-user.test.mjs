@@ -5,6 +5,8 @@ import {createHash,randomBytes} from 'node:crypto'
 import {collection} from '../src/library/collection.mjs'
 import cloudEntry from '../src/cloud/cloud-entry.js'
 import {access} from '../src/settings/panel-auth.mjs'
+import {settingsPage} from '../src/settings/settings-page.js'
+import {cloudSettingsHtml} from '../src/cloud/settings-html.js'
 
 const {default:worker}=await loadWorker()
 
@@ -83,13 +85,73 @@ test('private settings use the same username and password pair as Subsonic',()=>
  assert.equal(check('guest',''),false)
 })
 
-test('mobile admin changes immediately affect Subsonic and display settings',async t=>{
+async function settingsBrowser(t){
  let chromium
  try{({chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright'))}
  catch(e){
   if(process.env.PLAYWRIGHT_MODULE||e.code!=='ERR_MODULE_NOT_FOUND')throw e
   return t.skip('Provide a local Playwright installation')
  }
+ const browser=await chromium.launch({channel:'chrome',headless:true})
+ t.after(()=>browser.close())
+ return browser
+}
+
+for(const cloud of [false,true])test((cloud?'cloud':'private')+' settings limit guests to personal playlists after admin logout',async t=>{
+ const browser=await settingsBrowser(t)
+ if(!browser)return
+ const page=await browser.newPage({viewport:{width:375,height:812}})
+ page.setDefaultTimeout(4000)
+ const guestActions=[]
+ const importAction=cloud?'importNetease':'importNeteasePlaylist'
+ const html=cloud?cloudSettingsHtml():settingsPage('test')
+ await page.route('**/*',async route=>{
+  const req=route.request()
+  if(req.url().endsWith('/settings'))return route.fulfill({contentType:'text/html',body:html})
+  if(!req.url().endsWith('/api/sources'))return route.abort()
+  const {u,action}=req.postDataJSON()
+  if(u==='member'){
+   guestActions.push(action)
+   if(action==='read')return route.fulfill({json:{ok:true,user:u,admin:false}})
+   if(action===importAction)return route.fulfill({json:{ok:true,message:'已导入到当前账号'}})
+   return route.fulfill({status:403,json:{ok:false}})
+  }
+  if(action==='read')return route.fulfill({json:{ok:true,user:u,admin:true,chartCount:3,
+   config:{providers:['kw'],mode:'lx',name:'private-name',script:'private-script'},
+   scripts:[{name:'private-name',sources:['kw']}],profile:{name:'private-name'}}})
+  return route.fulfill({json:{ok:true,circuit:[],cache:{},logs:[{title:'private-track',at:1,ms:1,ok:true}]}})
+ })
+ await page.goto('https://example.test/settings')
+ const login=async user=>{
+  await page.fill('input[autocomplete=username]',user)
+  await page.fill('input[autocomplete=current-password]','test-password')
+  await page.click(cloud?'#loginBtn':'#connect')
+  await page.waitForSelector('#logout')
+ }
+ await login('lx')
+ const editor=cloud?'#script':'#code'
+ assert.equal(await page.inputValue(editor),'private-script')
+ await page.click('#tab-diagnostics')
+ await page.getByText('private-track').waitFor()
+ await page.click('#logout')
+ await login('member')
+ assert.deepEqual(await page.locator('[role=tab]:visible').evaluateAll(tabs=>tabs.map(el=>el.id)),['tab-overview','tab-playlists'])
+ assert.equal(await page.isVisible('#playlists'),true)
+ assert.equal(await page.isVisible('#poolInfo'),false)
+ assert.equal(await page.inputValue(editor),'')
+ assert.doesNotMatch(await page.locator('main').textContent(),/private-(name|track|script)/)
+ await page.press('#tab-playlists','ArrowRight')
+ assert.equal(await page.isVisible('#guestNote'),true)
+ await page.press('#tab-overview','ArrowRight')
+ await page.fill(cloud?'#wyInput':'#neteaseInput','123')
+ await page.click(cloud?'#wyBtn':'#importNetease')
+ await page.getByText('已导入到当前账号').waitFor()
+ assert.deepEqual(guestActions,['read',importAction])
+})
+
+test('mobile admin changes immediately affect Subsonic and display settings',async t=>{
+ const browser=await settingsBrowser(t)
+ if(!browser)return
  const {createPanel}=await import('../src/settings/panel.mjs')
  const pass=randomBytes(12).toString('hex')
  const panel=createPanel({testing:true,pass,dataDir:new URL('./test-fixture/',import.meta.url)})
@@ -98,8 +160,6 @@ test('mobile admin changes immediately affect Subsonic and display settings',asy
   const response=await worker.fetch(new Request('http://localhost/rest/ping?'+new URLSearchParams({u:'member',p,f:'json'})),env)
   return (await response.json())['subsonic-response'].status
  }
- const browser=await chromium.launch({channel:'chrome',headless:true})
- t.after(()=>browser.close())
  const page=await browser.newPage({viewport:{width:375,height:812}})
  page.setDefaultTimeout(6000)
  await page.route('**/*',async route=>{

@@ -8,6 +8,8 @@ import {createHash} from 'node:crypto'
 import {Readable} from 'node:stream'
 import {collection} from '../src/library/collection.mjs'
 import {createPanel} from '../src/settings/panel.mjs'
+import {loadWorker} from '../scripts/load-worker.mjs'
+import {createLXExtras} from '../src/lx/lx-extras.mjs'
 import cloud from '../src/cloud/cloud-entry.js'
 const privateOrigin='https://example-node.example-tailnet.ts.net:10443'
 const cloudOrigin='https://lx-settings-example.test.workers.dev'
@@ -53,6 +55,26 @@ test('settings require a matching account, even when two accounts share a passwo
  }
 })
 
+test('a guest gets only personal settings, even with a configured primary script',async t=>{
+ const {send,panel}=panelFixture(t)
+ assert.equal((await send('save',{config:custom})).status,200)
+ panel.users.guest='guest-key'
+ const admin=(await send('read')).body
+ assert.equal(admin.config.script,custom.script)
+ const guest=await send('read',{u:'guest',p:'guest-key',admin:true})
+ assert.equal(guest.status,200)
+ assert.deepEqual(guest.body,{ok:true,user:'guest',admin:false,display:admin.display,scripts:[]})
+})
+
+test('diagnostics, probes and script listings require the primary account',async t=>{
+ const {send,panel}=panelFixture(t)
+ panel.users.guest='guest-key'
+ for(const action of ['diagnostics','probeTrack','listScripts','poolStatus','resetCircuit','clearCache','inspect']){
+  assert.equal((await send(action,{u:'guest',p:'guest-key'})).status,403,action)
+ }
+ assert.equal((await send('diagnostics')).status,200)
+})
+
 test('cloud signed page can read the paired Mac only when token and origin agree',async t=>{
  const {send}=panelFixture(t)
  const env={PRIVATE_ORIGIN:privateOrigin,PANEL_KEY:key,AUTH_HASH:createHash('sha256').update('lx:'+pass).digest('hex')}
@@ -78,6 +100,7 @@ test('a paired guest session cannot act as the primary account',async t=>{
  const html=await (await pageFor('guest:guest-key')).text()
  const pair=JSON.parse(html.match(/window.SETTINGS_AUTH=(\{[^<]+?\});/)[1])
  assert.equal((await send('read',pair,cloudOrigin)).body.admin,false)
+ assert.equal((await send('diagnostics',pair,cloudOrigin)).status,403)
  assert.equal((await send('listUsers',pair,cloudOrigin)).status,403)
  assert.equal((await send('read',{...pair,u:'lx'},cloudOrigin)).status,401)
 })
@@ -94,6 +117,53 @@ test('playlist imports use the signed-in account’s collection',async t=>{
  assert.equal(result.status,200,result.body.message)
  assert.equal(guest.playlistCount(),1)
  assert.equal(main.playlistCount(),0)
+})
+test('artist searches and lyric lookups use the caller’s collection',async t=>{
+ const {options,file}=panelFixture(t)
+ writeFileSync(file,JSON.stringify(custom))
+ writeFileSync(new URL('lx-stream.json',options.dataDir),'true')
+ const events=[]
+ const make=username=>({
+  registerTracks:()=>events.push([username,'artist']),
+  adapterTracks:()=>{events.push([username,'lyrics']);return []},
+  handle:()=>null
+ })
+ const collections=make('lx'),guest=make('guest')
+ const collectionsFor=u=>u==='guest'?guest:collections
+ const panel=createPanel({...options,collections,collectionsFor,fallbackSearch:async q=>q==='Artist'?[row]:[]})
+ panel.lxCharts=async()=>[]
+ const {default:worker}=await loadWorker()
+ const env={users:{guest:'guest-key'},panel,collections,collectionsFor}
+ for(const action of ['getTopSongs','getLyrics']){
+  const url='http://localhost/rest/'+action+'?u=guest&p=guest-key&f=json&artist=Artist&title=Unknown'
+  await worker.fetch(new Request(url),env)
+ }
+ assert.deepEqual(events,[['guest','artist'],['guest','lyrics']])
+})
+test('a missing guest collection never falls back to the primary library',async t=>{
+ const {default:worker}=await loadWorker()
+ const main=collection(':memory:',{username:'lx'})
+ t.after(()=>main.close())
+ main.handle('createPlaylist',new URLSearchParams({name:'Personal'}),[],'POST')
+ assert.equal(main.playlistCount(),1)
+ const env={users:{guest:'guest-key'},collections:main,collectionsFor:()=>null}
+ const req=new Request('http://localhost/rest/getPlaylists?u=guest&p=guest-key&f=json')
+ const data=await (await worker.fetch(req,env)).json()
+ assert.deepEqual(data['subsonic-response'].playlists.playlist,[])
+})
+test('imported covers and lyric results are scoped to the local account',async()=>{
+ const response=(body,type)=>Object.assign(Readable.from([Buffer.from(body)]),{statusCode:200,headers:{'content-type':type}})
+ const extras=createLXExtras({
+  open:async url=>response(JSON.stringify({data:{lrclist:[{time:0,lineLyric:new URL(url).searchParams.get('musicId')}]}}),'application/json'),
+  follow:async url=>({res:response(new URL(url).pathname,'image/png')})
+ })
+ for(const u of ['lx','guest'])extras.primeCover(row,'https://example.org/'+u,u)
+ for(const u of ['lx','guest','lx']){
+  assert.equal(await (await extras.getCover(row,u)).text(),'/'+u)
+  const song={...row,refs:{rid:u==='lx'?'100':'200'}}
+  const result=await extras.getLyrics('getLyrics',song,u)
+  assert.equal(result.lyrics.value,'[00:00.00]'+song.refs.rid)
+ }
 })
 test('test does not save, configured LX choices are restricted, persisted and cleared on switching modes',async t=>{
  const {panel,send,options,file}=panelFixture(t)

@@ -72,8 +72,9 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    }
   }catch(e){usersWritable=e.code==='ENOENT'}
  }
+ const accountCollection=username=>collectionsFor?.(username)??(username==='lx'?collections:null)
  const listUsers=()=>Object.keys(users).map(username=>({
-  username,primary:username==='lx',playlists:(collectionsFor?.(username)||(username==='lx'?collections:null))?.playlistCount?.()||0
+  username,primary:username==='lx',playlists:accountCollection(username)?.playlistCount?.()||0
  }))
  const target=new URL('source-settings.json',dataDir)
  const key=read(new URL('panel-key',dataDir))
@@ -144,7 +145,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   if(chart)collections?.registerTracks?.(chart.tracks)
   return chart
  }
- const lxCoverForId=async(rawId,songs=[],targetCollections=collections)=>{
+ const lxCoverForId=async(rawId,songs=[],targetCollections=collections,username)=>{
   if(!lxStream.enabled||!rawId)return null
   const candidates=[rawId]
   const stripped=rawId.replace(/^(?:al|ar|so)-/,'')
@@ -165,7 +166,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    }
    const direct=lxCharts.findTrack(id)||poolIndex.get(id)||targetCollections?.identify?.(id)||targetCollections?.coverFor?.(id,songs)
    if(direct){
-    const img=await lxExtras.getCover(direct)
+    const img=await lxExtras.getCover(direct,username)
     if(img)return img
    }
   }
@@ -251,8 +252,40 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   try{data=await request.json()}catch{return fail('请求格式错误')}
   if(!check(data?.u,data?.p))return fail('用户名或密码错误，或登录已过期',401)
   const admin=data.u==='lx'
+  if(data.action==='read'){
+   if(!admin)return send({ok:true,user:data.u,admin,display,scripts:[]})
+   return send({ok:true,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
+  }
+  if(data.action==='listNeteasePlaylists'){
+   const parsed=parseNeteaseInput(data.input,'uid')
+   if(!parsed||parsed.type!=='uid')return fail('请输入有效的网易云用户 UID 或个人主页链接。')
+   try{
+    const playlists=await fetchNeteaseUserPlaylists(parsed.id,{open})
+    return send({ok:true,playlists,message:playlists.length?'找到 '+playlists.length+' 张公开歌单。':'未找到公开歌单（私密歌单无法免登录读取）。'})
+   }catch{return fail('读取网易云公开歌单失败，请确认 UID 正确且歌单已设为公开。',502)}
+  }
+  if(data.action==='importNeteasePlaylist'){
+   const parsed=parseNeteaseInput(data.input,'playlist')
+   if(!parsed||parsed.type!=='playlist')return fail('请输入有效的网易云歌单链接或歌单 ID。')
+   if(!fallbackSearch)return fail('当前未开启在线搜索，无法匹配歌单曲目。')
+   try{
+    const pl=await fetchNeteasePlaylist(parsed.id,{open,maxTracks:200})
+    if(!pl.tracks.length)return fail('该歌单为空或设为私密，无法导入。')
+    const {matched,unmatched}=await matchNeteaseTracks(pl.tracks,fallbackSearch)
+    if(!matched.length)return fail('未在酷我/QQ/酷狗中匹配到可播曲目，未创建歌单。')
+    for(const item of matched)if(item.coverUrl)lxExtras.primeCover(item.track,item.coverUrl,data.u)
+    const target=accountCollection(data.u)
+    if(!target)return fail('当前账号的歌单库不可用。',503)
+    const stats=target.importLists([{name:pl.name,tracks:matched.map(m=>m.track)}])
+    const skippedMsg=unmatched>0?'，未匹配 '+unmatched+' 首':''
+    const createdMsg=stats.skipped?'（歌单已存在，跳过重复创建）':'（已保存到「我的歌单」，回客户端下拉刷新即可查看）'
+    return send({ok:true,name:pl.name,total:pl.tracks.length,matched:matched.length,unmatched,stats,
+     message:'歌单《'+pl.name+'》共 '+pl.tracks.length+' 首，已匹配 '+matched.length+' 首'+skippedMsg+createdMsg})
+   }catch{return fail('导入网易云歌单失败，请确认链接有效且歌单已设为公开。',502)}
+  }
+  if(!admin)return fail('需要管理员权限',403)
   if(['listUsers','addUser','deleteUser','resetUserPassword','setDisplaySettings'].includes(data.action)){
-   if(pathname!=='/api/sources'||!admin)return fail('需要管理员权限',403)
+   if(pathname!=='/api/sources')return fail('需要管理员权限',403)
    if(data.action==='listUsers')return send({ok:true,users:listUsers()})
    if(data.action==='setDisplaySettings'){
     if(!validDisplay(data.display))return fail('显示设置无效')
@@ -279,36 +312,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   if(data.action==='probeTrack')return send(await lxStream.probe(data.query))
   if(data.action==='diagnostics')return send({ok:true,...lxStream.diagnostics()})
   if(data.action==='poolStatus')return send({ok:true,...poolStatus()})
-  if(data.action==='read')return send({ok:true,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
   if(data.action==='listScripts')return send({ok:true,scripts:metadata(scriptList(current,profile))})
-  if(data.action==='listNeteasePlaylists'){
-   const parsed=parseNeteaseInput(data.input,'uid')
-   if(!parsed||parsed.type!=='uid')return fail('请输入有效的网易云用户 UID 或个人主页链接。')
-   try{
-    const playlists=await fetchNeteaseUserPlaylists(parsed.id,{open})
-    return send({ok:true,playlists,message:playlists.length?'找到 '+playlists.length+' 张公开歌单。':'未找到公开歌单（私密歌单无法免登录读取）。'})
-   }catch{return fail('读取网易云公开歌单失败，请确认 UID 正确且歌单已设为公开。',502)}
-  }
-  if(data.action==='importNeteasePlaylist'){
-   const parsed=parseNeteaseInput(data.input,'playlist')
-   if(!parsed||parsed.type!=='playlist')return fail('请输入有效的网易云歌单链接或歌单 ID。')
-   if(!fallbackSearch)return fail('当前未开启在线搜索，无法匹配歌单曲目。')
-   try{
-    const pl=await fetchNeteasePlaylist(parsed.id,{open,maxTracks:200})
-    if(!pl.tracks.length)return fail('该歌单为空或设为私密，无法导入。')
-    const {matched,unmatched}=await matchNeteaseTracks(pl.tracks,fallbackSearch)
-    if(!matched.length)return fail('未在酷我/QQ/酷狗中匹配到可播曲目，未创建歌单。')
-    for(const item of matched)if(item.coverUrl)lxExtras.primeCover(item.track,item.coverUrl)
-    const target=collectionsFor?.(data.u)||(admin?collections:null)
-    if(!target)return fail('当前账号的歌单库不可用。',503)
-    const stats=target.importLists([{name:pl.name,tracks:matched.map(m=>m.track)}])
-    const skippedMsg=unmatched>0?'，未匹配 '+unmatched+' 首':''
-    const createdMsg=stats.skipped?'（歌单已存在，跳过重复创建）':'（已保存到「我的歌单」，回客户端下拉刷新即可查看）'
-    return send({ok:true,name:pl.name,total:pl.tracks.length,matched:matched.length,unmatched,stats,
-     message:'歌单《'+pl.name+'》共 '+pl.tracks.length+' 首，已匹配 '+matched.length+' 首'+skippedMsg+createdMsg})
-   }catch{return fail('导入网易云歌单失败，请确认链接有效且歌单已设为公开。',502)}
-  }
-  if(!admin)return fail('需要管理员权限',403)
   if(data.action==='resetCircuit')lxStream.resetHostCircuit()
   if(data.action==='clearCache')lxStream.clearCache()
   if(['resetCircuit','clearCache'].includes(data.action))return send({ok:true,...lxStream.diagnostics()})
@@ -479,7 +483,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    return {id:local?.id,duration:local?.duration||row.duration,pending:true}
   }
  }
- const lxSearchArtist=async artist=>{
+ const lxSearchArtist=async(artist,username='lx')=>{
   if(!lxStream.enabled||!fallbackSearch||!artist)return []
   const cleaned=String(artist).replace(/[（(][^()（）]{0,48}[)）]/gu,' ').trim()||String(artist).trim()
   if(!cleaned)return []
@@ -487,7 +491,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    const rows=await fallbackSearch(cleaned,current.providers)
    if(!Array.isArray(rows)||!rows.length)return []
    const normalized=rows.slice(0,30)
-   collections?.registerTracks?.(normalized)
+   accountCollection(username)?.registerTracks?.(normalized)
    return normalized
   }catch{return []}
  }
@@ -498,7 +502,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    if(lastPlayedByUser.size>64)lastPlayedByUser.delete(lastPlayedByUser.keys().next().value)
   }
  }
- const lxLyricsByMeta=async(rawArtist,rawTitle,username='')=>{
+ const lxLyricsByMeta=async(rawArtist,rawTitle,username='lx')=>{
   if(!lxStream.enabled)return null
   const artist=String(rawArtist||'').trim(),title=String(rawTitle||'').trim()
   if(!title)return null
@@ -521,18 +525,18 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   }
   const recent=username?lastPlayedByUser.get(username):null
   let match=(recent&&Date.now()-recent.at<180000&&score(recent.row)>=12)?recent.row:null
-  if(!match)match=pick(poolIndex.values())||pick(collections?.adapterTracks?.()||[])
+  if(!match)match=pick(poolIndex.values())||pick(accountCollection(username)?.adapterTracks?.()||[])
   if(!match&&fallbackSearch){
    const q=(strip(title)+' '+strip(artist)).trim()
    if(q)match=pick(await fallbackSearch(q,['kw','tx','kg']).catch(()=>[]))
   }
   if(!match)return null
-  const res=await lxExtras.getLyrics('getLyrics',match)
+  const res=await lxExtras.getLyrics('getLyrics',match,username)
   return res?.lyrics?.value?{lyrics:{artist:artist||res.lyrics.artist,title:title||res.lyrics.title,value:res.lyrics.value}}:null
  }
  return {users,get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
-  lxCover:row=>lxStream.enabled?lxExtras.getCover(row):null,
+  lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,
   lxCoverForId,
   poolStatus,refreshPool,discoveryPool:()=>pool,findPoolTrack:id=>poolIndex.get(id),
   lxCharts:loadCharts,
@@ -540,7 +544,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   lxChart:getChart,
   lxFindTrack:id=>lxCharts.findTrack(id),
   lxSearchArtist,
-  lxLyrics:(action,row)=>lxStream.enabled?lxExtras.getLyrics(action,row):null,
+  lxLyrics:(action,row,username)=>lxStream.enabled?lxExtras.getLyrics(action,row,username):null,
   lxLyricsByMeta,
   recordPlayed,
   serviceTracks:()=>service.tracks().concat(adapter.tracks()),matchService,

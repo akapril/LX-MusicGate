@@ -99,10 +99,17 @@ async function fetchJson(url,{headers={},open=openPublic}={}){
 export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(url,opts,4,open)}={}){
  const metaCache=new Map(),lyricCache=new Map(),coverCache=new Map()
 
- async function fetchMetaCoverUrl(row){
-  const key=row.source+':'+row.sourceId
+ const trackKey=(row,user='')=>JSON.stringify([user,row.source,row.sourceId,row.refs?.hash])
+
+ async function fetchMetaCoverUrl(row,user){
+  const key=trackKey(row,user)
   const hit=cacheGet(metaCache,key)
   if(hit!==undefined)return hit
+  // Charts can prime a public cover. Never fall back to another account's import.
+  if(user){
+   const shared=cacheGet(metaCache,trackKey(row))
+   if(shared)return shared
+  }
   let url=null
   try{
    if(row.source==='kw'){
@@ -147,9 +154,11 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
   return url
  }
 
- function primeCover(row,url){
+ function primeCover(row,url,user){
   if(!row||typeof url!=='string'||!/^https?:\/\//i.test(url))return
-  cacheSet(metaCache,row.source+':'+row.sourceId,url.replace(/^http:\/\//i,'https://'))
+  const key=trackKey(row,user)
+  coverCache.delete(key)
+  cacheSet(metaCache,key,url.replace(/^http:\/\//i,'https://'))
  }
 
  async function fetchImage(url,cacheKey){
@@ -169,12 +178,12 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
   }catch{return null}
  }
 
- async function getCover(row){
+ async function getCover(row,user){
   if(!row)return null
-  const key=row.source+':'+row.sourceId
+  const key=trackKey(row,user)
   const hit=cacheGet(coverCache,key)
   if(hit)return new Response(hit.data,{headers:{'Content-Type':hit.type,'Content-Length':String(hit.data.length),'Cache-Control':'private, max-age=600','X-Content-Type-Options':'nosniff'}})
-  const coverUrl=await fetchMetaCoverUrl(row)
+  const coverUrl=await fetchMetaCoverUrl(row,user)
   return fetchImage(coverUrl,key)
  }
 
@@ -183,8 +192,8 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
   return fetchImage(url,'url:'+url)
  }
 
- async function fetchLrc(row){
-  const key=row.source+':'+row.sourceId
+ async function fetchLrc(row,user){
+  const key=trackKey(row,user)
   const hit=cacheGet(lyricCache,key)
   if(hit!==undefined)return hit
   let lrc=null
@@ -230,9 +239,9 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
   cacheSet(lyricCache,key,lrc)
   return lrc
  }
- async function getLyrics(action,row){
+ async function getLyrics(action,row,user){
   if(!row)return null
-  const text=await fetchLrc(row)
+  const text=await fetchLrc(row,user)
   if(!text)return null
   if(action==='getLyrics')return {lyrics:{artist:row.artist,title:row.title,value:normalizeLrc(text)}}
   if(action==='getLyricsBySongId')return structuredLyrics(text,row.artist,row.title)

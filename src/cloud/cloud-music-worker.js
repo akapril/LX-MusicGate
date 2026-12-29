@@ -229,11 +229,14 @@ export default {
   }
   if(action==='createPlaylist'){
    const ids=multi('songId'),nowIso=new Date().toISOString()
-   for(const tid of ids){const tr=await findTrack(db,currentUser,tid);if(tr)await saveTrackIfNeeded(db,currentUser,tr)}
    const id=get('playlistId')||'pl-'+crypto.randomUUID()
-   await db.prepare(`INSERT INTO user_playlists(id,username,name,comment,shared,created,changed,entries) VALUES(?,?,?,'',0,?,?,?)
-    ON CONFLICT(id) DO UPDATE SET name=excluded.name,changed=excluded.changed,entries=excluded.entries`)
-    .bind(id,currentUser,clean(get('name'))||'新建歌单',nowIso,nowIso,JSON.stringify(ids)).run()
+   if(id.startsWith('chart-'))return reply({error:{code:50,message:'排行榜为只读歌单'}})
+   const saved=await db.prepare(`INSERT INTO user_playlists(id,username,name,comment,shared,created,changed,entries) VALUES(?,?,?,'',0,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET name=excluded.name,changed=excluded.changed,entries=excluded.entries
+    WHERE user_playlists.username=excluded.username RETURNING id`)
+    .bind(id,currentUser,clean(get('name'))||'新建歌单',nowIso,nowIso,JSON.stringify(ids)).first()
+   if(!saved)return reply(missing)
+   for(const tid of ids){const tr=await findTrack(db,currentUser,tid);if(tr)await saveTrackIfNeeded(db,currentUser,tr)}
    return reply({playlist:{id,name:clean(get('name'))||'新建歌单',owner:currentUser,songCount:ids.length,created:nowIso,changed:nowIso}})
   }
   if(action==='updatePlaylist'){
@@ -360,7 +363,7 @@ export default {
    try{
     const ir=await fetch(imgUrl,{signal:AbortSignal.timeout(4500)})
     if(!ir.ok)return reply(missing)
-    return new Response(ir.body,{headers:{'Content-Type':ir.headers.get('content-type')||'image/jpeg','Cache-Control':'public, max-age=3600'}})
+    return new Response(ir.body,{headers:{'Content-Type':ir.headers.get('content-type')||'image/jpeg','Cache-Control':'private, max-age=3600'}})
    }catch{return reply(missing)}
   }
   if(action==='getLyrics'||action==='getLyricsBySongId'){

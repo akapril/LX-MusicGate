@@ -41,7 +41,8 @@ ${settingsHeader}
 <section id="panel" hidden aria-label="管理音源">
   ${settingsTabs}
   <section role="tabpanel" id="overview" aria-labelledby="tab-overview" hidden>
-    <div class="card">
+    <p class="card note" id="guestNote" hidden>当前账号可导入个人歌单。管理音源和系统设置需使用主账号 lx。</p>
+    <div class="card" id="sourceOverview">
       <h2>当前音源</h2>
       <p id="sourceSummary"></p>
       <small id="searchSummary"></small>
@@ -71,7 +72,6 @@ ${settingsHeader}
     ${diagnosticsHtml}
   </section>
   <section role="tabpanel" id="sources" aria-labelledby="tab-sources">
-  <p class="card note" id="guestNote" hidden>当前账号仅可管理个人歌单，音源与系统设置需主账号 lx 操作。</p>
   <fieldset id="editing">
     <div class="card">
       <section id="lxStreamPanel" aria-label="自定义源在线点播" hidden>

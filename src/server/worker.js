@@ -124,7 +124,7 @@ export default {async fetch(req,env){
  if(/^enc:(?:[\da-f]{2})+$/i.test(pw))pw=Buffer.from(pw.slice(4),'hex').toString()
  if(!pass||!(get('t')?get('s')&&equal(get('t'),createHash('md5').update(pass+get('s')).digest('hex')):equal(pw,pass)))return reply({error:{code:40,message:'Authentication failed'}})
  const currentUser=reqUser
- const userCollections=env.collectionsFor?.(currentUser)||env.collections
+ const userCollections=env.collectionsFor?.(currentUser)??(currentUser==='lx'?env.collections:null)
  const action=u.pathname.match(/^\/rest\/(\w+)(?:\.view)?$/)?.[1]
  const local=env.localLibrary
  // Keep the original English tags for matching imported lists. Give clients
@@ -161,14 +161,14 @@ export default {async fetch(req,env){
    const targetId=get('id')
    const artistName=get('artist')||(targetId?(userCollections?.coverFor?.(targetId,localSongs)?.artist||''):'')
    if(artistName){
-    const extra=await env.panel.lxSearchArtist?.(artistName)||[]
+    const extra=await env.panel.lxSearchArtist?.(artistName,currentUser)||[]
     if(extra.length)charts=[...charts,{id:'virtual-top',tracks:extra,updated:new Date().toISOString()}]
    }
   }else if(action==='getSimilarSongs'||action==='getSimilarSongs2'){
    const targetId=get('id')
    const seed=targetId&&(userCollections?.identify?.(targetId)||env.panel.lxFindTrack?.(targetId)||userCollections?.coverFor?.(targetId,localSongs))
    if(seed?.artist){
-    const extra=await env.panel.lxSearchArtist?.(seed.artist)||[]
+    const extra=await env.panel.lxSearchArtist?.(seed.artist,currentUser)||[]
     if(extra.length)charts=[...charts,{id:'virtual-similar',tracks:extra,updated:new Date().toISOString()}]
    }
   }
@@ -208,10 +208,10 @@ export default {async fetch(req,env){
   if(value)return reply(value)
   if(env.panel?.lxStreamEnabled){
    if(action==='getCoverArt'){
-    const online=lxRow?await env.panel.lxCover?.(lxRow):await env.panel.lxCoverForId?.(rawId,songs,userCollections)
+    const online=lxRow?await env.panel.lxCover?.(lxRow,currentUser):await env.panel.lxCoverForId?.(rawId,songs,userCollections,currentUser)
     if(online instanceof Response)return online
    }else if(lxRow){
-    const online=await env.panel.lxLyrics?.(action,lxRow)
+    const online=await env.panel.lxLyrics?.(action,lxRow,currentUser)
     if(online)return reply(online)
    }else if(action==='getLyrics'){
     const online=await env.panel.lxLyricsByMeta?.(get('artist'),get('title'),currentUser)

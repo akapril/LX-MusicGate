@@ -59,16 +59,12 @@ function busy(active){
  byId('connect').textContent=active?'正在登录…':injected?'重新连接':'登录'
 }
 function clear(secretMessage){
- selectTab(byId('tab-sources'))
  byId('neteaseInput').value=''
  notice('neteaseList','')
  notice('neteaseMessage','')
  byId('probeQuery').value=''
- for(const id of ['cacheStats','healthStatus','resolveLogs','circuitTable','probeResult'])byId(id).textContent=''
+ for(const id of ['cacheStats','healthStatus','resolveLogs','circuitTable','probeResult','sourceSummary','searchSummary','poolInfo','poolMessage','userMessage'])byId(id).textContent=''
  byId('probeResult').hidden=true
- byId('guestNote').hidden=true
- byId('editing').hidden=byId('saveConsole').hidden=false
- byId('refreshPool').hidden=byId('clearCache').hidden=byId('resetCircuit').hidden=false
  byId('legacyPanel').open=false
  version++
  pending?.abort()
@@ -188,18 +184,20 @@ async function signin(u,p){
   const response=await send('read')
   if(id!==version)return
   management(response)
-  const isAdmin=response.admin!==false
-  byId('guestNote').hidden=isAdmin
-  byId('editing').hidden=byId('saveConsole').hidden=!isAdmin
-  byId('refreshPool').hidden=byId('clearCache').hidden=byId('resetCircuit').hidden=!isAdmin
-  renderPool(response.pool)
-  showScripts(response.scripts);renderProviders(response.scripts,response.config.providers);render(response.config)
-  publicRedirect.checked=response.publicRedirect===true
-  renderLXRedirect(response)
-  renderLibrary(response.library)
-  renderAdapter(response.adapter)
-  renderService(response.service)
-  showProfile(response.profile)
+  const isAdmin=response.admin===true||(response.admin===undefined&&u==='lx')
+  configureTabs(isAdmin)
+  if(isAdmin){
+   renderPool(response.pool)
+   showScripts(response.scripts)
+   renderProviders(response.scripts,response.config.providers)
+   render(response.config)
+   publicRedirect.checked=response.publicRedirect===true
+   renderLXRedirect(response)
+   renderLibrary(response.library)
+   renderAdapter(response.adapter)
+   renderService(response.service)
+   showProfile(response.profile)
+  }
   pwd.value=''
   reveal(false)
   login.hidden=true

@@ -53,8 +53,9 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
  const html=await (await worker.fetch(new Request('https://example.org/settings'),{})).text()
  assert.match(html,/id="scriptList"/)
  new Function(html.match(/<script>([^]*?)<\/script>/)[1])
+ const env={DB,MUSIC_PASS:'test',USERS_JSON:JSON.stringify({lx:'ignored',guest:'guest-secret'})}
  const api=async(action,fields={})=>(await worker.fetch(new Request('https://example.org/api/sources',{method:'POST',
-  body:JSON.stringify({u:'lx',p:'test',action,...fields})}),{DB,MUSIC_PASS:'test'})).json()
+  body:JSON.stringify({u:'lx',p:'test',action,...fields})}),env)).json()
  const script=url=>'lx.on("request",async()=>'+JSON.stringify(url)+');lx.send("inited",{status:true,sources:{kw:{actions:["musicUrl"],qualitys:["128k"]}}})'
  const old=script('https://example.org/a.ogg')
  sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('active',?,'old')").run(old)
@@ -63,18 +64,18 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
  assert.deepEqual((await api('setDisplaySettings',{display})).display,display)
  assert.equal((await api('read')).config.script,old)
  assert.deepEqual((await api('read')).display,display)
- const env={DB,MUSIC_PASS:'test',USERS_JSON:JSON.stringify({lx:'ignored',guest:'guest-secret'})}
  sql.exec("INSERT INTO user_playlists(id,username,name,created,changed,entries) VALUES('pl-1','guest','demo','','','[]')")
  const list=await worker.fetch(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'lx',p:'test',action:'listUsers'})}),env)
  assert.deepEqual((await list.json()).users,[{username:'lx',primary:true,playlists:0},{username:'guest',primary:false,playlists:1}])
- for(const action of ['listUsers','saveScript','addScript','refreshCharts','refreshPool','clearCache','resetCircuit','probe']){
+ for(const action of ['listUsers','saveScript','addScript','refreshCharts','refreshPool','clearCache','resetCircuit','probe','diagnostics','probeTrack','poolStatus','listScripts']){
   const denied=await worker.fetch(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'guest',p:'guest-secret',action})}),env)
   assert.equal(denied.status,403,action)
  }
  const guestRead=await (await worker.fetch(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'guest',p:'guest-secret',action:'read'})}),env)).json()
- assert.equal(guestRead.admin,false)
- assert.equal(guestRead.config?.script,undefined)
- assert.deepEqual(guestRead.scripts,[])
+ assert.deepEqual(guestRead,{ok:true,user:'guest',admin:false,display,scripts:[]})
+ assert.equal((await api('read',{u:['lx']})).ok,false)
+ assert.equal((await api('read',{p:['test']})).ok,false)
+ assert.equal((await api('importNetease',{u:'guest',p:'guest-secret',input:''})).message,'请输入有效网易云歌单链接或 ID')
  for(const id of ['chart-kw-new','chart-kw-hot']){
   sql.prepare("INSERT INTO charts(id,name,comment,source,updated,tracks,refreshedAt) VALUES(?,?,'','kw','',?,'')").run(id,id,JSON.stringify([{id:'lx-demo',source:'kw',sourceId:'1',title:'Demo',artist:'A'}]))
  }

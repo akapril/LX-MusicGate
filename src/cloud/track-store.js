@@ -1,10 +1,32 @@
 import {cachedCharts,loadCharts} from './discovery.js'
 import {searchAll} from './search.js'
 
+const maxTracks=1000
 const memTracks=new Map()
+const sharedHits=new Set()
+const lastPlayedByUser=new Map()
+const trackKey=(username,id)=>JSON.stringify([username||'',id])
+
+// Only shared provider and chart rows have an empty owner.
+function cacheTrack(row){
+ const key=trackKey(row.username,row.id)
+ memTracks.delete(key)
+ memTracks.set(key,row)
+ if(memTracks.size>maxTracks)memTracks.delete(memTracks.keys().next().value)
+ return row
+}
+
+export function evictUserTrack(username,id){
+ const key=trackKey(username,id)
+ memTracks.delete(key)
+ sharedHits.delete(key)
+ if(lastPlayedByUser.get(username)?.row.id===id)lastPlayedByUser.delete(username)
+}
 
 export function clearTrackCache(){
  memTracks.clear()
+ sharedHits.clear()
+ lastPlayedByUser.clear()
 }
 export function trackCacheSize(){
  return memTracks.size
@@ -13,11 +35,8 @@ export function trackCacheSize(){
 export async function rememberTracks(rows,db){
  const valid=[]
  for(const r of rows){
-  if(!r?.id)continue
-  memTracks.delete(r.id)
-  memTracks.set(r.id,r)
-  if(memTracks.size>1000)memTracks.delete(memTracks.keys().next().value)
-  valid.push(r)
+  if(!r?.id||r.username)continue
+  valid.push(cacheTrack(r))
  }
  if(db&&valid.length){
   const nowMs=Date.now()
@@ -39,40 +58,46 @@ export async function rememberTracks(rows,db){
 
 export async function findTrack(db,username,id){
  if(!id)return null
- if(memTracks.has(id))return memTracks.get(id)
+ const key=trackKey(username,id)
+ const own=memTracks.get(key)
+ if(own)return own
+ const shared=memTracks.get(trackKey('',id))
+ if(shared&&sharedHits.has(key))return shared
+ const saved=await db.prepare('SELECT * FROM user_tracks WHERE username=? AND id=?').bind(username,id).first()
+ if(saved)return cacheTrack({...saved,username,refs:JSON.parse(saved.refs||'{}')})
+ // Remember only that this user fell back to the catalog, never a stale copy of it.
+ const useShared=row=>{
+  sharedHits.add(key)
+  if(sharedHits.size>maxTracks)sharedHits.delete(sharedHits.values().next().value)
+  return row
+ }
+ if(shared)return useShared(shared)
  for(const c of cachedCharts()){
   const t=c.tracks.find(x=>x.id===id)
-  if(t){memTracks.set(id,t);return t}
- }
- const saved=await db.prepare('SELECT * FROM user_tracks WHERE username=? AND id=?').bind(username,id).first()
- if(saved){
-  const row={...saved,refs:JSON.parse(saved.refs||'{}')}
-  memTracks.set(id,row)
-  return row
+  if(t)return useShared(cacheTrack(t))
  }
  const meta=await db.prepare('SELECT * FROM meta_tracks WHERE id=?').bind(id).first().catch(()=>null)
  if(meta){
   const parsed=JSON.parse(meta.refs||'{}')
   const {_alts,_pool,_priorPool,...refs}=parsed
   const row={...meta,refs,...(Array.isArray(_alts)&&_alts.length?{alts:_alts}:{})}
-  memTracks.set(id,row)
-  return row
+  return useShared(cacheTrack(row))
  }
  const charts=await loadCharts(db)
  for(const c of charts){
   const t=c.tracks.find(x=>x.id===id)
-  if(t){memTracks.set(id,t);return t}
+  if(t)return useShared(cacheTrack(t))
  }
  return null
 }
 
 export async function saveTrackIfNeeded(db,username,row){
- if(!row?.id)return
+ if(!row?.id||row.username)return
  await db.prepare(`INSERT OR IGNORE INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
   .bind(username,row.id,row.source,row.sourceId,row.title,row.artist,row.album||'',row.duration||0,JSON.stringify(row.refs||{}),row.coverUrl||null,new Date().toISOString()).run()
+ evictUserTrack(username,row.id)
 }
 
-const lastPlayedByUser=new Map()
 export function rememberPlayback(username,row){
  lastPlayedByUser.set(username,{row,at:Date.now()})
  if(lastPlayedByUser.size>64)lastPlayedByUser.delete(lastPlayedByUser.keys().next().value)
@@ -95,7 +120,11 @@ export async function findTrackByMeta(rawArtist,rawTitle,username=''){
  }
  const pick=rows=>{
   let best=null,bestScore=-1
-  for(const r of rows){const s=score(r);if(s>bestScore){bestScore=s;best=r}}
+  for(const r of rows){
+   if(r.username&&r.username!==username)continue
+   const s=score(r)
+   if(s>bestScore||(s===bestScore&&r.username&&!best?.username)){bestScore=s;best=r}
+  }
   return bestScore>=12?best:(bestScore>=10&&!na?best:null)
  }
  const recent=username?lastPlayedByUser.get(username):null

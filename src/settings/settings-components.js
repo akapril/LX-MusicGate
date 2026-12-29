@@ -3,7 +3,7 @@ export {settingsStyles} from './settings-styles.js'
 
 // Markup and browser bindings shared by the private server and the D1 Worker.
 
-export const poolCard=`<div class="card">
+export const poolCard=`<div class="card" id="poolCard">
  <h2>扩展发现底库</h2>
  <p class="note" id="poolInfo"></p>
  <button type="button" id="refreshPool">立即刷新底库</button>
@@ -128,10 +128,10 @@ function bindManagement(api,cloud=false){
   el('displayCard').hidden=!display||!admin
   el('displayMessage').textContent=''
   if(!cloud)reset('')
-  if(!display)return
+  if(!admin||!display)return
   for(const key of ['includeChartsInPlaylists','titleSuffix'])el(key).checked=display[key]
   for(const id of charts)el(id).checked=display.enabledCharts.includes(id)
-  if(admin)users()
+  users()
  }
 }
 `
@@ -179,7 +179,7 @@ function bindDiagnostics(api,session=()=>0){
  }
  let busy=false
  async function run(action){
-  if(busy)return
+  if(busy||el('tab-diagnostics').hidden)return
   busy=true
   const current=session()
   const status=el('healthStatus')
@@ -227,7 +227,17 @@ export const settingsTabs=`<div role="tablist" aria-label="管理设置">${Objec
 
 export const settingsNavigation=`
 const tabs=Array.from(document.querySelectorAll('[role=tab]'))
+function configureTabs(admin){
+ const el=id=>document.getElementById(id)
+ el('tab-sources').hidden=el('tab-diagnostics').hidden=!admin
+ el('tab-playlists').textContent=admin?'歌单与榜单':'我的歌单'
+ el('tab-playlists').parentNode.classList.toggle('personal',!admin)
+ el('sourceOverview').hidden=el('poolCard').hidden=!admin
+ el('guestNote').hidden=admin
+ selectTab(el(admin?'tab-sources':'tab-playlists'))
+}
 function selectTab(tab){
+ if(tab.hidden)return
  for(const item of tabs){
   const active=item===tab
   item.setAttribute('aria-selected',String(active))
@@ -237,13 +247,15 @@ function selectTab(tab){
  if(tab.id==='tab-diagnostics')tab.dispatchEvent(new Event('showdiagnostics'))
  window.scrollTo(0,0)
 }
-tabs.forEach((tab,index)=>{
+tabs.forEach(tab=>{
  tab.addEventListener('click',()=>selectTab(tab))
  tab.addEventListener('keydown',event=>{
-  const next={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:tabs.length-1}[event.key]
+  const visible=tabs.filter(item=>!item.hidden)
+  const index=visible.indexOf(tab)
+  const next={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:visible.length-1}[event.key]
   if(next===undefined)return
   event.preventDefault()
-  const target=tabs[(next+tabs.length)%tabs.length]
+  const target=visible[(next+visible.length)%visible.length]
   selectTab(target)
   target.focus()
  })
