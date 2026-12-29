@@ -44,7 +44,7 @@ function atomic(file,value){
   renameSync(temp,file)
  }finally{rmSync(temp,{force:true})}
 }
-export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true}){
+export function createPanel({dataDir,pass,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true}){
  const users=Object.assign(Object.create(null),{lx:pass})
  const usersFile=new URL('users.json',dataDir)
  const displayFile=new URL('display-settings.json',dataDir)
@@ -233,10 +233,9 @@ export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,co
   return Promise.resolve().then(()=>provider(query,selected)).then(combine,()=>combine([]))
  }
  async function handle(request){
-  const pathname=new URL(request.url).pathname
-  const activePrivateOrigin=testing?'http://127.0.0.1:18728':(defaultPrivateOrigin||read(new URL('private-origin',dataDir))||new URL(request.url).origin)
-  const auth={privateOrigin:activePrivateOrigin,cloudOrigin,key,pass}
-  const {headers,allowed,check}=access(request,auth)
+  const {pathname,origin}=new URL(request.url)
+  const privateOrigin=testing?origin:defaultPrivateOrigin||read(new URL('private-origin',dataDir))||origin
+  const {headers,allowed,check}=access(request,{privateOrigin,cloudOrigin,key,users})
   const send=(body,status=200)=>Response.json(body,{status,headers})
   const fail=(message,status=400)=>send({ok:false,message},status)
   if(!allowed)return fail('不允许此来源',403)
@@ -250,8 +249,8 @@ export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,co
   if(request.method!=='POST'||!/^application\/json\b/i.test(request.headers.get('content-type')||''))return fail('仅接受 JSON 请求',415)
   let data
   try{data=await request.json()}catch{return fail('请求格式错误')}
-  const admin=check(data?.password)
-  if(!admin&&!access(request,{...auth,passes:passes||Object.values(users)}).check(data?.password))return fail('登录已过期或密码错误，请刷新页面重试',401)
+  if(!check(data?.u,data?.p))return fail('用户名或密码错误，或登录已过期',401)
+  const admin=data.u==='lx'
   if(['listUsers','addUser','deleteUser','resetUserPassword','setDisplaySettings'].includes(data.action)){
    if(pathname!=='/api/sources'||!admin)return fail('需要管理员权限',403)
    if(data.action==='listUsers')return send({ok:true,users:listUsers()})
@@ -337,7 +336,9 @@ export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,co
     const {matched,unmatched}=await matchNeteaseTracks(pl.tracks,fallbackSearch)
     if(!matched.length)return fail('未在酷我/QQ/酷狗中匹配到可播曲目，未创建歌单。')
     for(const item of matched)if(item.coverUrl)lxExtras.primeCover(item.track,item.coverUrl)
-    const stats=collections.importLists([{name:pl.name,tracks:matched.map(m=>m.track)}])
+    const target=collectionsFor?.(data.u)||(admin?collections:null)
+    if(!target)return fail('当前账号的歌单库不可用。',503)
+    const stats=target.importLists([{name:pl.name,tracks:matched.map(m=>m.track)}])
     const skippedMsg=unmatched>0?'，未匹配 '+unmatched+' 首':''
     const createdMsg=stats.skipped?'（歌单已存在，跳过重复创建）':'（已保存到「我的歌单」，回音流下拉刷新即可查看）'
     return send({ok:true,name:pl.name,total:pl.tracks.length,matched:matched.length,unmatched,stats,

@@ -146,7 +146,7 @@ test('diagnostics on mobile and desktop render plain text and handle a failed tr
  const mock=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-test'; script-src 'nonce-test'">
  <script nonce="test">
  window.SETTINGS_BASE='https://test.demo.ts.net:10443'
- window.SETTINGS_AUTH={p:'mock-session'}
+ window.SETTINGS_AUTH={u:'lx',p:'mock-session'}
  window.fetch=async(_,opts)=>{
   const {action}=JSON.parse(opts.body)
   if(action==='read')return Response.json({ok:true,scripts:[{name:'test',sources:['wy','mg','custom_src','constructor','__proto__']}],config:{providers:['kw','custom_src'],mode:'lx',quality:'128k',script:'saved'}})

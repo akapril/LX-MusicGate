@@ -84,7 +84,10 @@ const server=http.createServer(async(req,res)=>{
    if(auth?.length===1)headers.set('authorization',auth[0])
   }
   const postBody=method==='POST'?Buffer.concat(chunks):undefined
-  const request=new Request('http://localhost'+rawUrl,{headers,method,body:postBody})
+  // Preserve the browser-facing host and port for the settings origin check.
+  const protocol=req.headers['x-forwarded-proto']==='https'?'https:':'http:'
+  const origin=settings&&req.headers.host?protocol+'//'+req.headers.host:'http://localhost'
+  const request=new Request(origin+rawUrl,{headers,method,body:postBody})
   const hideDemoTracks=!testing&&process.env.LX_HIDE_DEMO_TRACKS!=='0'
   const response=adapter?await panel.adapterRequest(request):settings?await panel.handle(request):await worker.fetch(request,{MUSIC_PASS,users,localLibrary,collections,collectionsFor,providerSearch,panel,hideDemoTracks})
   const parsed=new URL('http://localhost'+rawUrl)

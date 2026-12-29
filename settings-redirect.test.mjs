@@ -29,7 +29,7 @@ test('mobile public redirect saves independently and restores the last confirmed
   const mock=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
   <script>
   window.SETTINGS_BASE='https://test.demo.ts.net:10443'
-  window.SETTINGS_AUTH={p:'mock-session'}
+  window.SETTINGS_AUTH={u:'lx',p:'mock-session'}
   window.calls=[]
   window.fetch=async(path,options)=>{
    const body=JSON.parse(options.body)
@@ -68,7 +68,7 @@ test('mobile public redirect saves independently and restores the last confirmed
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  assert.deepEqual(await page.evaluate(()=>window.calls[1]),{
   path:'https://test.demo.ts.net:10443/api/sources',method:'POST',
-  body:{action:'setPublicRedirect',password:'mock-session',enabled:true}
+  body:{action:'setPublicRedirect',u:'lx',p:'mock-session',enabled:true}
  })
  for(const problem of ['fail','wrong']){
   await page.evaluate(value=>window.problem=value,problem)
@@ -79,7 +79,7 @@ test('mobile public redirect saves independently and restores the last confirmed
  await page.evaluate(()=>window.problem='')
  await toggle()
  assert.equal(await page.isChecked(selector),false)
- assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).body),{action:'setPublicRedirect',password:'mock-session',enabled:false})
+ assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).body),{action:'setPublicRedirect',u:'lx',p:'mock-session',enabled:false})
  await load(true)
  assert.equal(await page.isChecked(selector),true)
  await page.evaluate(()=>window.problem='slow')

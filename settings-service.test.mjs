@@ -33,7 +33,7 @@ test('mobile settings submit only the service actions, preserve LX edits, and cl
  const mock=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
  <script>
  window.SETTINGS_BASE='https://test.demo.ts.net:10443'
- window.SETTINGS_AUTH={p:'mock-session'}
+ window.SETTINGS_AUTH={u:'lx',p:'mock-session'}
  window.calls=[]
  window.confirm=()=>window.accept===true
  Object.defineProperty(navigator,'clipboard',{value:{writeText:text=>window.copied=text}})
@@ -122,7 +122,7 @@ test('mobile settings submit only the service actions, preserve LX edits, and cl
   const {action}=body
   const fields=['testService','connectService'].includes(action)?{service:{root,token}}:{}
   if(action==='connectService'&&body===sent[3].body)fields.service.root=root+'/'
-  assert.deepEqual(body,{action,password:'mock-session',...fields})
+  assert.deepEqual(body,{action,u:'lx',p:'mock-session',...fields})
  }
  await page.fill('#serviceRoot',root)
  await page.fill('#serviceToken',token)

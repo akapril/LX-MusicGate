@@ -29,7 +29,7 @@ function fixture(t,overrides={}){
  }
  const api=async(...args)=>(await (await call(...args)).json())['subsonic-response']
  const settings=async(action,data={})=>env.panel.handle(new Request('http://localhost/api/sources',{
-  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,password:pass,...data})}))
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,u:'lx',p:pass,...data})}))
  return {dir,env,call,api,settings,searches,restart:()=>{env.panel=createPanel(params)}}
 }
 test('302 trial is searchable without external search and keeps a stable ID on sync',async t=>{
@@ -70,7 +70,7 @@ test('redirect preference is authenticated, persisted separately and reversible'
  const before=await read()
  assert.equal(before.publicRedirect,false)
  assert.equal((await call('stream',{id:'live-1910'})).headers.get('location'),null)
- assert.equal((await settings('setPublicRedirect',{enabled:true,password:'bad'})).status,401)
+ assert.equal((await settings('setPublicRedirect',{enabled:true,p:'bad'})).status,401)
  assert.equal((await settings('setPublicRedirect',{enabled:'true'})).status,400)
  assert.equal((await settings('setPublicRedirect',{enabled:true})).status,200)
  assert.equal(statSync(join(dir,'public-redirect.json')).mode&0o777,0o600)

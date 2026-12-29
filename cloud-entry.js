@@ -1,6 +1,7 @@
 // All persistent configuration and library access remain on the private server.
 import {Buffer} from 'node:buffer'
-import {createHash,createHmac,randomBytes,timingSafeEqual} from 'node:crypto'
+import {createHash,randomBytes,timingSafeEqual} from 'node:crypto'
+import {panelGrant} from './panel-auth.mjs'
 import {settingsPage} from './settings-page.js'
 
 const privateHost=/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net:10443$/
@@ -28,7 +29,7 @@ function authorized(value,expected,extraHashes){
  if(sep<=0||sep>=text.length-1)return null
  const user=text.slice(0,sep)
  const digest=createHash('sha256').update(input).digest()
- if(user==='lx'&&timingSafeEqual(digest,Buffer.from(expected,'hex')))return 'lx'
+ if(user==='lx')return timingSafeEqual(digest,Buffer.from(expected,'hex'))?'lx':null
  if(typeof extraHashes==='string'&&extraHashes.trim()&&/^[a-zA-Z0-9_-]{1,32}$/.test(user)){
   for(const item of extraHashes.split(/[,\s]+/)){
    if(/^[a-f0-9]{64}$/i.test(item)&&timingSafeEqual(digest,Buffer.from(item,'hex')))return user
@@ -36,11 +37,9 @@ function authorized(value,expected,extraHashes){
  }
  return null
 }
-function initScript(env,nonce,username='lx'){
+function initScript(env,nonce,username){
  // The private service checks the HMAC and expiry against its own clock.
- const stamp='panel1.'+Date.now()
- const tag=createHmac('sha256',env.PANEL_KEY).update(stamp).digest('hex')
- const pair=JSON.stringify({u:username,p:stamp+'.'+tag})
+ const pair=JSON.stringify({u:username,p:panelGrant(env.PANEL_KEY,username)})
  return '<script nonce="'+nonce+'">window.SETTINGS_BASE='+JSON.stringify(env.PRIVATE_ORIGIN)+
   ';window.SETTINGS_AUTH='+pair+';</script>'
 }

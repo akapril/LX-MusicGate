@@ -83,7 +83,7 @@ function fixture(t){
  }
  async function settings(action,fields={},ok=true){
   const response=await env.panel.handle(new Request('http://localhost/api/sources',{method:'POST',
-   headers:{'Content-Type':'application/json'},body:JSON.stringify({action,password:pass,...fields})}))
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({action,u:'lx',p:pass,...fields})}))
   const text=await response.text()
   check(text)
   const json=JSON.parse(text)
@@ -99,7 +99,7 @@ function fixture(t){
 test('LX adapter serves only authenticated playlist matches through v1 and Subsonic, persists and disconnects',async t=>{
  const {env,settings,audio,tracks,log,file,v1,check,restart}=fixture(t)
  const before=(await settings('read')).config
- await settings('connectAdapter',{...opts,password:'wrong'},false)
+ await settings('connectAdapter',{...opts,p:'wrong'},false)
  assert(!existsSync(file))
  const tested=await settings('testAdapter',opts)
  assert(tested.message)

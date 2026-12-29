@@ -29,7 +29,7 @@ test('mobile LX redirect is gated by saved settings and isolated from drafts, pu
  const mock=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
  <script>
  window.SETTINGS_BASE='https://test.demo.ts.net:10443'
- window.SETTINGS_AUTH={p:'mock-session'}
+ window.SETTINGS_AUTH={u:'lx',p:'mock-session'}
  window.calls=[]
  window.fetch=async(path,options)=>{
   const body=JSON.parse(options.body)
@@ -66,12 +66,12 @@ test('mobile LX redirect is gated by saved settings and isolated from drafts, pu
  await page.click('#servicePanel > summary')
  await page.fill('#serviceToken','draft-token')
  await click(button,{ok:true,ready:false,message:'已获得地址，未核验录音。'})
- assert.deepEqual(await last(),{action:'testLXRedirect',password:'mock-session'})
+ assert.deepEqual(await last(),{action:'testLXRedirect',u:'lx',p:'mock-session'})
  assert.equal(await message(),'已获得地址，未核验录音。')
  assert.equal(await kind(),'err')
  assert(!await page.isChecked(selector))
  await click(toggle)
- assert.deepEqual(await last(),{action:'setLXRedirect',enabled:true,password:'mock-session'})
+ assert.deepEqual(await last(),{action:'setLXRedirect',enabled:true,u:'lx',p:'mock-session'})
  assert(await page.isChecked(selector))
  await click(button,{ok:true,ready:true,message:'已核验录音地址。'})
  assert.equal(await message(),'已核验录音地址。')
@@ -93,7 +93,7 @@ test('mobile LX redirect is gated by saved settings and isolated from drafts, pu
  assert(await page.isChecked('#publicRedirect'))
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  await click(toggle)
- assert.deepEqual(await last(),{action:'setLXRedirect',enabled:false,password:'mock-session'})
+ assert.deepEqual(await last(),{action:'setLXRedirect',enabled:false,u:'lx',p:'mock-session'})
  await page.evaluate(()=>window.saved={lxRedirectAvailable:false,lxRedirect:true})
  await click('#save')
  assert(!await page.isVisible('#lxRedirectPanel'))

@@ -78,7 +78,7 @@ test('aggregate redirect is separate, authenticated and reversible on real LX pl
  const params={pass:pw,localLibrary,publicTrack,streamPublic,collections:db,dataDir:pathToFileURL(folder+'/'),open:net.open}
  const env={MUSIC_PASS:pw,localLibrary,collections:db,panel:createPanel(params)}
  const setting=async(action,data={})=>env.panel.handle(new Request('http://localhost/api/sources',{method:'POST',
-  headers:{'Content-Type':'application/json'},body:JSON.stringify({action,password:pw,...data})}))
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({action,u:'lx',p:pw,...data})}))
  const call=(name,p={},method='GET')=>worker.fetch(new Request('https://local.invalid/rest/'+name+'.view?'+new URLSearchParams({u:'lx',p:pw,f:'json',...p}),{method}),env)
  const api=async(...args)=>(await (await call(...args)).json())['subsonic-response']
  const read=async()=>await(await setting('read')).json()
@@ -86,7 +86,7 @@ test('aggregate redirect is separate, authenticated and reversible on real LX pl
  assert.equal((await toggle(true)).status,400)
  await setting('save',{config:{providers:['kw'],mode:'lx',quality:'auto',script}})
  assert.equal((await read()).lxRedirect,false)
- assert.equal((await setting('setLXRedirect',{enabled:true,password:'wrong'})).status,401)
+ assert.equal((await setting('setLXRedirect',{enabled:true,p:'wrong'})).status,401)
  assert.equal((await toggle('true')).status,400)
  const config=(await read()).config
  assert.equal((await toggle(true)).status,200)
@@ -140,7 +140,7 @@ test('a simulated upstream response for a different file does not use the standa
  const panel=createPanel({pass:pw,localLibrary,publicTrack,streamPublic,collections:db,dataDir:pathToFileURL(dir+'/'),open:net.open})
  const env={MUSIC_PASS:pw,collections:db,panel,localLibrary,providerSearch:async()=>[row]}
  const setting=async(action,data={})=>(await panel.handle(new Request('http://localhost/api/sources',{method:'POST',
-  headers:{'Content-Type':'application/json'},body:JSON.stringify({action,password:pw,...data})}))).json()
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({action,u:'lx',p:pw,...data})}))).json()
  const call=(name,p={})=>worker.fetch(new Request('https://local.invalid/rest/'+name+'.view?'+new URLSearchParams({u:'lx',p:pw,f:'json',...p})),env)
  await setting('save',{config:{providers:['kw'],mode:'lx',quality:'auto',script}})
  await setting('setLXRedirect',{enabled:true})

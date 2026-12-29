@@ -189,7 +189,7 @@ test('panel and worker integrate LX stream toggle, playable search and cover met
  const env={MUSIC_PASS:pass,collections:db,localLibrary,panel,
   providerSearch:panel.search(async()=>[{source:'tx',sourceId:'001auUcH4WQs2V',title:'恋人',artist:'李荣浩',album:'黑马',duration:275,refs:{mid:'001auUcH4WQs2V'}}])}
  const callSettings=(action,data={})=>panel.handle(new Request('http://localhost/api/sources',{
-  method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,password:pass,...data})
+  method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,u:'lx',p:pass,...data})
  })).then(r=>r.json())
  const api=async(a,p={})=>(await(await worker.fetch(new Request('http://localhost/rest/'+a+'.view?'+new URLSearchParams({u:'lx',p:pass,f:'json',...p})),env)).json())['subsonic-response']
 

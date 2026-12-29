@@ -29,7 +29,7 @@ test('mobile LX adaptation tests, connects, polls and disconnects without saving
  const mock=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
  <script>
  window.SETTINGS_BASE='https://test.demo.ts.net:10443'
- window.SETTINGS_AUTH={p:'mock-session'}
+ window.SETTINGS_AUTH={u:'lx',p:'mock-session'}
  window.calls=[]
  window.confirm=()=>window.accept===true
  window.fetch=async(path,options)=>{
@@ -66,7 +66,7 @@ test('mobile LX adaptation tests, connects, polls and disconnects without saving
  assert.match(await message(),/测试结果 2 首，未保存/)
  assert.match(await status(),/未启用/)
  assert.deepEqual((await calls()).at(-1).body,
-  {action:'testAdapter',password:'mock-session',script:'saved',quality:'320k',fallback:false})
+  {action:'testAdapter',u:'lx',p:'mock-session',script:'saved',quality:'320k',fallback:false})
  await page.fill('#code','  ')
  await click('#connectAdapter')
  assert.match(await message(),/自定义 LX/)
@@ -81,7 +81,7 @@ test('mobile LX adaptation tests, connects, polls and disconnects without saving
  assert.equal(await page.isChecked('#adapterFallback'),true)
  assert.equal(await page.isVisible('#disconnectAdapter'),true)
  assert.deepEqual((await calls()).at(-1).body,
-  {action:'connectAdapter',password:'mock-session',script:'unsaved script',quality:'flac',fallback:true})
+  {action:'connectAdapter',u:'lx',p:'mock-session',script:'unsaved script',quality:'flac',fallback:true})
  assert.equal(await page.locator('#connectAdapter').innerText(),'更新适配器')
  await page.evaluate(()=>window.problem='没有匹配的曲目。')
  await click('#connectAdapter')
@@ -99,14 +99,14 @@ test('mobile LX adaptation tests, connects, polls and disconnects without saving
  await idle()
  assert.match(await status(),/4 首/)
  assert.equal(await page.isChecked('#adapterFallback'),false)
- assert.deepEqual((await calls()).at(-1).body,{action:'adapterProgress',password:'mock-session',pending:'job-42'})
+ assert.deepEqual((await calls()).at(-1).body,{action:'adapterProgress',u:'lx',p:'mock-session',pending:'job-42'})
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  await page.evaluate(()=>window.defer=false)
  await click('#disconnectAdapter')
  assert.match(await status(),/4 首/)
  await page.evaluate(()=>window.accept=true)
  await click('#disconnectAdapter')
- assert.deepEqual((await calls()).at(-1).body,{action:'disconnectAdapter',password:'mock-session'})
+ assert.deepEqual((await calls()).at(-1).body,{action:'disconnectAdapter',u:'lx',p:'mock-session'})
  assert.match(await status(),/未启用/)
  assert.equal(await page.inputValue('#code'),'unsaved script')
  assert.equal(await page.inputValue('#quality'),'flac')

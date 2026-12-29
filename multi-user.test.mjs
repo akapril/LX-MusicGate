@@ -72,13 +72,16 @@ test('cloud-entry supports both AUTH_HASH (lx) and AUTH_HASHES (extra users)',()
  assert.equal(rNone.status,401)
 })
 
-test('panel-auth accepts any configured password on private origin',()=>{
+test('private settings use the same username and password pair as Subsonic',()=>{
  const {check}=access(new Request('https://demo.example.ts.net:10443/api/sources'),{
-  privateOrigin:'https://demo.example.ts.net:10443',cloudOrigin:'',key:'b'.repeat(64),pass:'p1',passes:['p1','p2']
+  privateOrigin:'https://demo.example.ts.net:10443',users:{lx:'p1',guest:'p2'}
  })
- assert.equal(check('p1'),true)
- assert.equal(check('p2'),true)
- assert.equal(check('wrong'),false)
+ assert.equal(check('lx','p1'),true)
+ assert.equal(check('guest','p2'),true)
+ assert.equal(check('lx','p2'),false)
+ assert.equal(check('guest','p1'),false)
+ assert.equal(check('unknown','p1'),false)
+ assert.equal(check('guest',''),false)
 })
 
 test('mobile admin changes immediately affect Subsonic and display settings',async t=>{
@@ -106,8 +109,16 @@ test('mobile admin changes immediately affect Subsonic and display settings',asy
   await route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:await res.text()})
  })
  await page.goto('http://127.0.0.1:18728/settings')
- await page.fill('#signin input',pass)
- await page.click('#connect')
+ const login=async(user,secret)=>{
+  await page.fill('#signin [autocomplete=username]',user)
+  await page.fill('#signin [autocomplete=current-password]',secret)
+  await page.click('#connect')
+ }
+ assert.equal(await page.locator('#signin input:visible').count(),2)
+ await login('unknown',pass)
+ await page.waitForSelector('#loginmsg[data-kind=err]')
+ assert.equal(await page.isVisible('#panel'),false)
+ await login('lx',pass)
  await page.click('#tab-overview')
  await page.fill('#extraName','member')
  await page.fill('#extraPass','first-key')
@@ -119,6 +130,18 @@ test('mobile admin changes immediately affect Subsonic and display settings',asy
  await page.waitForFunction(()=>!document.getElementById('extraName').readOnly)
  assert.equal(await ping('first-key'),'failed')
  assert.equal(await ping('second-key'),'ok')
+ await page.click('#logout')
+ assert.equal(await page.inputValue('#signin [autocomplete=username]'),'')
+ assert.equal(await page.inputValue('#signin [autocomplete=current-password]'),'')
+ await login('member','second-key')
+ await page.click('#tab-overview')
+ assert.equal(await page.isVisible('#userCard'),false)
+ assert.match(await page.textContent('#session'),/member/)
+ await page.click('#tab-playlists')
+ assert.equal(await page.isVisible('#displayCard'),false)
+ await page.click('#logout')
+ await login('lx',pass)
+ await page.click('#tab-overview')
  page.once('dialog',dialog=>dialog.accept())
  await page.getByRole('button',{name:'删除'}).click()
  await page.waitForFunction(()=>!document.getElementById('userList').textContent.includes('member'))

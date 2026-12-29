@@ -33,7 +33,7 @@ test('mobile LX matching saves independently, restores confirmed state and ignor
  const mock=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
  <script>
  window.SETTINGS_BASE='https://test.demo.ts.net:10443'
- window.SETTINGS_AUTH={p:'mock-session'}
+ window.SETTINGS_AUTH={u:'lx',p:'mock-session'}
  window.calls=[]
  window.fetch=async(path,options)=>{
   const body=JSON.parse(options.body)
@@ -67,7 +67,7 @@ test('mobile LX matching saves independently, restores confirmed state and ignor
  await page.click('#servicePanel > summary')
  await page.fill('#serviceToken','draft-token')
  await click(toggle,{ok:true,lxMatch:false,message:'已关闭匹配。'})
- assert.deepEqual(await last(),{action:'setLXMatch',enabled:false,password:'mock-session'})
+ assert.deepEqual(await last(),{action:'setLXMatch',enabled:false,u:'lx',p:'mock-session'})
  assert(!await choice.isChecked())
  assert.equal(await msg.textContent(),'已关闭匹配。')
  assert(!await page.isChecked('#lxRedirect'))
@@ -83,10 +83,10 @@ test('mobile LX matching saves independently, restores confirmed state and ignor
   assert(!(await msg.textContent()).includes(leak))
  }
  await click(toggle)
- assert.deepEqual(await last(),{action:'setLXMatch',enabled:true,password:'mock-session'})
+ assert.deepEqual(await last(),{action:'setLXMatch',enabled:true,u:'lx',p:'mock-session'})
  assert(await choice.isChecked())
  await click('#testLXRedirect')
- assert.deepEqual(await last(),{action:'testLXRedirect',password:'mock-session'})
+ assert.deepEqual(await last(),{action:'testLXRedirect',u:'lx',p:'mock-session'})
  assert.equal(await page.locator('#lxRedirectMessage').textContent(),'脚本未返回可用地址。')
  assert(await choice.isChecked())
  await click('#lxRedirectChoice .switch')

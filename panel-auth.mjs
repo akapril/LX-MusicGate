@@ -4,7 +4,11 @@ const same=(a,b)=>{
  const hash=s=>createHash('sha256').update(s).digest()
  return timingSafeEqual(hash(a),hash(b))
 }
-export function access(request,{privateOrigin,cloudOrigin,key,pass,passes}){
+export function panelGrant(key,username,time=Date.now()){
+ const stamp='panel2.'+time
+ return stamp+'.'+createHmac('sha256',key).update(stamp+'.'+username).digest('hex')
+}
+export function access(request,{privateOrigin,cloudOrigin,key,users}){
  const origin=request.headers.get('origin')
  const headers={'Cache-Control':'private, no-store','Vary':'Origin','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}
  const cloud=!!cloudOrigin&&origin===cloudOrigin
@@ -16,14 +20,14 @@ export function access(request,{privateOrigin,cloudOrigin,key,pass,passes}){
   'Access-Control-Allow-Private-Network':'true',
   'Access-Control-Max-Age':'300'
  })
- const list=Array.isArray(passes)&&passes.length?passes.filter(Boolean):(pass?[pass]:[])
- return {allowed,headers,check(value){
-  if(!allowed||typeof value!=='string'||value.length>1024)return false
-  if(!cloud)return list.some(candidate=>same(value,candidate))
-  const m=/^panel1\.(\d{13})\.([a-f0-9]{64})$/.exec(value)
+ return {allowed,headers,check(username,value){
+  if(!allowed||typeof username!=='string'||!Object.hasOwn(users,username)||!users[username])return false
+  if(typeof value!=='string'||!value||value.length>1024)return false
+  if(!cloud)return same(value,users[username])
+  const m=/^panel2\.(\d{13})\.[a-f0-9]{64}$/.exec(value)
   if(!key||!m)return false
   const age=Date.now()-Number(m[1])
   if(age< -60000||age>15*60000)return false
-  return same(m[2],createHmac('sha256',key).update('panel1.'+m[1]).digest('hex'))
+  return same(value,panelGrant(key,username,m[1]))
  }}
 }

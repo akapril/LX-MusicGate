@@ -92,7 +92,7 @@ test('real local reference server + isolated settings + Subsonic search, playlis
  const env={panel:createPanel(opts),MUSIC_PASS:pass,collections,localLibrary,providerSearch:async()=>{searches++;return [linked]}}
  const settings=async(action,fields={},status=200)=>{
   const request=new Request('http://localhost/api/sources',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({action,password:pass,...fields})})
+   body:JSON.stringify({action,u:'lx',p:pass,...fields})})
   const result=await env.panel.handle(request)
   const value=await result.json()
   assert.equal(result.status,status,value.message)
@@ -111,7 +111,7 @@ test('real local reference server + isolated settings + Subsonic search, playlis
   assert(!value.includes(service.token)&&!value.includes('music.example.org')&&!value.includes('demo-mid'))
   return JSON.parse(value)['subsonic-response']
  }
- await settings('connectService',{service,password:'wrong'},401)
+ await settings('connectService',{service,p:'wrong'},401)
  assert.equal(log.length,0)
  await settings('testService',{service:{root,token:'wrong'}},400)
  log.length=0

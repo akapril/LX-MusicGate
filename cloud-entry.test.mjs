@@ -49,7 +49,7 @@ test('a public HTTP origin is never asked for credentials',async()=>{
     const response=await worker.fetch(request,env)
     assert.equal(response.status,403)
     assert.equal(response.headers.get('www-authenticate'),null)
-    assert.doesNotMatch(await response.text(),/\.ts\.net|panel1\./)
+    assert.doesNotMatch(await response.text(),/\.ts\.net|panel[12]\./)
   }
 })
 
@@ -61,7 +61,7 @@ test('Basic auth rejects absent, malformed and wrong credentials before renderin
     assert.equal(r.status,401)
     assert.match(r.headers.get('WWW-Authenticate'),/^Basic /i)
     assert.match(r.headers.get('Cache-Control'),/no-store/)
-    assert.doesNotMatch(await r.text(),/SETTINGS|\.ts\.net|panel1\./)
+    assert.doesNotMatch(await r.text(),/SETTINGS|\.ts\.net|panel[12]\./)
   }
   const other={...env,AUTH_HASH:createHash('sha256').update('admin:no').digest('hex')}
   assert.equal((await send('/',{Authorization:basic('admin:no')},'GET',other)).status,401)
@@ -77,7 +77,7 @@ test('misconfigured environment is rejected without returning injected content',
     '',null]){
     const r=await send('/',{},'GET',{...env,PRIVATE_ORIGIN:v})
     assert.equal(r.status,503,v)
-    assert.doesNotMatch(await r.text(),/\.ts\.net|panel1\.|script/)
+    assert.doesNotMatch(await r.text(),/\.ts\.net|panel[12]\.|script/)
   }
   for(const bad of [{AUTH_HASH:env.AUTH_HASH.toUpperCase()},{AUTH_HASH:'a'.repeat(63)},
     {PANEL_KEY:'x'.repeat(64)},{PANEL_KEY:''}]){
@@ -112,9 +112,9 @@ test('a nonce-bound setup script gives the page an expiring signed token, not th
     const pair=JSON.parse(code.match(/window\.SETTINGS_AUTH=(\{[^}]+\})/)[1])
     assert.equal(pair.u,'lx')
     const [version,ts,signature,...rest]=pair.p.split('.')
-    assert.equal(version,'panel1')
+    assert.equal(version,'panel2')
     assert(+ts>=start&&+ts<=Date.now())
-    assert.equal(signature,createHmac('sha256',env.PANEL_KEY).update('panel1.'+ts).digest('hex'))
+    assert.equal(signature,createHmac('sha256',env.PANEL_KEY).update('panel2.'+ts+'.lx').digest('hex'))
     assert.deepEqual(rest,[])
   }
   const head=await send('/settings',{'Sec-Fetch-Site':'none'},'HEAD')

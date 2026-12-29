@@ -5,6 +5,8 @@ import {tmpdir} from 'node:os'
 import {pathToFileURL} from 'node:url'
 import {join} from 'node:path'
 import {createHash} from 'node:crypto'
+import {Readable} from 'node:stream'
+import {collection} from './collection.mjs'
 import {createPanel} from './panel.mjs'
 import cloud from './cloud-entry.js'
 const privateOrigin='https://example-node.example-tailnet.ts.net:10443'
@@ -29,25 +31,69 @@ function panelFixture(t){
  const panel=createPanel(options)
  const send=async(action,fields={},origin=privateOrigin,target=panel)=>{
   const r=await target.handle(new Request(privateOrigin+'/api/sources',{method:'POST',headers:{'Content-Type':'application/json',origin},
-    body:JSON.stringify({action,password:pass,...fields})}))
+    body:JSON.stringify({action,u:'lx',p:pass,...fields})}))
   return {status:r.status,body:await r.json(),headers:r.headers}
  }
  return {panel,send,options,file:new URL('source-settings.json',dataDir)}
 }
+
+test('settings require a matching account, even when two accounts share a password',async t=>{
+ const {send,panel}=panelFixture(t)
+ panel.users.guest=pass
+ for(const u of [undefined,null,'','unknown','constructor',['lx']]){
+  assert.equal((await send('read',{u})).status,401)
+ }
+ assert.equal((await send('read',{u:undefined,p:undefined,password:pass})).status,401)
+ assert.equal((await send('read')).body.admin,true)
+ const guest=await send('read',{u:'guest'})
+ assert.equal(guest.status,200)
+ assert.equal(guest.body.admin,false)
+ for(const action of ['listUsers','addUser','deleteUser','resetUserPassword','setDisplaySettings']){
+  assert.equal((await send(action,{u:'guest',username:'lx'})).status,403)
+ }
+})
 
 test('cloud signed page can read the paired Mac only when token and origin agree',async t=>{
  const {send}=panelFixture(t)
  const env={PRIVATE_ORIGIN:privateOrigin,PANEL_KEY:key,AUTH_HASH:createHash('sha256').update('lx:'+pass).digest('hex')}
  const page=await cloud.fetch(new Request(cloudOrigin,{headers:{Authorization:'Basic '+Buffer.from('lx:'+pass).toString('base64')}}),env)
  const html=await page.text()
- const password=JSON.parse(html.match(/window.SETTINGS_AUTH=(\{[^<]+?\});/)[1]).p
- const read=await send('read',{password},cloudOrigin)
+ const pair=JSON.parse(html.match(/window.SETTINGS_AUTH=(\{[^<]+?\});/)[1])
+ const read=await send('read',pair,cloudOrigin)
  assert.equal(read.status,200)
+ assert.equal(read.body.admin,true)
  assert.equal(read.headers.get('Access-Control-Allow-Origin'),cloudOrigin)
  assert.equal((await send('read',{},cloudOrigin)).status,401)
- assert.equal((await send('read',{password})).status,401)
- assert.equal((await send('read',{password},'null')).status,403)
- assert.equal((await send('read',{password},cloudOrigin+'.invalid')).status,403)
+ assert.equal((await send('read',pair)).status,401)
+ assert.equal((await send('read',pair,'null')).status,403)
+ assert.equal((await send('read',pair,cloudOrigin+'.invalid')).status,403)
+})
+test('a paired guest session cannot act as the primary account',async t=>{
+ const {panel,send}=panelFixture(t)
+ panel.users.guest='guest-key'
+ const hash=value=>createHash('sha256').update(value).digest('hex')
+ const env={PRIVATE_ORIGIN:privateOrigin,PANEL_KEY:key,AUTH_HASH:hash('lx:'+pass),AUTH_HASHES:hash('guest:guest-key')+','+hash('lx:other')}
+ const pageFor=credentials=>cloud.fetch(new Request(cloudOrigin,{headers:{Authorization:'Basic '+Buffer.from(credentials).toString('base64')}}),env)
+ assert.equal((await pageFor('lx:other')).status,401)
+ const html=await (await pageFor('guest:guest-key')).text()
+ const pair=JSON.parse(html.match(/window.SETTINGS_AUTH=(\{[^<]+?\});/)[1])
+ assert.equal((await send('read',pair,cloudOrigin)).body.admin,false)
+ assert.equal((await send('listUsers',pair,cloudOrigin)).status,403)
+ assert.equal((await send('read',{...pair,u:'lx'},cloudOrigin)).status,401)
+})
+test('playlist imports use the signed-in account’s collection',async t=>{
+ const {send,options}=panelFixture(t)
+ const main=collection(':memory:',{username:'lx'}),guest=collection(':memory:',{username:'guest'})
+ t.after(()=>{main.close();guest.close()})
+ const playlist={id:1,name:'Guest list',trackCount:1,tracks:[{id:1,name:'Demo',ar:[{name:'Artist'}],dt:180000}]}
+ const panel=createPanel({...options,collections:main,collectionsFor:u=>u==='guest'?guest:main,
+  open:async()=>Object.assign(Readable.from([JSON.stringify({code:200,playlist})]),{statusCode:200}),
+  fallbackSearch:async()=>[{source:'kw',sourceId:'1',title:'Demo',artist:'Artist',duration:180,refs:{rid:'1'}}]})
+ panel.users.guest='guest-key'
+ const result=await send('importNeteasePlaylist',{u:'guest',p:'guest-key',input:'1'},privateOrigin,panel)
+ assert.equal(result.status,200,result.body.message)
+ assert.equal(guest.playlistCount(),1)
+ assert.equal(main.playlistCount(),0)
 })
 test('test does not save, configured LX choices are restricted, persisted and cleared on switching modes',async t=>{
  const {panel,send,options,file}=panelFixture(t)
@@ -140,7 +186,7 @@ test('legacy LX settings migrate on edit and preserve ordering, activation and s
 test('diagnostic actions require authentication and share the stream state',async t=>{
  const {send}=panelFixture(t)
  for(const action of ['diagnostics','resetCircuit','clearCache','probeTrack']){
-  const invalid=await send(action,{password:'invalid'})
+  const invalid=await send(action,{p:'invalid'})
   assert.equal(invalid.status,401)
  }
  const probe=await send('probeTrack',{query:''})
@@ -165,13 +211,15 @@ test('admin manages live accounts and persists private display preferences',asyn
  await manage('addUser',{username,newPassword:'short'},400)
  await manage('addUser',{username,newPassword})
  assert.equal(panel.users[username],newPassword)
- assert.equal((await send('read',{password:newPassword})).status,200)
- await manage('listUsers',{password:newPassword},403)
+ assert.equal((await send('read',{u:username,p:newPassword})).status,200)
+ assert.equal((await send('read',{u:username,p:pass})).status,401)
+ assert.equal((await send('read',{u:'lx',p:newPassword})).status,401)
+ await manage('listUsers',{u:username,p:newPassword},403)
  assert.deepEqual((await manage('listUsers')).users.find(u=>u.username===username),{username,primary:false,playlists:0})
  await manage('resetUserPassword',{username,newPassword:next})
  assert.equal(panel.users[username],next)
- assert.equal((await send('read',{password:newPassword})).status,401)
- assert.equal((await send('read',{password:next})).status,200)
+ assert.equal((await send('read',{u:username,p:newPassword})).status,401)
+ assert.equal((await send('read',{u:username,p:next})).status,200)
  const display={includeChartsInPlaylists:false,titleSuffix:true,enabledCharts:[]}
  await manage('setDisplaySettings',{display})
  for(const file of ['display-settings.json','users.json'])assert.equal(statSync(new URL(file,options.dataDir)).mode&0o777,0o600)
@@ -180,7 +228,7 @@ test('admin manages live accounts and persists private display preferences',asyn
  assert.deepEqual(reopened.display,display)
  await manage('deleteUser',{username})
  assert.equal(Object.hasOwn(panel.users,username),false)
- assert.equal((await send('read',{password:next})).status,401)
+ assert.equal((await send('read',{u:username,p:next})).status,401)
  assert.equal(createPanel(options).users[username],undefined)
 })
 

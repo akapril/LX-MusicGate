@@ -35,7 +35,7 @@ async function fixture(t,rest={}){
  }
  restart()
  const send=(action,data={})=>env.panel.handle(new Request('http://localhost/api/sources',{method:'POST',
-  headers:{'content-type':'application/json'},body:JSON.stringify({action,password:pass,...data})}))
+  headers:{'content-type':'application/json'},body:JSON.stringify({action,u:'lx',p:pass,...data})}))
  const settings=async(...args)=>(await send(...args)).json()
  const call=(a,p={},method='GET',headers={})=>worker.fetch(new Request('http://localhost/rest/'+a+'.view?'+new URLSearchParams({u:'lx',p:pass,f:'json',...p}),{method,headers}),env)
  const api=async(...args)=>(await(await call(...args)).json())['subsonic-response']
@@ -71,7 +71,7 @@ for(const link of links)test(link.source+' aggregate must perform an independent
 test('the matching preference is authenticated, independent and survives restart',opts,async t=>{
  const {match,settings,restart,config,dir,send}=await fixture(t)
  assert.equal((await settings('read')).lxMatch,false)
- assert.equal((await send('setLXMatch',{enabled:true,password:'wrong'})).status,401)
+ assert.equal((await send('setLXMatch',{enabled:true,p:'wrong'})).status,401)
  assert.equal((await send('setLXMatch',{enabled:'yes'})).status,400)
  assert.equal((await match(true)).lxMatch,true)
  assert.equal(statSync(join(dir,'lx-match.json')).mode&0o777,0o600)

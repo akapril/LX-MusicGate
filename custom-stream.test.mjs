@@ -43,7 +43,7 @@ send(EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:['musicUrl'],qualitys
  t.after(()=>collections.close())
  const panel=createPanel({dataDir:pathToFileURL(dir+'/'),pass,open,localLibrary,publicTrack:()=>undefined})
  const settings=async(action,data={})=>{
-  const res=await panel.handle(new Request('http://localhost/api/sources',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,password:pass,...data})}))
+  const res=await panel.handle(new Request('http://localhost/api/sources',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,u:'lx',p:pass,...data})}))
   const value=await res.json()
   assert.equal(res.status,200,value.message)
   assert(!JSON.stringify(value).includes(library.password))

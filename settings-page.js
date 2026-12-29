@@ -247,6 +247,7 @@ small{display:block;margin-top:2px}
 .card,.console{background:var(--panel);border:1px solid var(--rule);border-radius:20px;box-shadow:var(--lift);padding:21px 23px;margin-bottom:16px}
 #login,#loginCard{max-width:440px;margin:clamp(18px,10svh,100px) auto 0}
 #login p.note{margin:6px 0 23px}
+#loginUsername{margin-bottom:16px}
 #login label,#loginCard label{font-size:14px;display:block;margin-bottom:7px;font-weight:600}
 #login button.primary,#loginCard button.primary{width:100%;margin-top:18px}
 .inputwrap{position:relative}
@@ -260,7 +261,7 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:.92}
 .primary:hover{background:#005244}
 .quiet{border:0;background:transparent;padding:8px 12px;color:var(--brand);font-weight:500}
 #logout{margin-right:-8px}
-#session[data-on]{color:var(--brand)}
+#session[data-on]{color:var(--brand);overflow-wrap:anywhere}
 #session[data-on]::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#20ad78;margin:0 6px 1px 0}
 #status,#loginmsg,#serviceMessage,#adapterMessage,#redirectMessage,#lxRedirectMessage,#lxMatchMessage{border-radius:12px;white-space:pre-line;overflow-wrap:anywhere;padding:11px 13px;font-size:14px;background:var(--tint);color:var(--brand)}
 #status[data-kind=err],#loginmsg[data-kind=err],#serviceMessage[data-kind=err],#adapterMessage[data-kind=err],#redirectMessage[data-kind=err],#lxRedirectMessage[data-kind=err],#lxMatchMessage[data-kind=err]{background:var(--alert);color:var(--danger)}
@@ -412,15 +413,19 @@ ${settingsStyles}</style>
 <main class="wrap">
 ${settingsHeader}
 <section id="login" class="card" hidden aria-labelledby="signinTitle">
-  <h2 id="signinTitle">连接 LX-MusicGate</h2>
-  <p class="note">请确认当前设备可以访问服务地址。</p>
-  <form id="signin" autocomplete="off">
-    <label for="password">服务密码</label>
-    <div class="inputwrap pw">
-      <input type="password" id="password" required maxlength="256" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-describedby="loginmsg">
-      <button class="quiet" type="button" id="reveal" aria-label="显示密码" aria-pressed="false">显示</button>
-    </div>
-    <button type="submit" class="primary" id="connect">连接服务</button>
+  <h2 id="signinTitle">登录 LX-MusicGate</h2>
+  <form id="signin" method="post">
+    <fieldset id="credentials">
+      <p class="note">使用与音乐客户端相同的账号登录。主账号为 lx。</p>
+      <label for="loginUsername">用户名</label>
+      <input type="text" id="loginUsername" name="username" required maxlength="32" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" aria-describedby="loginmsg">
+      <label for="password">密码</label>
+      <div class="inputwrap pw">
+        <input type="password" id="password" name="password" required maxlength="1024" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-describedby="loginmsg">
+        <button class="quiet" type="button" id="reveal" aria-label="显示密码" aria-pressed="false">显示</button>
+      </div>
+    </fieldset>
+    <button type="submit" class="primary" id="connect">登录</button>
   </form>
   <p id="loginmsg" role="status" aria-live="polite" hidden></p>
 </section>
@@ -655,14 +660,15 @@ function renderProviders(items=[],selected=config().providers){
   extraProviders.set(id,input)
  }
 }
-const login=byId('login'),panel=byId('panel'),logout=byId('logout'),pwd=byId('password')
+const login=byId('login'),panel=byId('panel'),logout=byId('logout')
+const loginUsername=byId('loginUsername'),pwd=byId('password')
 const code=byId('code'),url=byId('url'),size=byId('size')
 const injected=typeof window.SETTINGS_BASE==='string'&&!!window.SETTINGS_AUTH
 let preset=window.SETTINGS_AUTH
 const target=window.SETTINGS_BASE
 window.SETTINGS_AUTH=null
 if(injected)document.head.querySelector('script')?.remove()
-let key='',origin='',baseline='',version=0,pending=null
+let auth=null,origin='',baseline='',version=0,pending=null
 function notice(id,message,kind='ok'){
  const elem=byId(id)
  elem.textContent=message||''
@@ -679,8 +685,9 @@ function reveal(show){
 function busy(active){
  byId('playlistEditing').disabled=byId('diagnose').disabled=byId('editing').disabled=active
  byId('test').disabled=byId('save').disabled=active
- byId('connect').disabled=pwd.disabled=active
- byId('connect').textContent=active?'正在连接…':injected?'重新连接':'连接服务'
+ byId('credentials').disabled=injected||active
+ byId('connect').disabled=active
+ byId('connect').textContent=active?'正在登录…':injected?'重新连接':'登录'
 }
 function clear(secretMessage){
  selectTab(byId('tab-sources'))
@@ -696,8 +703,8 @@ function clear(secretMessage){
  showScripts()
  renderProviders([],[])
  scriptAddress.value=''
- key=origin=baseline=code.value=url.value=pwd.value=byId('file').value=''
- preset=null
+ origin=baseline=code.value=url.value=loginUsername.value=pwd.value=byId('file').value=''
+ auth=preset=null
  reveal(false)
  busy(false)
  for(const id of [...platforms,...modes])byId(id).checked=false
@@ -733,7 +740,7 @@ async function request(path,body){
  try{
   const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
    credentials:'omit',cache:'no-store',referrerPolicy:injected?'no-referrer':'same-origin',redirect:'error',signal:ctrl.signal})
-  if(res.status===401||res.status===403)fail(injected?'连接凭证已失效，请刷新页面重新连接。':'请检查服务密码后重试。')
+  if(res.status===401)fail(injected?'连接凭证已失效，请刷新页面重新连接。':'用户名或密码错误，请重新登录。')
   let v
   try{v=await res.json()}catch{fail('服务未返回有效设置，请稍后重试。')}
   if(!res.ok||(v?.ok!==true&&body.action!=='probeTrack'))fail(typeof v?.message==='string'?v.message.slice(0,300):'操作未完成，请稍后重试。')
@@ -744,7 +751,7 @@ async function request(path,body){
  }
 }
 function send(action,fields={}){
- return request(origin+'/api/sources',{password:key,action,...fields})
+ return request(origin+'/api/sources',{action,...fields,...auth})
 }
 ${managementJs}
 const management=bindManagement(send)
@@ -796,7 +803,7 @@ function render(c){
  baseline=JSON.stringify(config())
  refresh()
 }
-async function signin(secret){
+async function signin(u,p){
  const id=++version
  busy(true)
  login.hidden=false
@@ -806,7 +813,7 @@ async function signin(secret){
   if(id!==version)return
   if(injected&&!remote.test(addr))fail('服务地址未通过验证，请检查私网配置。')
   origin=addr
-  key=secret
+  auth={u,p}
   const response=await send('read')
   if(id!==version)return
   management(response)
@@ -822,12 +829,12 @@ async function signin(secret){
   reveal(false)
   login.hidden=true
   panel.hidden=logout.hidden=false
-  byId('session').textContent='服务已连接'
+  byId('session').textContent='已登录 · '+u
   byId('session').dataset.on='yes'
   notice('loginmsg','')
  }catch(e){
   if(id!==version)return
-  key=''
+  auth=null
   notice('loginmsg',errorText(e),'err')
  }finally{if(id===version)busy(false)}
 }
@@ -885,7 +892,7 @@ function renderService(service){
 }
 function serviceText(message,token,fallback){
  if(typeof message!=='string'||!message.trim()||message.length>300||
-    (token&&message.includes(token))||(key&&message.includes(key))||
+    (token&&message.includes(token))||(auth?.p&&message.includes(auth.p))||
     /(?:authorization|bearer\s|https?:\/\/|token\s*[:=])/i.test(message))return fallback
  return message
 }
@@ -1211,7 +1218,9 @@ const example=[
 byId('signin').addEventListener('submit',e=>{
  e.preventDefault()
  if(injected){location.reload();return}
- if(pwd.value)signin(pwd.value)
+ const username=loginUsername.value.trim()
+ if(!username){notice('loginmsg','请输入用户名。','err');loginUsername.focus();return}
+ if(pwd.value)signin(username,pwd.value)
 })
 byId('reveal').onclick=()=>reveal(pwd.type==='password')
 logout.onclick=()=>clear(injected?'已退出设置。浏览器可能保留登录状态，共用设备请关闭浏览器。':'已退出设置。')
@@ -1287,12 +1296,10 @@ for(const button of ['test','save','diagnose']){
 }
 if(injected){
  byId('signinTitle').textContent='连接 LX-MusicGate'
- byId('signin').querySelector('label').hidden=true
- byId('signin').querySelector('.inputwrap').hidden=true
- pwd.required=false
- const secret=preset.p
+ byId('credentials').hidden=true
+ const {u,p}=preset
  preset=null
- if(typeof secret==='string'&&secret)signin(secret)
+ if(typeof u==='string'&&u&&typeof p==='string'&&p)signin(u,p)
  else clear('登录信息无效，请重新连接。')
 }else login.hidden=false
 })()
