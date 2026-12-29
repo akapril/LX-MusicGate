@@ -1,14 +1,4 @@
-// The panel never evaluates user scripts. Configuration and imports go to the paired Mac.
-export function settingsPage(nonce) {
-  if (typeof nonce !== 'string' || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(nonce)) throw Error('Invalid nonce')
-  return String.raw`<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="referrer" content="no-referrer">
-<title>音源设置 · 音流</title>
-<style nonce="${nonce}">
+export const settingsStyles=`
 :root{color-scheme:light;--paper:#f2f5f4;--panel:#fff;--ink:#182c2d;--muted:#54686c;--rule:#dce6e3;--brand:#006a58;--tint:#e9f6f0;--danger:#a03231;--alert:#fff0ed;--entry:#f7f9f9;--lift:0 3px 16px #18353305;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--paper);font-size:16px;-webkit-text-size-adjust:100%}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -21,7 +11,7 @@ button:disabled,:disabled .pick{opacity:.55;cursor:wait}
 button:active,.pick:active{transform:translateY(1px)}
 :focus-visible,.pick:focus-within{outline:3px solid #22ac9a80;outline-offset:3px}
 svg{width:19px;height:19px;flex:none}
-.wrap{width:min(100% - 32px,680px);margin:auto;padding-top:max(env(safe-area-inset-top),24px);padding-bottom:max(24px,env(safe-area-inset-bottom))}
+.wrap{width:min(100% - 32px,820px);margin:auto;padding-top:max(env(safe-area-inset-top),24px);padding-bottom:max(24px,env(safe-area-inset-bottom))}
 header,.line,.choice,.option,.actions,.aux,.tools,.linkbox{display:flex;align-items:center;gap:12px}
 header,.line,.choice,.aux{justify-content:space-between}
 header{padding:8px 0 24px}
@@ -35,10 +25,10 @@ h2,legend{font-size:17px;font-weight:650;line-height:1.5;letter-spacing:.01em;pa
 .note,small{font-size:14px}
 small{display:block;margin-top:2px}
 .card,.console{background:var(--panel);border:1px solid var(--rule);border-radius:20px;box-shadow:var(--lift);padding:21px 23px;margin-bottom:16px}
-#login{max-width:440px;margin:clamp(18px,10svh,100px) auto 0}
+#login,#loginCard{max-width:440px;margin:clamp(18px,10svh,100px) auto 0}
 #login p.note{margin:6px 0 23px}
-#login label{font-size:14px;display:block;margin-bottom:7px;font-weight:600}
-#login button.primary{width:100%;margin-top:18px}
+#login label,#loginCard label{font-size:14px;display:block;margin-bottom:7px;font-weight:600}
+#login button.primary,#loginCard button.primary{width:100%;margin-top:18px}
 .inputwrap{position:relative}
 .inputwrap input{padding-right:58px}
 .inputwrap button{position:absolute;top:1px;right:1px;margin:0}
@@ -130,23 +120,77 @@ footer{font-size:13px;color:var(--muted);text-align:center}
 @media(max-width:480px){.wrap{width:calc(100% - 26px)}header{padding:4px 3px 18px}.card,.console{padding:16px;border-radius:17px;margin-bottom:12px}.option{padding:11px;gap:11px}.console{padding-bottom:max(env(safe-area-inset-bottom),14px)}.actions{gap:8px}.actions button{padding:10px 6px}h1{font-size:23px}.testlabel{font-size:12px}.line{gap:5px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#101c1e;--ink:#e8f3ef;--panel:#19292b;--muted:#acc0c2;--brand:#7adde0;--tint:#153a37;--entry:#112022;--rule:#33494a;--danger:#ffbcb5;--alert:#452528}.primary{background:#007662}.symbol{filter:brightness(.85)}}
-</style>
-</head>
-<body>
-<main class="wrap">
-<header>
+
+[role=tablist]{display:grid;grid-template-columns:1fr 1fr 1.6fr 1fr;padding:4px;background:var(--panel);border:1px solid var(--rule);border-radius:16px;margin-bottom:16px;position:sticky;top:0;z-index:3}
+[role=tab]{border:0;background:transparent;color:var(--muted);padding:8px 2px;font-size:clamp(13px,3.7vw,15px)}
+[role=tab][aria-selected=true]{color:var(--brand);background:var(--tint)}
+[role=tabpanel]{scroll-margin-top:68px;overflow-wrap:anywhere}
+[role=tabpanel] h2 + p,.card .tools + pre,#loginCard input{margin-top:8px}
+#neteaseStatus{display:block;font-weight:400;color:var(--muted)}
+#lxStreamMode{max-width:65%}
+.result{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--brand);background:var(--tint);padding:12px;border-radius:12px;font:inherit;font-size:14px}
+.result:empty{display:none}
+@media(max-width:370px){.brand{gap:7px}.badge{width:36px;height:36px}h1{font-size:19px}.actions button{font-size:13px}}
+`
+export const settingsHeader=`<header>
   <div class="brand">
     <span class="badge" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M4 14v4m6-8v13m6-18v22m6-15v8m6-6v4"/></svg></span>
-    <div><h1>音源设置</h1><div class="caption" id="session">音流 · 私人曲库</div></div>
+    <div><h1>LX-MusicGate</h1><div class="caption" id="session">服务管理</div></div>
   </div>
   <button type="button" class="quiet" id="logout" hidden>退出</button>
 </header>
 <noscript><p class="card">请启用 JavaScript 来管理音源。</p></noscript>
+`
+const sections={overview:'概览',sources:'音源',playlists:'歌单与榜单',diagnostics:'诊断'}
+export const settingsTabs=`<div role="tablist" aria-label="管理设置">${Object.entries(sections).map(([id,label])=>
+ `<button type="button" role="tab" id="tab-${id}" aria-controls="${id}" aria-selected="${id==='sources'}" tabindex="${id==='sources'?0:-1}">${label}</button>`
+).join('')}</div>`
+
+export const settingsNavigation=`
+const tabs=Array.from(document.querySelectorAll('[role=tab]'))
+function selectTab(tab){
+ for(const item of tabs){
+  const active=item===tab
+  item.setAttribute('aria-selected',String(active))
+  item.tabIndex=active?0:-1
+  document.getElementById(item.getAttribute('aria-controls')).hidden=!active
+ }
+ window.scrollTo(0,0)
+}
+tabs.forEach((tab,index)=>{
+ tab.addEventListener('click',()=>selectTab(tab))
+ tab.addEventListener('keydown',event=>{
+  const next={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:tabs.length-1}[event.key]
+  if(next===undefined)return
+  event.preventDefault()
+  const target=tabs[(next+tabs.length)%tabs.length]
+  selectTab(target)
+  target.focus()
+ })
+})
+`
+
+// The panel never evaluates user scripts. Configuration and imports go to the server.
+export function settingsPage(nonce) {
+  if (typeof nonce !== 'string' || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(nonce)) throw Error('Invalid nonce')
+  return String.raw`<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>LX-MusicGate · 设置</title>
+<style nonce="${nonce}">
+${settingsStyles}</style>
+</head>
+<body>
+<main class="wrap">
+${settingsHeader}
 <section id="login" class="card" hidden aria-labelledby="signinTitle">
-  <h2 id="signinTitle">连接 Mac 上的音流服务</h2>
-  <p class="note">请保持 Mac 在线，并在当前设备打开 Tailscale。</p>
+  <h2 id="signinTitle">连接 LX-MusicGate</h2>
+  <p class="note">请确认当前设备可以访问服务地址。</p>
   <form id="signin" autocomplete="off">
-    <label for="password">音流服务密码</label>
+    <label for="password">服务密码</label>
     <div class="inputwrap pw">
       <input type="password" id="password" required maxlength="256" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-describedby="loginmsg">
       <button class="quiet" type="button" id="reveal" aria-label="显示密码" aria-pressed="false">显示</button>
@@ -156,8 +200,17 @@ footer{font-size:13px;color:var(--muted);text-align:center}
   <p id="loginmsg" role="status" aria-live="polite" hidden></p>
 </section>
 <section id="panel" hidden aria-label="管理音源">
-  <fieldset id="editing">
-    <details class="card" id="neteasePanel">
+  ${settingsTabs}
+  <section role="tabpanel" id="overview" aria-labelledby="tab-overview" hidden>
+    <div class="card">
+      <h2>当前音源</h2>
+      <p id="sourceSummary"></p>
+      <small id="searchSummary"></small>
+    </div>
+  </section>
+  <section role="tabpanel" id="playlists" aria-labelledby="tab-playlists" hidden>
+    <fieldset id="playlistEditing">
+    <details class="card" id="neteasePanel" open>
       <summary>导入网易云公开歌单<span id="neteaseStatus">粘贴歌单链接 / ID 或用户 UID，免登录导入</span></summary>
       <p class="note">仅读取公开歌单，无需账号、密码或 Cookie。导入时自动匹配酷我 / QQ / 酷狗曲目并保存到「我的歌单」，重启服务不丢失。</p>
       <div class="linkbox">
@@ -170,12 +223,25 @@ footer{font-size:13px;color:var(--muted);text-align:center}
       <div id="neteaseList" hidden></div>
       <div id="neteaseMessage" role="status" aria-live="polite" hidden></div>
     </details>
+    </fieldset>
+    <div class="card"><h2>公开榜单</h2><p class="note">服务启动时若已开启自定义源在线点播，榜单会自动刷新，默认每 30 分钟更新一次。</p></div>
+  </section>
+  <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
+    <div class="card">
+      <h2>音源测试</h2>
+      <p class="note">测试「音源」中的当前设置，不会保存更改。自定义 LX 仅检查脚本初始化。</p>
+      <div class="tools"><button id="diagnose" type="button" class="primary">运行测试</button></div>
+      <p class="result" id="diagnosis" role="status"></p>
+    </div>
+  </section>
+  <section role="tabpanel" id="sources" aria-labelledby="tab-sources">
+  <fieldset id="editing">
     <details class="card" id="adapterPanel">
-      <summary>洛雪音源适配器<span id="adapterStatus">未启用 · 将已保存的洛雪曲目接入音流</span></summary>
-      <p>用下方「自定义 LX」的脚本和音质，为已保存的洛雪曲目匹配 Mac 文件、已连接的 WebDAV 文件或受支持的公版录音。</p>
-      <p class="note">适配器通过 v1 接口提供可播放的曲目和音频。启用后在音流搜索「授权曲库」，无需填写服务地址和令牌。</p>
+      <summary>洛雪音源适配器<span id="adapterStatus">未启用 · 将已保存的洛雪曲目接入客户端</span></summary>
+      <p>用下方「自定义 LX」的脚本和音质，为已保存的洛雪曲目匹配 本机文件、已连接的 WebDAV 文件或受支持的公版录音。</p>
+      <p class="note">适配器通过 v1 接口提供可播放的曲目和音频。启用后在客户端搜索「授权曲库」，无需填写服务地址和令牌。</p>
       <label class="choice">
-        <span><strong>脚本解析失败时使用 Mac 文件</strong><small>仅限能唯一匹配的曲目</small></span>
+        <span><strong>脚本解析失败时使用 本机文件</strong><small>仅限能唯一匹配的曲目</small></span>
         <input type="checkbox" role="switch" id="adapterFallback"><span class="switch"></span>
       </label>
       <div class="tools">
@@ -190,7 +256,7 @@ footer{font-size:13px;color:var(--muted);text-align:center}
       <summary>自定义授权音乐服务<span id="serviceStatus">未连接 · 展开添加自己的曲库</span></summary>
       <div id="serviceActive" hidden>
         <p id="serviceInfo"></p>
-        <small>在音流搜索「授权曲库」或「授权 歌名」。</small>
+        <small>在客户端搜索「授权曲库」或「授权 歌名」。</small>
         <div class="tools">
           <button type="button" id="refreshService">刷新曲库</button>
           <button type="button" id="disconnectService">断开连接</button>
@@ -226,16 +292,16 @@ GET 返回授权文件音频流，HEAD 仅返回响应头。
       <fieldset>
         <legend>播放来源</legend>
         <div class="modes">
-          <label class="option"><input type="radio" name="mode" value="library" id="library"><span class="dot"></span><span><strong>本机曲库优先</strong><small>优先播放 Mac 上的匹配文件</small></span></label>
+          <label class="option"><input type="radio" name="mode" value="library" id="library"><span class="dot"></span><span><strong>本机曲库优先</strong><small>优先播放 服务端的匹配文件</small></span></label>
           <label class="option"><input type="radio" name="mode" value="public" id="public"><span class="dot"></span><span><strong>公版在线优先</strong><small>匹配到公版录音时在线播放，其他曲目使用本机文件</small></span></label>
           <label class="option"><input type="radio" name="mode" value="lx" id="lx"><span class="dot"></span><span><strong>自定义 LX</strong><small>导入洛雪脚本，选择播放音质</small></span></label>
         </div>
       </fieldset>
       <label id="redirectChoice" class="choice">
-        <span><strong>公版录音 302 直连</strong><small>切换后立即保存。音流直接从 Wikimedia 播放已核验的公版录音。</small></span>
+        <span><strong>公版录音 302 直连</strong><small>切换后立即保存。客户端直接从 Wikimedia 播放已核验的公版录音。</small></span>
         <input type="checkbox" role="switch" id="publicRedirect" aria-describedby="redirectHint"><span class="switch"></span>
       </label>
-      <p class="note" id="redirectHint">测试无需开启。在音流搜索「302」，点《友谊地久天长》〔302 直连〕。下载、POST 请求、本机文件和需登录的曲库保持原方式。</p>
+      <p class="note" id="redirectHint">测试无需开启。在客户端搜索「302」，点《友谊地久天长》〔302 直连〕。下载、POST 请求、本机文件和需登录的曲库保持原方式。</p>
       <div id="redirectMessage" role="status" aria-live="polite" hidden></div>
       <section id="lxRedirectPanel" aria-label="洛雪直连设置" hidden>
         <label id="lxRedirectChoice" class="choice">
@@ -249,17 +315,17 @@ GET 返回授权文件音频流，HEAD 仅返回响应头。
           <span><strong>自动匹配可播版本</strong><small>独立于洛雪直连，切换后立即保存。</small></span>
           <input type="checkbox" role="switch" id="lxMatch" aria-describedby="lxMatchHint"><span class="switch"></span>
         </label>
-        <p class="note" id="lxMatchHint">洛雪曲目没有可核验的直连地址时，使用相符的已核验公版录音或唯一匹配的本机文件。「仅记录」表示没有可播音频。在音流直连模式下搜「可播放 友谊地久天长」试播。</p>
+        <p class="note" id="lxMatchHint">洛雪曲目没有可核验的直连地址时，使用相符的已核验公版录音或唯一匹配的本机文件。「仅记录」表示没有可播音频。在客户端直连模式下搜「可播放 友谊地久天长」试播。</p>
         <div id="lxMatchMessage" role="status" aria-live="polite" hidden></div>
       </section>
       <section id="lxStreamPanel" aria-label="自定义源在线点播" hidden>
         <label id="lxStreamChoice" class="choice">
-          <span><strong>自定义源在线点播</strong><small>在音流搜索与歌单中直接调用已保存的 LX 脚本获取播放地址，切换立即保存。</small></span>
+          <span><strong>自定义源在线点播</strong><small>在客户端搜索与歌单中直接调用已保存的 LX 脚本获取播放地址，切换立即保存。</small></span>
           <input type="checkbox" role="switch" id="lxStream" aria-describedby="lxStreamHint"><span class="switch"></span>
         </label>
         <label class="line quality"><strong>播放方式</strong>
           <select id="lxStreamMode">
-            <option value="proxy">服务端代理（推荐，兼容 iOS 音流）</option>
+            <option value="proxy">服务端代理（推荐，兼容 iOS 客户端）</option>
             <option value="redirect">HTTPS 302 直连</option>
           </select>
         </label>
@@ -330,12 +396,14 @@ GET 返回授权文件音频流，HEAD 仅返回响应头。
       <button class="primary" id="save" type="button">保存设置</button>
     </div>
   </div>
-  <footer>脚本与设置仅保存在 Mac 上，保存后立即生效。</footer>
+  <footer>脚本与设置保存在服务端，保存后立即生效。</footer>
+  </section>
 </section>
 </main>
 <script nonce="${nonce}">
 (function(){
 'use strict'
+${settingsNavigation}
 const byId=id=>document.getElementById(id)
 const remote=/^https:\/\/(?:[a-z0-9-]+\.){2}ts\.net:10443$/
 const platforms=['kw','tx','kg'],modes=['library','public','lx']
@@ -361,12 +429,17 @@ function reveal(show){
  btn.setAttribute('aria-pressed',String(show))
 }
 function busy(active){
- byId('editing').disabled=active
+ byId('playlistEditing').disabled=byId('diagnose').disabled=byId('editing').disabled=active
  byId('test').disabled=byId('save').disabled=active
  byId('connect').disabled=pwd.disabled=active
  byId('connect').textContent=active?'正在连接…':injected?'重新连接':'连接服务'
 }
 function clear(secretMessage){
+ selectTab(byId('tab-sources'))
+ byId('neteaseInput').value=''
+ notice('neteaseList','')
+ notice('neteaseMessage','')
+ byId('diagnosis').textContent=''
  version++
  pending?.abort()
  key=origin=baseline=code.value=url.value=pwd.value=byId('file').value=''
@@ -377,7 +450,7 @@ function clear(secretMessage){
  panel.hidden=logout.hidden=true
  login.hidden=false
  byId('session').removeAttribute('data-on')
- byId('session').textContent='音流 · 私人曲库'
+ byId('session').textContent='服务管理'
  publicRedirect.checked=false
  notice('redirectMessage','')
  renderLXRedirect()
@@ -397,7 +470,7 @@ function clear(secretMessage){
 }
 function fail(message){const e=new Error();e.publicMessage=message;throw e}
 function errorText(e){
- return e.publicMessage||(e.name==='AbortError'?'请求超时，请检查 Tailscale 和 Mac 网络后重试。':'无法连接 Mac。请确认两端的 Tailscale 已连接，并允许浏览器访问本地网络。')
+ return e.publicMessage||(e.name==='AbortError'?'请求超时，请检查网络后重试。':'无法连接服务，请检查服务地址、网络和浏览器访问权限。')
 }
 async function request(path,body){
  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),30000)
@@ -405,7 +478,7 @@ async function request(path,body){
  try{
   const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
    credentials:'omit',cache:'no-store',referrerPolicy:injected?'no-referrer':'same-origin',redirect:'error',signal:ctrl.signal})
-  if(res.status===401||res.status===403)fail(injected?'连接凭证已失效，请刷新页面重新连接。':'请检查音流服务密码后重试。')
+  if(res.status===401||res.status===403)fail(injected?'连接凭证已失效，请刷新页面重新连接。':'请检查服务密码后重试。')
   let v
   try{v=await res.json()}catch{fail('服务未返回有效设置，请稍后重试。')}
   if(!res.ok||v?.ok!==true)fail(typeof v?.message==='string'?v.message.slice(0,300):'操作未完成，请稍后重试。')
@@ -427,7 +500,12 @@ function refresh(){
  byId('custom').hidden=c.mode!=='lx'
  byId('testHint').textContent=c.mode==='lx'?'测试仅检查脚本初始化':'测试不会保存设置'
  size.textContent=(n/1024).toFixed(n?1:0)+' / 256 KiB'
- byId('dirty').textContent=JSON.stringify(c)===baseline?'已保存':'尚未保存'
+ const state=JSON.stringify(c)===baseline?'已保存':'尚未保存'
+ byId('dirty').textContent=state
+ const mode=byId(c.mode).closest('label').querySelector('strong').textContent
+ byId('sourceSummary').textContent=mode+' · '+state
+ byId('searchSummary').textContent='搜索范围 · '+(c.providers.map(id=>({kw:'酷我音乐',tx:'QQ 音乐',kg:'酷狗音乐'})[id]).join('、')||'未开启')
+ byId('diagnosis').textContent=''
  notice('adapterMessage','')
  notice('status','')
 }
@@ -446,7 +524,7 @@ async function signin(secret){
  const id=++version
  busy(true)
  login.hidden=false
- notice('loginmsg','正在读取 Mac 上的设置…')
+ notice('loginmsg','正在读取服务设置…')
  try{
   const addr=injected?target:''
   if(id!==version)return
@@ -466,7 +544,7 @@ async function signin(secret){
   reveal(false)
   login.hidden=true
   panel.hidden=logout.hidden=false
-  byId('session').textContent='已连接 Mac · 音流'
+  byId('session').textContent='服务已连接'
   byId('session').dataset.on='yes'
   notice('loginmsg','')
  }catch(e){
@@ -475,14 +553,14 @@ async function signin(secret){
   notice('loginmsg',errorText(e),'err')
  }finally{if(id===version)busy(false)}
 }
-async function run(message,fn,done){
+async function run(message,fn,done,output='status'){
  const id=version
- notice('status',message)
+ notice(output,message)
  busy(true)
  try{
   const result=await fn()
   if(id===version)done(result)
- }catch(e){if(id===version)notice('status',errorText(e),'err')}
+ }catch(e){if(id===version)notice(output,errorText(e),'err')}
  finally{if(id===version)busy(false)}
 }
 function checkScript(text){
@@ -689,7 +767,7 @@ function renderAdapter(adapter){
  const active=Boolean(adapter)
  if(active&&(!Number.isSafeInteger(adapter.count)||adapter.count<0))fail('无法确认适配器状态，请刷新页面。')
  const status=byId('adapterStatus')
- status.textContent=active?'已启用 · '+adapter.count+' 首曲目':'未启用 · 将已保存的洛雪曲目接入音流'
+ status.textContent=active?'已启用 · '+adapter.count+' 首曲目':'未启用 · 将已保存的洛雪曲目接入客户端'
  status.toggleAttribute('data-on',active)
  byId('adapterFallback').checked=adapter?.fallback===true
  byId('connectAdapter').textContent=active?'更新适配器':'启用适配器'
@@ -701,7 +779,7 @@ async function adapterAction(action){
  const id=version
  const labels={
   testAdapter:['正在测试适配…','测试完成，未保存设置。','测试失败，请检查脚本和曲库。'],
-  connectAdapter:['正在匹配已保存的曲目…','适配完成，请在音流搜索「授权曲库」。','适配失败，请检查脚本和曲库。'],
+  connectAdapter:['正在匹配已保存的曲目…','适配完成，请在客户端搜索「授权曲库」。','适配失败，请检查脚本和曲库。'],
   disconnectAdapter:['正在断开适配器…','已断开适配器。','断开失败，请稍后重试。']
  }
  const [progress,success,failure]=labels[action]
@@ -736,7 +814,7 @@ async function adapterAction(action){
 for(const action of ['testAdapter','connectAdapter','disconnectAdapter'])byId(action).onclick=()=>adapterAction(action)
 byId('adapterFallback').onchange=()=>notice('adapterMessage','')
 async function serviceAction(action){
- if(action==='disconnectService'&&!window.confirm('确定断开授权音乐服务？音流将无法继续从此服务搜索或播放。'))return
+ if(action==='disconnectService'&&!window.confirm('确定断开授权音乐服务？客户端将无法继续从此服务搜索或播放。'))return
  const id=version
  const submitting=action==='testService'||action==='connectService'
  const token=submitting?serviceToken.value.trim():''
@@ -915,20 +993,22 @@ byId('disconnectLibrary').onclick=()=>run('正在断开连接…',()=>send('disc
  renderLibrary(response.library)
  notice('status',response.message||'已断开 WebDAV 文件库。')
 })
-for(const action of ['test','save']){
+for(const button of ['test','save','diagnose']){
+ const action=button==='diagnose'?'test':button
+ const output=button==='diagnose'?'diagnosis':'status'
  const saving=action==='save'
- byId(action).onclick=()=>run(saving?'正在保存…':'正在测试音源…',()=>{
+ byId(button).onclick=()=>run(saving?'正在保存…':'正在测试音源…',()=>{
   const c=config()
   if(c.mode==='lx'||c.script)checkScript(c.script)
   return send(action,{config:c})
  },response=>{
   if(saving){render(response.config);renderLXRedirect(response)}
   if(response.profile)showProfile(response.profile)
-  notice('status',response.message||(saving?'设置已保存，立即生效。':'测试通过。测试不会保存设置。'))
- })
+  notice(output,response.message||(saving?'设置已保存，立即生效。':'测试通过。测试不会保存设置。'))
+ },output)
 }
 if(injected){
- byId('signinTitle').textContent='连接 Mac 上的音流服务'
+ byId('signinTitle').textContent='连接 LX-MusicGate'
  byId('signin').querySelector('label').hidden=true
  byId('signin').querySelector('.inputwrap').hidden=true
  pwd.required=false

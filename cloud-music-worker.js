@@ -2,6 +2,7 @@
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
 import {Buffer} from 'node:buffer'
 import {createHash,timingSafeEqual} from 'node:crypto'
+import {settingsStyles,settingsHeader,settingsTabs,settingsNavigation} from './settings-page.js'
 import {catalog,publicSong} from './catalog.js'
 import {mergeSearchRows} from './merge-tracks.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler} from './cloud-lx-wasm.js'
@@ -511,46 +512,69 @@ function parseStructured(text,artist,title){
 }
 
 function cloudSettingsHtml(){
- return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LX-Subsonic Cloud 设置</title><style>
- body{font-family:system-ui,-apple-system,sans-serif;max-width:680px;margin:24px auto;padding:0 16px;background:#f6f7f9;color:#111}
- .card{background:#fff;border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 4px rgba(0,0,0,.06)}
- input,textarea,select,button{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid #d0d5dd;width:100%;box-sizing:border-box;margin-top:6px}
- button{background:#111;color:#fff;border:none;cursor:pointer;margin-top:10px}
- button.sec{background:#eef2f6;color:#111}
- .row{display:flex;gap:8px}.row>*{flex:1}
- pre{white-space:pre-wrap;font-size:12px;background:#f8fafc;padding:8px;border-radius:8px}
-</style></head><body>
-<h2>LX-Subsonic Cloud 设置（D1 + QuickJS WASM）</h2>
-<div class="card" id="loginCard">
- <label>用户名<input id="u" placeholder="lx 或 zmx"></label>
- <label>密码<input id="p" type="password"></label>
- <button id="loginBtn">连接</button><pre id="loginMsg" hidden></pre>
-</div>
+ return `<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LX-MusicGate · 设置</title>
+<style>${settingsStyles}</style></head><body>
+<main class="wrap">
+${settingsHeader}
+<form class="card" id="loginCard">
+ <h2>连接 LX-MusicGate</h2>
+ <label>用户名<input id="u" type="text" autocomplete="username"></label>
+ <label>密码<input id="p" type="password" autocomplete="current-password"></label>
+ <button class="primary" id="loginBtn">连接服务</button>
+ <pre class="result" role="status" id="loginMsg" hidden></pre>
+</form>
 <div id="main" hidden>
- <div class="card">
-  <h3>状态与诊断</h3>
-  <div class="row"><button class="sec" id="refreshCharts">立即刷新 8 张榜单</button><button class="sec" id="probeBtn">测试 CF 出口与 WASM</button></div>
-  <pre id="statusMsg"></pre>
- </div>
- <div class="card">
-  <h3>动态 LX 脚本（存入 D1）</h3>
-  <select id="quality"><option value="auto">自动</option><option value="128k">128k</option><option value="320k">320k</option><option value="flac">flac</option></select>
-  <select id="streamMode"><option value="redirect">302 直连（推荐，省 Worker 流量）</option><option value="proxy">Worker 流式代理</option></select>
-  <textarea id="script" rows="8" placeholder="在此粘贴 LX 自定义源 .js 脚本"></textarea>
-  <button id="saveScript">识别并保存到 D1</button>
- </div>
- <div class="card">
-  <h3>导入网易云公开歌单（到当前用户 D1）</h3>
-  <input id="wyInput" placeholder="粘贴歌单链接 / 歌单 ID">
-  <button id="wyBtn">导入歌单</button>
-  <pre id="wyMsg" hidden></pre>
- </div>
+ ${settingsTabs}
+ <section class="card" role="tabpanel" id="overview" aria-labelledby="tab-overview" hidden>
+  <h2>服务状态</h2>
+  <p id="account"></p>
+  <small id="activeScript"></small>
+  <small id="chartCount"></small>
+ </section>
+ <section class="card" role="tabpanel" id="sources" aria-labelledby="tab-sources">
+  <h2><label for="script">洛雪音源脚本</label></h2>
+  <p class="note">使用 QuickJS WASM 识别脚本，保存后所有用户共享此音源。</p>
+  <div class="tools">
+   <label>播放音质<select id="quality"><option value="auto">自动</option><option value="128k">128k</option><option value="320k">320k</option><option value="flac">FLAC</option><option value="flac24bit">FLAC 24-bit</option></select></label>
+   <label>播放方式<select id="streamMode"><option value="redirect">302 直连（推荐）</option><option value="proxy">Worker 流式代理</option></select></label>
+  </div>
+  <textarea id="script" rows="8" spellcheck="false" placeholder="在此粘贴 LX 自定义源 .js 脚本"></textarea>
+  <div class="tools"><button class="primary" id="saveScript">识别并保存到 D1</button></div>
+  <pre class="result" role="status" id="saveMsg"></pre>
+ </section>
+ <section role="tabpanel" id="playlists" aria-labelledby="tab-playlists" hidden>
+  <div class="card">
+   <h2><label for="wyInput">导入网易云公开歌单</label></h2>
+   <p class="note">歌单将保存到当前账号。</p>
+   <div class="tools"><input type="text" id="wyInput" placeholder="粘贴歌单链接 / 歌单 ID"></div>
+   <button class="primary" id="wyBtn">导入歌单</button>
+   <pre class="result" role="status" id="wyMsg" hidden></pre>
+  </div>
+  <div class="card">
+   <h2>公开榜单</h2>
+   <div class="tools"><button id="refreshCharts">立即刷新 8 张榜单</button></div>
+   <pre class="result" role="status" id="chartMsg"></pre>
+  </div>
+ </section>
+ <section class="card" role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
+  <h2>出口与 WASM 探测</h2>
+  <p class="note">检查 Cloudflare 网络出口、平台搜索、榜单和 QuickJS WASM 解析。</p>
+  <div class="tools"><button class="primary" id="probeBtn">开始探测</button></div>
+  <pre class="result" role="status" id="statusMsg"></pre>
+ </section>
 </div>
+</main>
 <script>
+${settingsNavigation}
 let auth={u:'',p:''}
 const $=id=>document.getElementById(id)
 const call=(action,extra={})=>fetch('/api/sources',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,...auth,...extra})}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.message||'请求失败');return d})
-$('loginBtn').onclick=async()=>{
+$('logout').onclick=()=>location.reload()
+$('loginCard').onsubmit=async event=>{
+ event.preventDefault()
+ $('loginBtn').disabled=true
  auth={u:$('u').value.trim(),p:$('p').value}
  try{
   const d=await call('read')
@@ -558,19 +582,31 @@ $('loginBtn').onclick=async()=>{
   $('quality').value=d.config?.quality||'auto'
   $('streamMode').value=d.config?.streamMode||'redirect'
   $('script').value=d.config?.script||''
-  $('statusMsg').textContent='已登录：'+d.user+' · 榜单：'+d.chartCount+' 张 · 脚本：'+(d.config?.name||'未配置')
+  $('p').value=''
+  $('logout').hidden=false
+  $('session').textContent='服务已连接'
+  $('session').dataset.on='yes'
+  $('account').textContent='当前用户 · '+d.user
+  $('chartCount').textContent='公开榜单 · '+d.chartCount+' 张'
+  $('activeScript').textContent='音源脚本 · '+(d.config?.name||'未配置')
  }catch(e){$('loginMsg').hidden=false;$('loginMsg').textContent=e.message}
+ finally{$('loginBtn').disabled=false}
 }
 $('saveScript').onclick=async()=>{
- $('statusMsg').textContent='正在用 QuickJS WASM 识别脚本并写入 D1…'
+ $('saveMsg').textContent='正在用 QuickJS WASM 识别脚本并写入 D1…'
  try{
   const d=await call('saveScript',{script:$('script').value,quality:$('quality').value,streamMode:$('streamMode').value})
-  $('statusMsg').textContent=d.message
- }catch(e){$('statusMsg').textContent=e.message}
+  $('activeScript').textContent='音源脚本 · '+(d.profile?.name||'已配置')
+  $('saveMsg').textContent=d.message
+ }catch(e){$('saveMsg').textContent=e.message}
 }
 $('refreshCharts').onclick=async()=>{
- $('statusMsg').textContent='正在刷新 8 张公开榜单…'
- try{const d=await call('refreshCharts');$('statusMsg').textContent=d.message}catch(e){$('statusMsg').textContent=e.message}
+ $('chartMsg').textContent='正在刷新 8 张公开榜单…'
+ try{
+  const d=await call('refreshCharts')
+  $('chartMsg').textContent=d.message
+  $('chartCount').textContent='本次刷新 · '+d.count+' 张'
+ }catch(e){$('chartMsg').textContent=e.message}
 }
 $('probeBtn').onclick=async()=>{
  $('statusMsg').textContent='正在实测 CF 出口搜索、榜单与 QuickJS WASM 解析…'
