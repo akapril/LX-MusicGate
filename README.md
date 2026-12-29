@@ -86,7 +86,10 @@ npx wrangler deploy -c wrangler.cloud.jsonc
 npm run test:core  # CI 核心测试
 npm test           # 完整测试集
 npm run check:build  # 构建并在独立目录验证服务及 LX 执行线程
+node scripts/bench-playback.mjs  # 离线测量首播、切歌、换源和并发读取
 ```
+
+播放基准使用内存数据库和模拟上游，统计从请求进入服务到收到首个非空响应块的耗时。脚本会打印模拟延迟和缓存命中次数，适合在同一台机器上对比不同提交。结果不包含真实网络和播放器解码耗时。
 
 从仓库根目录执行命令。浏览器测试使用 Chrome 和 Playwright，可通过 `PLAYWRIGHT_MODULE` 指定模块入口。部分播放测试需将 `LX_AGGREGATE_FIXTURE` 指向本地聚合脚本。缺少这些可选依赖时，对应用例会跳过。
 
