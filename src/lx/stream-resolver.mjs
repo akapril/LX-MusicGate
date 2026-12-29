@@ -1,0 +1,238 @@
+import {createHash} from 'node:crypto'
+import {failure} from '../shared/diagnostics.js'
+import {enabledScripts} from './lx-scripts.js'
+import {selectScript} from './panel-library.mjs'
+import {openPublic,isOggStream} from './stream-http.mjs'
+import {createLXPort,resolveKuwoDirect} from './stream-port.mjs'
+
+const digest=value=>createHash('sha256').update(value).digest('hex')
+const urlTtlMs=15*60*1000
+const failTtlMs=10*1000
+const hedgeDelayMs=350
+const preferHighGraceMs=250
+const maxCacheEntries=200
+
+// Cache state and request coalescing belong to one stream configuration.
+export function createStreamResolver({getConfig,getProfile,open,history}){
+ const cache=new Map(),inflight=new Map(),failCache=new Map(),lastQuality=new Map()
+ let epoch=0,lastScript='',scriptHash=''
+
+ function currentHash(){
+  const cfg=getConfig?.()
+  // Panel edits replace the array. Avoid serializing every source for every cache lookup.
+  const script=cfg?.mode==='lx'?(cfg.scripts||cfg.script||''):''
+  if(script!==lastScript){
+   lastScript=script
+   scriptHash=Array.isArray(script)?digest(JSON.stringify(enabledScripts(cfg).map(s=>s.script))):script?digest(script):''
+  }
+  return scriptHash
+ }
+ function available(){
+  const cfg=getConfig?.()
+  return cfg?.mode==='lx'&&enabledScripts(cfg).length>0
+ }
+ function reset(){
+  cache.clear()
+  inflight.clear()
+  failCache.clear()
+  lastQuality.clear()
+  epoch++
+ }
+
+ function cacheKey(row){
+  const cfg=getConfig?.()
+  return [currentHash(),cfg?.quality||'auto',row.source,row.sourceId,row.refs?.hash||''].join(':')
+ }
+
+ const qualityRank=['flac24bit','flac','320k','128k']
+ function qualityCandidates(cfg,profile,source){
+  const declared=profile?.sources?.[source]
+  const preferred=cfg?.quality||'auto'
+  if(preferred!=='auto')return [preferred]
+  if(!Array.isArray(declared)||!declared.length)return ['auto','320k','128k']
+  const ordered=qualityRank.filter(q=>declared.includes(q))
+  if(!ordered.length)return ['auto']
+  const remembered=lastQuality.get(source)
+  if(remembered&&ordered.includes(remembered)){
+   return [remembered,...ordered.filter(q=>q!==remembered)]
+  }
+  return ordered
+ }
+ async function resolveSingle(cfg,profile,row,quality){
+  const port=createLXPort(open,cfg.onFailure)
+  const id=await selectScript(cfg.script,row,undefined,{quality,profile,port,maxRequests:32})
+  if(id&&id.startsWith('lxurl-')){
+   const url=port.lookup(id)
+   if(url)return {quality,url}
+  }
+  return null
+ }
+ async function resolveWithRace(cfg,profile,row,candidates){
+  if(candidates.length<=1){
+   return resolveSingle(cfg,profile,row,candidates[0])
+  }
+  const preferred=cfg?.quality||'auto'
+  // Fixed quality: no hedge/fallback.
+  if(preferred!=='auto')return resolveSingle(cfg,profile,row,candidates[0])
+  // Start with the first candidate (highest declared or remembered winner).
+  const firstQuality=candidates[0]
+  const fallbackQuality=candidates.at(-1)
+  const fastMode=fallbackQuality&&fallbackQuality!==firstQuality
+  if(!fastMode){
+   for(const q of candidates){
+    const hit=await resolveSingle(cfg,profile,row,q)
+    if(hit)return hit
+   }
+   return null
+  }
+  let finished=false,hedgeTimer,graceTimer,deadlineTimer
+  const pending=new Map()
+  const tryOrder=[firstQuality,fallbackQuality]
+  let fallbackWinner=null
+  return await new Promise(done=>{
+   const settle=value=>{
+    if(finished)return
+    finished=true
+    clearTimeout(hedgeTimer)
+    clearTimeout(graceTimer)
+    clearTimeout(deadlineTimer)
+    done(value)
+   }
+   deadlineTimer=setTimeout(()=>{cfg.onFailure(Error('timeout'));settle(fallbackWinner)},9500)
+   const launch=q=>{
+    if(finished||pending.has(q))return
+    const task=resolveSingle(cfg,profile,row,q).then(res=>{
+     pending.delete(q)
+     if(finished)return
+     if(res){
+      // Prefer the primary candidate; if the fallback wins first while primary
+      // is still in flight, give primary a short grace window to finish.
+      if(q===firstQuality){settle(res);return}
+      if(!fallbackWinner)fallbackWinner=res
+      if(!pending.has(firstQuality)){settle(fallbackWinner);return}
+      if(!graceTimer){
+       graceTimer=setTimeout(()=>settle(fallbackWinner),preferHighGraceMs)
+      }
+      return
+     }
+     if(q===firstQuality&&fallbackWinner){settle(fallbackWinner);return}
+     const next=tryOrder.find(x=>x!==q&&!pending.has(x)&&!tried.has(x))
+     if(next){tried.add(next);launch(next)}
+     else if(pending.size===0)settle(fallbackWinner)
+    },()=>{
+     pending.delete(q)
+     if(finished)return
+     if(q===firstQuality&&fallbackWinner){settle(fallbackWinner);return}
+     const next=tryOrder.find(x=>x!==q&&!pending.has(x)&&!tried.has(x))
+     if(next){tried.add(next);launch(next)}
+     else if(pending.size===0)settle(fallbackWinner)
+    })
+    pending.set(q,task)
+   }
+   const tried=new Set([firstQuality])
+   launch(firstQuality)
+   hedgeTimer=setTimeout(()=>{
+    if(!finished&&!tried.has(fallbackQuality)){
+     tried.add(fallbackQuality)
+     launch(fallbackQuality)
+    }
+   },hedgeDelayMs)
+  })
+ }
+
+ async function resolve(row,options={}){
+  const start=Date.now(),info={mode:'resolve'}
+  let url
+  try{
+   url=await resolveUrl(row,options,info)
+   return url
+  }catch(error){
+   info.reason=failure(error)
+   throw error
+  }finally{
+   const reason=url?(isOggStream('',url)?'ogg':''):info.reason||'unavailable'
+   history.record(row,start,{url,mode:info.mode,reason})
+   if(options.details)options.details.reason=reason
+  }
+ }
+ async function resolveUrl(row,{bypassCache=false,failedUrl},info){
+  if(!row||!available())return null
+  const cfg=getConfig()
+  const scripts=enabledScripts(cfg,getProfile?.(),row.source)
+  if(!scripts.length&&!(row.source==='kw'&&open===openPublic&&enabledScripts(cfg).length>1))return null
+  const key=cacheKey(row)
+  const hit=cache.get(key)
+  if(hit&&hit.until<=Date.now())history.record(row,Date.now(),{url:hit.url,mode:'cache',ok:false,reason:'expired'})
+  if(bypassCache&&failedUrl){
+   // If another concurrent request already replaced the stale URL, reuse it.
+   if(hit&&hit.until>Date.now()&&hit.url!==failedUrl){info.mode='cache';return hit.url}
+   if(hit&&hit.url===failedUrl)cache.delete(key)
+  }else if(!bypassCache){
+   if(hit&&hit.until>Date.now()){info.mode='cache';return hit.url}
+   const failedUntil=failCache.get(key)
+   if(failedUntil&&failedUntil>Date.now()){info.mode='fail-cache';return null}
+  }
+  // Always coalesce concurrent callers (including stale-URL retries) onto one worker run.
+  if(inflight.has(key))return inflight.get(key)
+  const gen=epoch
+  const work=(async()=>{
+   // Domestic fast path for Kuwo (~50-120ms, zero QuickJS worker overhead).
+   if(row.source==='kw'&&open===openPublic){
+    const fast=await resolveKuwoDirect(row,cfg?.quality||'auto',open)
+    if(fast?.url&&gen===epoch){
+     failCache.delete(key)
+     if((cfg?.quality||'auto')==='auto')lastQuality.set(row.source,fast.quality)
+     cache.delete(key)
+     if(cache.size>=maxCacheEntries)cache.delete(cache.keys().next().value)
+     cache.set(key,{url:fast.url,until:Date.now()+urlTtlMs})
+     return fast.url
+    }
+   }
+   const started=Date.now()
+   const onFailure=error=>{if(failure(error)==='timeout')info.reason='timeout'}
+   let winner=null,ogg=null
+   for(const {script,profile} of scripts){
+    const candidates=qualityCandidates(cfg,profile,row.source)
+    const hit=await resolveWithRace({...cfg,script,onFailure},profile,row,candidates).catch(onFailure)
+    if(gen!==epoch)return null
+    if(!hit)continue
+    if(isOggStream('',hit.url)){
+     ogg??=hit
+     continue
+    }
+    winner=hit
+    break
+   }
+   if(winner&&ogg)history.record(row,started,{url:ogg.url,mode:'resolve',reason:'ogg',ok:false})
+   winner??=ogg
+   if(gen!==epoch)return null
+   if(!winner){
+    if(failCache.size>=maxCacheEntries)failCache.delete(failCache.keys().next().value)
+    failCache.set(key,Date.now()+failTtlMs)
+    return null
+   }
+   failCache.delete(key)
+   if((cfg?.quality||'auto')==='auto')lastQuality.set(row.source,winner.quality)
+   cache.delete(key)
+   if(cache.size>=maxCacheEntries)cache.delete(cache.keys().next().value)
+   cache.set(key,{url:winner.url,until:Date.now()+urlTtlMs})
+   return winner.url
+  })().finally(()=>{if(inflight.get(key)===work)inflight.delete(key)})
+  inflight.set(key,work)
+  return work
+ }
+ function warm(row){
+  if(!available()||!row)return
+  const key=cacheKey(row)
+  const hit=cache.get(key)
+  if((hit&&hit.until>Date.now())||inflight.has(key))return
+  const failedUntil=failCache.get(key)
+  if(failedUntil&&failedUntil>Date.now())return
+  void resolve(row).catch(()=>{})
+ }
+
+ function cacheStats(){
+  return {cache:cache.size,failCache:failCache.size}
+ }
+ return {available,reset,resolve,warm,cacheStats}
+}
