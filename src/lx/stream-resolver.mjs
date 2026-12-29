@@ -11,10 +11,14 @@ const failTtlMs=10*1000
 const hedgeDelayMs=350
 const preferHighGraceMs=250
 const maxCacheEntries=200
+// Each auto-quality lookup can race two of the eight LX execution slots.
+const maxWarmTracks=3
 
 // Cache state and request coalescing belong to one stream configuration.
 export function createStreamResolver({getConfig,getProfile,open,history}){
  const cache=new Map(),inflight=new Map(),failCache=new Map(),lastQuality=new Map()
+ // Reset invalidates results, but running workers still occupy their slots until they settle.
+ const warming=new Set()
  let epoch=0,lastScript='',scriptHash=''
 
  function currentHash(){
@@ -155,7 +159,7 @@ export function createStreamResolver({getConfig,getProfile,open,history}){
    if(options.details)options.details.reason=reason
   }
  }
- async function resolveUrl(row,{bypassCache=false,failedUrl},info){
+ async function resolveUrl(row,{bypassCache=false,failedUrl,prewarm=false},info){
   if(!row||!available())return null
   const cfg=getConfig()
   const scripts=enabledScripts(cfg,getProfile?.(),row.source)
@@ -172,14 +176,21 @@ export function createStreamResolver({getConfig,getProfile,open,history}){
    const failedUntil=failCache.get(key)
    if(failedUntil&&failedUntil>Date.now()){info.mode='fail-cache';return null}
   }
-  // Always coalesce concurrent callers (including stale-URL retries) onto one worker run.
-  if(inflight.has(key))return inflight.get(key)
   const gen=epoch
+  const active=inflight.get(key)
+  if(active){
+   if(prewarm||!warming.has(active))return active
+   const url=await active
+   if(url||gen!==epoch)return url
+   // A speculative miss must not block playback. Concurrent listeners share the retry.
+   return resolveUrl(row,{bypassCache,failedUrl},info)
+  }
   const work=(async()=>{
    // Domestic fast path for Kuwo (~50-120ms, zero QuickJS worker overhead).
    if(row.source==='kw'&&open===openPublic){
     const fast=await resolveKuwoDirect(row,cfg?.quality||'auto',open)
-    if(fast?.url&&gen===epoch){
+    if(gen!==epoch)return null
+    if(fast?.url){
      failCache.delete(key)
      if((cfg?.quality||'auto')==='auto')lastQuality.set(row.source,fast.quality)
      cache.delete(key)
@@ -207,6 +218,7 @@ export function createStreamResolver({getConfig,getProfile,open,history}){
    winner??=ogg
    if(gen!==epoch)return null
    if(!winner){
+    if(prewarm)return null
     if(failCache.size>=maxCacheEntries)failCache.delete(failCache.keys().next().value)
     failCache.set(key,Date.now()+failTtlMs)
     return null
@@ -217,18 +229,22 @@ export function createStreamResolver({getConfig,getProfile,open,history}){
    if(cache.size>=maxCacheEntries)cache.delete(cache.keys().next().value)
    cache.set(key,{url:winner.url,until:Date.now()+urlTtlMs})
    return winner.url
-  })().finally(()=>{if(inflight.get(key)===work)inflight.delete(key)})
+  })().finally(()=>{
+   warming.delete(work)
+   if(inflight.get(key)===work)inflight.delete(key)
+  })
+  if(prewarm)warming.add(work)
   inflight.set(key,work)
   return work
  }
  function warm(row){
-  if(!available()||!row)return
+  if(!available()||!row||warming.size>=maxWarmTracks)return
   const key=cacheKey(row)
   const hit=cache.get(key)
   if((hit&&hit.until>Date.now())||inflight.has(key))return
   const failedUntil=failCache.get(key)
   if(failedUntil&&failedUntil>Date.now())return
-  void resolve(row).catch(()=>{})
+  void resolve(row,{prewarm:true}).catch(()=>{})
  }
 
  function cacheStats(){

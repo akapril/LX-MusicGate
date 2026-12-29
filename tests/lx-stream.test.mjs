@@ -150,6 +150,77 @@ test('createLXStream caches URLs for seeking, follows redirects, retries stale 4
  assert.equal(r4.headers.get('location'),'https://cdn.example.com/fresh.mp3')
 })
 
+const warmRow=sourceId=>({source:'tx',sourceId,title:'Demo',artist:'Artist',duration:200,refs:{mid:sourceId}})
+const warmStream=open=>createLXStream({
+ enabled:true,open,getConfig:()=>({mode:'lx',script:demoScript,quality:'128k'}),
+ getProfile:()=>({sources:{tx:['128k']}})
+})
+const resolvedAudio=id=>mockResponse(200,{'content-type':'application/json'},JSON.stringify({url:'https://cdn.example.com/'+id+'.mp3'}))
+
+test('prewarming a burst leaves room for playback and shares the first three tracks',{timeout:8000},async()=>{
+ const started=Promise.withResolvers(),release=Promise.withResolvers(),calls=[]
+ const stream=warmStream(async address=>{
+  const id=new URL(address).searchParams.get('id')
+  calls.push(id)
+  if(id!=='play'){
+   if(calls.length===3)started.resolve()
+   await release.promise
+  }
+  return resolvedAudio(id)
+ })
+ const rows=Array.from({length:8},(_,i)=>warmRow(String(i)))
+ stream.warm(rows[0])
+ rows.forEach(stream.warm)
+ await started.promise
+ const joined=stream.resolve(rows[0])
+ let played
+ try{played=await stream.resolve(warmRow('play'))}finally{release.resolve()}
+ assert.equal(await joined,'https://cdn.example.com/0.mp3')
+ await Promise.all(rows.slice(1,3).map(row=>stream.resolve(row)))
+ assert.equal(played,'https://cdn.example.com/play.mp3')
+ assert.deepEqual(calls.sort(),['0','1','2','play'])
+ assert.deepEqual(stream.diagnostics().cache,{cache:4,failCache:0})
+})
+
+test('a failed prewarm lets waiting listeners retry once while normal failures stay cached',async()=>{
+ let calls=0
+ const stream=warmStream(async()=>{
+  if(++calls===2)return resolvedAudio('ok')
+  return mockResponse(404,{'content-type':'application/json'},'{}')
+ })
+ const row=warmRow('try')
+ stream.warm(row)
+ const played=await Promise.all([stream.resolve(row),stream.resolve(row)])
+ assert.deepEqual(played,['https://cdn.example.com/ok.mp3','https://cdn.example.com/ok.mp3'])
+ assert.equal(calls,2)
+ assert.equal(await stream.resolve(warmRow('missing')),null)
+ assert.equal(await stream.resolve(warmRow('missing')),null)
+ assert.equal(calls,3)
+ assert.deepEqual(stream.diagnostics().cache,{cache:1,failCache:1})
+})
+
+test('reset discards a pending prewarm without retrying it against the new settings',{timeout:8000},async()=>{
+ const started=Promise.withResolvers(),release=Promise.withResolvers()
+ let calls=0
+ const stream=warmStream(async()=>{
+  if(++calls===1){
+   started.resolve()
+   await release.promise
+   return resolvedAudio('old')
+  }
+  return resolvedAudio('new')
+ })
+ const row=warmRow('reset')
+ stream.warm(row)
+ await started.promise
+ const old=stream.resolve(row)
+ stream.reset()
+ try{assert.equal(await stream.resolve(row),'https://cdn.example.com/new.mp3')}finally{release.resolve()}
+ assert.equal(await old,null)
+ assert.equal(await stream.resolve(row),'https://cdn.example.com/new.mp3')
+ assert.equal(calls,2)
+})
+
 test('createLXExtras parses structured synced lyrics and serves validated covers',async()=>{
  const png=Buffer.from('89504e470d0a1a0a0000000d49484452','hex')
  const open=async url=>{
