@@ -123,6 +123,7 @@ function bindDashboard(api){
   if(data.unavailable)issue('users',data.unavailable+' 个账号的曲库暂时无法读取，统计已跳过')
   if(!scripts.enabled)issue('sources','尚未启用音源脚本，前往配置')
   if(scripts.deferred)issue('diagnostics',scripts.deferred+' 项音源解析已降级，查看诊断')
+  if(data.tasksUnavailable)issue('tasks','无法读取定时任务状态，请检查任务管理')
   if(data.taskErrors)issue('tasks',data.taskErrors+' 项任务异常，查看任务')
   if(!issues.childElementCount)issues.textContent='暂无待处理事项'
   status.textContent='更新于 '+new Date(data.updatedAt).toLocaleTimeString('zh-CN',{hour12:false})

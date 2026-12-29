@@ -189,6 +189,9 @@ test('an unreadable Node task file does not block other requests or overwrite a 
   const send=action=>panel.handle(new Request('https://example.org/api/sources',{method:'POST',
    headers:{'content-type':'application/json'},body:JSON.stringify({u:'lx',p:'fixture',action,id:'charts'})}))
   assert.equal((await send('read')).status,200)
+  const {dashboard}=await (await send('dashboard')).json()
+  assert.equal(dashboard.tasksUnavailable,true)
+  assert.equal(dashboard.users,1)
   assert.equal((await send('pauseTask')).status,503)
   await assert.rejects(panel.runMaintenance())
   assert.equal(readFileSync(file,'utf8'),data)

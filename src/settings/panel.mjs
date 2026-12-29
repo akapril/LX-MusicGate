@@ -369,7 +369,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   if(data.action==='dashboard'){
    const names=Object.keys(users)
    const {counts,hours}=nodeTotals(names,accountCollection)
-   counts.taskErrors+=await jobs.errors()
+   try{counts.taskErrors+=await jobs.errors()}catch{counts.tasksUnavailable=true}
    return send({ok:true,dashboard:dashboard('Node.js',names.length,counts,hours,scriptList(current,profile),poolStatus(),lxStream.diagnostics())})
   }
   if(userActions.includes(data.action)||data.action==='setDisplaySettings'){
