@@ -17,7 +17,7 @@ const id=result.searchResult3.song[0].id
 assert.equal((await data('getAlbum',{id:'a1'})).album.song[0].id,id)
 console.log('PASS auth JSON XML search album')
 const b=Buffer.from(await (await call('stream',{id})).arrayBuffer())
-assert(b.equals(readFileSync('sample.mp3')))
+assert(b.equals(readFileSync('assets/sample.mp3')))
 const ff=spawnSync('ffmpeg',['-v','error','-xerror','-i','pipe:0','-progress','pipe:1','-f','null','-'],{input:b})
 assert.equal(ff.status,0);console.log('PASS MP3',b.length,ff.stdout.toString().match(/out_time=([^\n]+)/g).at(-1))
 for(const [range,start,end] of [['4096-8191',4096,8192],['-300',b.length-300,b.length],['50000-',50000,b.length]]){

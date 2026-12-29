@@ -8,6 +8,21 @@
 - **音源**：洛雪自定义源脚本（`.js`）、本地/WebDAV 音乐库、授权适配接口、网易云公开歌单导入
 - **特性**：多用户数据隔离、搜索与点播、排行榜定时刷新、封面与同步歌词、SSRF 防护
 
+## 目录与入口
+
+| 路径 | 用途 |
+| --- | --- |
+| `src/server/` | Node HTTP 服务、Subsonic 路由 |
+| `src/cloud/` | Cloudflare Workers、D1 逻辑、云端配对入口与 WASM 运行时 |
+| `src/settings/` | 设置界面、面板接口与鉴权 |
+| `src/lx/` | LX 脚本运行、曲目解析、播放与转码 |
+| `src/providers/` | 音乐平台搜索、榜单、公开歌单及公版录音 |
+| `src/library/` | 收藏与歌单、本地曲库、WebDAV、授权曲库和导入 |
+| `src/shared/` | 平台定义、目录协议、诊断及字节范围等共用逻辑 |
+| `tests/`、`scripts/`、`assets/` | 自动化测试、维护脚本和测试音频 |
+
+根目录保留兼容入口和 `cloud-schema.sql`，现有 Wrangler 配置可继续使用。修改业务逻辑请进入 `src/`。Node 构建会将服务和独立的 LX 执行线程一起写入 `dist/`，部署时需保留两个文件。运行数据仍存放在项目根目录的 `data/`。
+
 ## 部署方式
 
 ### Docker

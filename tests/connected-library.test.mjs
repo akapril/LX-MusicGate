@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import {strict as assert} from 'node:assert'
 import {Readable} from 'node:stream'
-import {connectedLibrary} from '../connected-library.mjs'
+import {connectedLibrary} from '../src/library/connected-library.mjs'
 
 const root='https://music.example.org/Files/'
 const account={root,username:'unit',password:'test-only'}

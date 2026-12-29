@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {gzipSync} from 'node:zlib'
-import {parseLX,parseRows} from '../lx-import.mjs'
+import {parseLX,parseRows} from '../src/library/lx-import.mjs'
 const song={
   id:'wy_42',source:'wy',name:'一首歌',singer:'歌手',interval:'03:05',
   meta:{songId:42,albumName:'专辑',picUrl:'https://invalid.example/secret',toggleMusicInfo:{id:'other'}}

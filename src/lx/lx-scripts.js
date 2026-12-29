@@ -1,4 +1,4 @@
-import {validPlatform} from './lx-platforms.js'
+import {validPlatform} from '../shared/lx-platforms.js'
 // Shared by the private server and Worker. Only the active source is exposed to the legacy editor.
 export function scriptList(cfg,profile=cfg?.profile){
  if(Array.isArray(cfg?.scripts))return [...cfg.scripts].sort((a,b)=>a.priority-b.priority)

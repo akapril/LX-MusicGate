@@ -1,7 +1,7 @@
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto'
-import {indexCatalogue,validateCatalogue,probeTrack} from './authorized-service.mjs'
-import {span} from './service-transport.mjs'
-import {sourceIndex} from './lx-sources.mjs'
+import {indexCatalogue,validateCatalogue,probeTrack} from '../library/authorized-service.mjs'
+import {span} from '../library/service-transport.mjs'
+import {sourceIndex} from '../library/lx-sources.mjs'
 import {describeScript,selectScript,publicId} from './panel-library.mjs'
 
 const mime={mp3:'audio/mpeg',m4a:'audio/mp4',flac:'audio/flac',wav:'audio/wav',ogg:'audio/ogg',opus:'audio/ogg',aac:'audio/aac'}

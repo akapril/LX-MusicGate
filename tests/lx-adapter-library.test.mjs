@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Readable} from 'node:stream'
-import {connectedLibrary} from '../connected-library.mjs'
-import {createLXAdapter} from '../lx-adapter.mjs'
-import {authorizedService} from '../authorized-service.mjs'
+import {connectedLibrary} from '../src/library/connected-library.mjs'
+import {createLXAdapter} from '../src/lx/lx-adapter.mjs'
+import {authorizedService} from '../src/library/authorized-service.mjs'
 const item={title:'静音测试',artist:'测试',source:'kw',sourceId:'2468',duration:1}
 const account={root:'https://music.example.org/folder/',username:'example',password:'fixture-only'}
 const script=`lx.send('inited',{sources:{kw:{type:'music',actions:['musicUrl'],qualitys:['128k']}}})

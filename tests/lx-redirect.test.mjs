@@ -7,10 +7,10 @@ import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {tmpdir} from 'node:os'
 import {randomBytes} from 'node:crypto'
-import {collection} from '../collection.mjs'
-import {createPanel} from '../panel.mjs'
-import {sample} from '../panel-library.mjs'
-import {supportsAggregate,resolveAggregate} from '../lx-redirect.mjs'
+import {collection} from '../src/library/collection.mjs'
+import {createPanel} from '../src/settings/panel.mjs'
+import {sample} from '../src/lx/panel-library.mjs'
+import {supportsAggregate,resolveAggregate} from '../src/lx/lx-redirect.mjs'
 
 const url='https://upload.wikimedia.org/wikipedia/commons/e/e3/Auld_Lang_Syne.ogg'
 const [row]=sample({tracks:()=>[]})
@@ -121,7 +121,7 @@ test('aggregate redirect is separate, authenticated and reversible on real LX pl
 })
 
 test('signed mirrors need a matching media digest, size, and MIME before an LX redirect',async()=>{
- const {verifiedEdition}=await import('../lx-redirect.mjs')
+ const {verifiedEdition}=await import('../src/lx/lx-redirect.mjs')
  const digest='sha-256=:DSd96WnOApWZI+wy/ZSJemeRzxg/2VQZjV4CFm42+wQ=:'
  const ok={'content-length':'1943425','content-type':'audio/ogg','content-digest':digest}
  assert.equal(verifiedEdition(ok),true)

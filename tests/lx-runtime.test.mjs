@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {resolveLX,inspectLX,describeLX} from '../lx-runtime.mjs'
+import {resolveLX,inspectLX,describeLX} from '../src/lx/lx-runtime.mjs'
 
 const original='https://upload.wikimedia.org/wikipedia/commons/e/e3/Auld_Lang_Syne.ogg'
 const other='https://upload.wikimedia.org/wikipedia/commons/c/cd/MeekerBallGame.ogg'

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {settingsPage} from '../settings-page.js'
+import {settingsPage} from '../src/settings/settings-page.js'
 
 test('the LX source check and automatic playback matching are explained separately',()=>{
  const html=settingsPage('test')

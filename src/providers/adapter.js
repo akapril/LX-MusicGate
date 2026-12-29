@@ -1,4 +1,4 @@
-import {span} from './byte-range.js'
+import {span} from '../shared/byte-range.js'
 const ua={'User-Agent':'LX-MusicGate/1.0 (public domain audio playback)'}
 export function adapter(original){
  const report={source:'none',resolved:false,reason:'No bundled third-party LX source script'}

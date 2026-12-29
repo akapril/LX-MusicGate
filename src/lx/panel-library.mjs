@@ -1,6 +1,6 @@
-import {validPlatform} from './lx-platforms.js'
+import {validPlatform} from '../shared/lx-platforms.js'
 import {resolveLX,describeLX,scriptInfo} from './lx-runtime.mjs'
-import {directSource} from './direct-source.js'
+import {directSource} from '../providers/direct-source.js'
 const stanley="Frank C. Stanley"
 const tests=[
  {title:"Auld Lang Syne",artist:stanley,duration:140,source:'kw',sourceId:'325730424'},

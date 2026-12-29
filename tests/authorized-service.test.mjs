@@ -9,10 +9,10 @@ import {once} from 'node:events'
 import {get} from 'node:http'
 import {Readable} from 'node:stream'
 import {randomBytes} from 'node:crypto'
-import {collection} from '../collection.mjs'
-import {createPanel} from '../panel.mjs'
+import {collection} from '../src/library/collection.mjs'
+import {createPanel} from '../src/settings/panel.mjs'
 import {createService} from '../examples/authorized-service/server.mjs'
-import {validateCatalogue,authorizedService} from '../authorized-service.mjs'
+import {validateCatalogue,authorizedService} from '../src/library/authorized-service.mjs'
 
 // These assertions exercise the optional source labels in song titles.
 process.env.LX_TITLE_SUFFIX='1'

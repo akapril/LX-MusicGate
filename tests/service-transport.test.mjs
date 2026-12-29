@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {Readable} from 'node:stream'
 import dns from 'node:dns/promises'
 import https from 'node:https'
-import {serviceTransport} from '../service-transport.mjs'
+import {serviceTransport} from '../src/library/service-transport.mjs'
 
 const root='https://music.example.org/library/'
 const account={root,token:'only.for_mock-tests~+/=='}

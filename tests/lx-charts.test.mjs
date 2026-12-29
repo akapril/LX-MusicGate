@@ -2,8 +2,8 @@ import {loadWorker} from '../scripts/load-worker.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Readable} from 'node:stream'
-import {createLXCharts} from '../lx-charts.mjs'
-import {collection} from '../collection.mjs'
+import {createLXCharts} from '../src/providers/lx-charts.mjs'
+import {collection} from '../src/library/collection.mjs'
 
 const jsonRes=data=>Object.assign(Readable.from([Buffer.from(JSON.stringify(data))]),{statusCode:200,headers:{'content-type':'application/json'}})
 
@@ -179,7 +179,7 @@ test('NetEase charts skip search, preserve native order, isolate failures and fe
 })
 
 test('display settings default to sixteen charts and preserve explicit selections',async()=>{
- const {displaySettings,validDisplay,chartNames}=await import('../display-settings.js')
+ const {displaySettings,validDisplay,chartNames}=await import('../src/settings/display-settings.js')
  const ids=Object.keys(chartNames)
  const legacy=ids.slice(0,8)
  assert.equal(ids.length,16)
@@ -193,7 +193,7 @@ test('display settings default to sixteen charts and preserve explicit selection
 })
 
 test('scheduled cloud refresh stores all native charts without search and fills QQ page two',async t=>{
- const {default:worker}=await loadWorker('cloud-music-worker.js')
+ const {default:worker}=await loadWorker('src/cloud/cloud-music-worker.js')
  const saved=new Map()
  const DB={prepare:sql=>({first:async()=>sql.includes('pool_meta')?{profile:JSON.stringify({count:1,updatedAt:new Date().toISOString()})}:null,bind:(id,name,comment,source,cover,updated,tracks)=>({run:async()=>saved.set(id,JSON.parse(tracks))})})}
  const rows=Array.from({length:101},(_,i)=>({id:i+1,name:'歌'+i,artist:'甲',ar:[{name:'甲'}]}))

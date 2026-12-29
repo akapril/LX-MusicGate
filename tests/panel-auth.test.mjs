@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {access} from '../panel-auth.mjs'
+import {access} from '../src/settings/panel-auth.mjs'
 import {createHmac,randomBytes} from 'node:crypto'
 const opts={cloudOrigin:'https://settings.example.org',privateOrigin:'https://example.test',users:{lx:randomBytes(20).toString('hex'),guest:'guest-key'},key:randomBytes(32).toString('hex')}
 const verify=origin=>access(new Request(opts.privateOrigin+'/api/sources',{headers:{origin}}),opts)

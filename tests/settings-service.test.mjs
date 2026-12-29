@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {settingsPage} from '../settings-page.js'
+import {settingsPage} from '../src/settings/settings-page.js'
 
 test('service setup includes a copyable catalog and both streaming methods',()=>{
  const html=settingsPage('test')

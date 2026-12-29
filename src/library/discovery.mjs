@@ -1,6 +1,6 @@
 // Single-user Subsonic discovery and playback state. Only existing catalog ids
 // are stored. No third-party listening history, biographies or charts are used.
-import {publicSong} from './catalog.js'
+import {publicSong} from '../shared/catalog.js'
 
 const writes=new Set(['scrobble','setRating','savePlayQueue','savePlayQueueByIndex','createBookmark','deleteBookmark'])
 const actions=new Set([...writes,'getNowPlaying','getTopSongs','getSimilarSongs','getSimilarSongs2',

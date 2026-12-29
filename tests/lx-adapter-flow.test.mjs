@@ -6,9 +6,9 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {randomBytes} from 'node:crypto'
-import {collection} from '../collection.mjs'
-import {createPanel} from '../panel.mjs'
-import {validateCatalogue} from '../authorized-service.mjs'
+import {collection} from '../src/library/collection.mjs'
+import {createPanel} from '../src/settings/panel.mjs'
+import {validateCatalogue} from '../src/library/authorized-service.mjs'
 
 // These assertions exercise the optional source labels in song titles.
 process.env.LX_TITLE_SUFFIX='1'

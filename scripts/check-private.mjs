@@ -9,8 +9,8 @@ async function call(a,params={},headers={}){
  return fetch(base+'/rest/'+a+'.view?'+new URLSearchParams({v:'1.16.1',c:'lx-test',u:'lx',f:'json',s,t,...params}),{headers,redirect:'error',signal:AbortSignal.timeout(15000)})
 }
 async function data(a,p){return (await (await call(a,p)).json())['subsonic-response']}
-import {directTracks} from '../direct-source.js'
-import {library} from '../local-library.mjs'
+import {directTracks} from '../src/providers/direct-source.js'
+import {library} from '../src/library/local-library.mjs'
 const lib=library()
 await lib.refresh()
 const expected=lib.tracks()

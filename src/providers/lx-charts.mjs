@@ -2,9 +2,9 @@ import {neteaseRow,kugouRows,kugouUrl} from './chart-tracks.js'
 // Read-only public chart/ranking playlists for Subsonic/StreamMusic.
 // Uses anonymous public metadata endpoints with SSRF-safe transport and memory caching.
 import {createHash} from 'node:crypto'
-import {openPublic} from './lx-stream.mjs'
+import {openPublic} from '../lx/lx-stream.mjs'
 
-import {kugouCharts,neteaseCharts} from './display-settings.js'
+import {kugouCharts,neteaseCharts} from '../settings/display-settings.js'
 import {fetchNeteasePlaylist} from './netease-import.mjs'
 
 const ttlMs=30*60*1000

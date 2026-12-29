@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {realpath,mkdtemp,rm,writeFile,readFile,symlink,unlink,copyFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {library} from '../local-library.mjs'
+import {library} from '../src/library/local-library.mjs'
 
 test('local file indexing, refresh, symlink rejection, ranges and disappearance',async t=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'test-lx-'))
@@ -12,8 +12,8 @@ test('local file indexing, refresh, symlink rejection, ranges and disappearance'
  await lib.refresh()
  assert.equal(lib.tracks().length,0)
  const song=join(dir,'歌手 - 测试.MP3')
- const data=await readFile('sample.mp3')
- await copyFile('sample.mp3',song)
+ const data=await readFile('assets/sample.mp3')
+ await copyFile('assets/sample.mp3',song)
  await symlink(song,join(dir,'fake.mp3'))
  await writeFile(join(dir,'bad.flac'),'broken file')
  await lib.refresh()
@@ -30,7 +30,7 @@ test('local file indexing, refresh, symlink rejection, ranges and disappearance'
  const part=await lib.stream(req('bytes=10-34'),row.id)
  assert.deepEqual(Buffer.from(await part.arrayBuffer()),data.subarray(10,35))
  await unlink(song)
- await symlink(join(process.cwd(),'sample.mp3'),song)
+ await symlink(join(process.cwd(),'assets/sample.mp3'),song)
  assert.equal(await lib.stream(req(),row.id),null)
  await lib.refresh()
  assert.equal(lib.tracks().length,0)

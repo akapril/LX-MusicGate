@@ -1,4 +1,4 @@
-import {defaultHeaders,readNeteaseLyrics} from './netease-core.js'
+import {defaultHeaders,readNeteaseLyrics} from '../providers/netease-core.js'
 // Optional online cover art and lyrics lookup for search/playlist tracks.
 // Uses SSRF-safe public requests with bounded size, timeouts and memory cache.
 import {followPublic,openPublic} from './lx-stream.mjs'

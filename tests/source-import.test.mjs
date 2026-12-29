@@ -4,7 +4,7 @@ import dns from 'node:dns/promises'
 import https from 'node:https'
 import {EventEmitter} from 'node:events'
 import {Readable} from 'node:stream'
-import {importScript,openHttps} from '../source-import.mjs'
+import {importScript,openHttps} from '../src/lx/source-import.mjs'
 
 const host='source.example.org'
 const base='https://'+host+'/source.js'
@@ -199,7 +199,7 @@ test('manual media error handling cannot relax redirects for imports, indexes or
 })
 
 test('integrated WebDAV media path checks both hosts, pins DNS, strips credentials and rejects rebinding to private targets',async t=>{
- const {connectedLibrary}=await import('../connected-library.mjs')
+ const {connectedLibrary}=await import('../src/library/connected-library.mjs')
  const env=fake(t)
  const library='https://files.example.org/music/'
  const object='https://objects.example.org/file?signature=offline-only'

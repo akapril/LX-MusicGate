@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import {mkdtemp,rm,copyFile,realpath} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {collection} from '../collection.mjs'
-import {library} from '../local-library.mjs'
-import {parseRows} from '../lx-import.mjs'
-import {fileKey,sourceIndex} from '../lx-sources.mjs'
+import {collection} from '../src/library/collection.mjs'
+import {library} from '../src/library/local-library.mjs'
+import {parseRows} from '../src/library/lx-import.mjs'
+import {fileKey,sourceIndex} from '../src/library/lx-sources.mjs'
 // These assertions exercise the optional source labels in song titles.
 process.env.LX_TITLE_SUFFIX='1'
 
@@ -65,7 +65,7 @@ test('three platform records resolve only their own local files, play byte range
  assert(all().every(s=>s.title.includes('仅记录')))
  const names=['kg_'+hash,'kw_42','tx_0QqMID']
  for(let i=0;i<3;i++){
-   await copyFile('sample.mp3',join(dir,names[i]+'.mp3'))
+   await copyFile('assets/sample.mp3',join(dir,names[i]+'.mp3'))
    await lib.refresh()
    assert.equal(all().filter(x=>!x.title.includes('仅记录')).length,i+1)
  }

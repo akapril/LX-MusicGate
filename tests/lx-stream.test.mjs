@@ -7,10 +7,10 @@ import {mkdtempSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {pathToFileURL} from 'node:url'
-import {createLXPort,createLXStream,openPublic,parsePublicUrl} from '../lx-stream.mjs'
-import {createLXExtras} from '../lx-extras.mjs'
-import {createPanel} from '../panel.mjs'
-import {collection} from '../collection.mjs'
+import {createLXPort,createLXStream,openPublic,parsePublicUrl} from '../src/lx/lx-stream.mjs'
+import {createLXExtras} from '../src/lx/lx-extras.mjs'
+import {createPanel} from '../src/settings/panel.mjs'
+import {collection} from '../src/library/collection.mjs'
 
 const {default:worker,publicTrack,streamPublic}=await loadWorker()
 

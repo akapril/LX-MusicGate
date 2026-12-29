@@ -2,9 +2,9 @@ import {loadWorker} from '../scripts/load-worker.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash,randomBytes} from 'node:crypto'
-import {collection} from '../collection.mjs'
-import cloudEntry from '../cloud-entry.js'
-import {access} from '../panel-auth.mjs'
+import {collection} from '../src/library/collection.mjs'
+import cloudEntry from '../src/cloud/cloud-entry.js'
+import {access} from '../src/settings/panel-auth.mjs'
 
 const {default:worker}=await loadWorker()
 
@@ -90,7 +90,7 @@ test('mobile admin changes immediately affect Subsonic and display settings',asy
   if(process.env.PLAYWRIGHT_MODULE||e.code!=='ERR_MODULE_NOT_FOUND')throw e
   return t.skip('Provide a local Playwright installation')
  }
- const {createPanel}=await import('../panel.mjs')
+ const {createPanel}=await import('../src/settings/panel.mjs')
  const pass=randomBytes(12).toString('hex')
  const panel=createPanel({testing:true,pass,dataDir:new URL('./test-fixture/',import.meta.url)})
  const env={users:panel.users}

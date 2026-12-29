@@ -1,9 +1,10 @@
-import {inspectSourcesJs,decodeSources,validPlatform} from './lx-platforms.js'
-import {circuitSnapshot} from './diagnostics.js'
+import {inspectSourcesJs,decodeSources,validPlatform} from '../shared/lx-platforms.js'
+import {circuitSnapshot} from '../shared/diagnostics.js'
 // QuickJS WASM runtime for Cloudflare Workers (workerd).
 // Uses RELEASE_SYNC with a statically bundled .wasm module (no eval/new Function/worker_threads).
 import {newQuickJSWASMModule,RELEASE_SYNC,newVariant} from 'quickjs-emscripten'
-import wasmModule from './node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm'
+// Wrangler matches the literal .wasm extension to its CompiledWasm rule.
+import wasmModule from '../../node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm'
 
 let cachedModulePromise=null
 function getModule(){

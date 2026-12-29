@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import {loadWorker} from '../scripts/load-worker.mjs'
-import {collection} from '../collection.mjs'
-import {fetchPool,mergePool,poolDue,poolDay} from '../discovery-pool.js'
+import {collection} from '../src/library/collection.mjs'
+import {fetchPool,mergePool,poolDue,poolDay} from '../src/providers/discovery-pool.js'
 
 const track={id:'lx-'+'1'.repeat(32),source:'kg',sourceId:'1',title:'歌',artist:'甲',album:'专辑',duration:100,refs:{},coverUrl:null}
 test('pool prefers native IDs by source and caps distinct tracks',()=>{
@@ -63,7 +63,7 @@ test('D1 pool stays separate from scripts and playlists, Cron throttles for 24h'
   },
   batch(stmts){batches.push(stmts.length);return Promise.all(stmts.map(s=>s.run()))}
  }
- const worker=(await loadWorker('cloud-music-worker.js')).default,env={DB,MUSIC_PASS:'test'}
+ const worker=(await loadWorker('src/cloud/cloud-music-worker.js')).default,env={DB,MUSIC_PASS:'test'}
  const api=async(action,p='test')=>worker.fetch(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({action,u:'lx',p})}),env,{})
  t.mock.method(globalThis,'fetch',async url=>{
   if(url.includes('/rank/list')){calls++;return Response.json({data:{info:[{rankid:99}]}})}
@@ -98,7 +98,7 @@ test('D1 pool stays separate from scripts and playlists, Cron throttles for 24h'
 test('Node writes a private snapshot and keeps it after an offline refresh',async t=>{
  const {mkdtempSync,statSync,rmSync}=await import('node:fs')
  const {pathToFileURL}=await import('node:url')
- const {createPanel}=await import('../panel.mjs')
+ const {createPanel}=await import('../src/settings/panel.mjs')
  const dir=mkdtempSync('/tmp/lx-pool-test-')
  t.after(()=>rmSync(dir,{recursive:true,force:true}))
  const options={dataDir:pathToFileURL(dir+'/'),pass:'test',localLibrary:{tracks:()=>[]}}

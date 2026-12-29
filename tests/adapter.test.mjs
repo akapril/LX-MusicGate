@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {adapter} from '../adapter.js'
+import {adapter} from '../src/providers/adapter.js'
 
 test('fixed public recording checks the GET itself and supports seeking', async t=>{
  const origin='https://example.invalid/public.ogg'

@@ -1,4 +1,4 @@
-import {sourceRank,validPlatform} from './lx-platforms.js'
+import {sourceRank,validPlatform} from '../shared/lx-platforms.js'
 // Pure JS helper to merge duplicate recordings across music platforms in search results
 // while preserving alternate candidates for faster parallel playback fallback.
 

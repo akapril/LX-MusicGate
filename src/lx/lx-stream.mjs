@@ -1,5 +1,5 @@
-import {sourceRank as rank,validPlatform} from './lx-platforms.js'
-import {circuitSnapshot,createHistory,probeTrack,audioDetails,failure} from './diagnostics.js'
+import {sourceRank as rank,validPlatform} from '../shared/lx-platforms.js'
+import {circuitSnapshot,createHistory,probeTrack,audioDetails,failure} from '../shared/diagnostics.js'
 import {enabledScripts} from './lx-scripts.js'
 // Generic runtime bridge and SSRF-safe public HTTP/HTTPS proxy for user-saved
 // LX custom source scripts. Runs only in the authenticated private service.

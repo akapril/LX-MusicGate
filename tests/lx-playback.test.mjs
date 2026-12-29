@@ -7,9 +7,9 @@ import {mkdtempSync,readFileSync,statSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {tmpdir} from 'node:os'
-import {createPanel} from '../panel.mjs'
-import {collection} from '../collection.mjs'
-import {resolveAggregate} from '../lx-redirect.mjs'
+import {createPanel} from '../src/settings/panel.mjs'
+import {collection} from '../src/library/collection.mjs'
+import {resolveAggregate} from '../src/lx/lx-redirect.mjs'
 
 // These assertions exercise the optional source labels in song titles.
 process.env.LX_TITLE_SUFFIX='1'

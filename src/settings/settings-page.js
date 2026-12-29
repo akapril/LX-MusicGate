@@ -1,4 +1,4 @@
-import {platforms as platformNames} from './lx-platforms.js'
+import {platforms as platformNames} from '../shared/lx-platforms.js'
 import {chartNames} from './display-settings.js'
 
 export const poolCard=`<div class="card">

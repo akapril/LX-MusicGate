@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {settingsPage} from '../settings-page.js'
+import {settingsPage} from '../src/settings/settings-page.js'
 
 test('adapter uses the existing LX editor and has no independent credential or script fields',()=>{
  const html=settingsPage('test')

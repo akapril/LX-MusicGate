@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {catalog} from '../catalog.js'
+import {catalog} from '../src/shared/catalog.js'
 
 function song(id, artistId, artist, albumId, album, title, track, year) {
   return {id, artistId, artist, albumId, album, title, track, year, parent:albumId,

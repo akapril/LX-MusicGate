@@ -7,8 +7,8 @@ import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {collection} from '../collection.mjs'
-import {createPanel} from '../panel.mjs'
+import {collection} from '../src/library/collection.mjs'
+import {createPanel} from '../src/settings/panel.mjs'
 
 test('an arbitrary LX script resolves a search hit via WebDAV without a pre-existing local recording',async t=>{
  const root='https://dav.example.org/my-library/'

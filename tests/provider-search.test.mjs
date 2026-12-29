@@ -1,7 +1,7 @@
 import test from 'node:test'
-import {routeSearch} from '../search-routing.js'
+import {routeSearch} from '../src/providers/search-routing.js'
 import assert from 'node:assert/strict'
-import {createProviderSearch} from '../provider-search.mjs'
+import {createProviderSearch} from '../src/providers/provider-search.mjs'
 
 const kw={MUSICRID:'MUSIC_91',SONGNAME:'Auld&nbsp;Lang&nbsp;Syne',ARTIST:'Singer',DURATION:'142',ALBUM:'A &amp; B'}
 const tx={songmid:'002AaB',songid:17,strMediaMid:'mX',songname:'友谊地久天长',singer:[{name:'甲'},{name:'乙'}],interval:141,albumname:'专辑'}

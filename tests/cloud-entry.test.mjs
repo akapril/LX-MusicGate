@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash, createHmac} from 'node:crypto'
 import {Buffer} from 'node:buffer'
-import worker from '../cloud-entry.js'
+import worker from '../src/cloud/cloud-entry.js'
 
 const panel='https://lx-settings.example.org'
 const credential='lx:检查用例:4'

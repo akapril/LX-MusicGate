@@ -1,9 +1,10 @@
+import {resolve as resolvePath} from 'node:path'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import {build} from 'esbuild'
-import {readSource} from '../lx-scripts.js'
+import {readSource} from '../src/lx/lx-scripts.js'
 
 test('source import refuses redirects and enforces the byte limit without Content-Length',async()=>{
  await assert.rejects(readSource([],302))
@@ -29,7 +30,7 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
   batch:statements=>Promise.all(statements.map(s=>s.run()))
  }
  // Load the Worker with the same precompiled WASM binding as workerd.
- const bundle=await build({stdin:{contents:readFileSync('cloud-music-worker.js','utf8')+'\nexport {resolveWithFallback,handleApi,cloudSettingsHtml,describeWasmLX,searchProvider}',resolveDir:process.cwd()},
+ const bundle=await build({stdin:{contents:readFileSync('src/cloud/cloud-music-worker.js','utf8')+'\nexport {resolveWithFallback,handleApi,cloudSettingsHtml,describeWasmLX,searchProvider}',resolveDir:resolvePath('src/cloud')},
   define:{'import.meta.url':JSON.stringify(import.meta.url)},platform:'node',target:'node22',format:'esm',bundle:true,write:false,plugins:[{name:'wasm',setup(builder){
    builder.onLoad({filter:/\.wasm$/},({path})=>({contents:'export default new WebAssembly.Module(Buffer.from("'+readFileSync(path).toString('base64')+'","base64"))'}))
   }}]})
@@ -146,7 +147,7 @@ test('diagnostics on mobile and desktop render plain text and handle a failed tr
   if(process.env.PLAYWRIGHT_MODULE||error.code!=='ERR_MODULE_NOT_FOUND')throw error
   return t.skip('Provide a local Playwright installation for this browser test')
  }
- const {settingsPage}=await import('../settings-page.js')
+ const {settingsPage}=await import('../src/settings/settings-page.js')
  const browser=await chromium.launch({channel:'chrome',headless:true})
  t.after(()=>browser.close())
  const page=await browser.newPage()

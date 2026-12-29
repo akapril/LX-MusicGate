@@ -1,5 +1,5 @@
 // Public song metadata only. Neither credentials nor caller URLs are forwarded.
-import {parseRows} from './lx-import.mjs'
+import {parseRows} from '../library/lx-import.mjs'
 import {mergeSearchRows} from './merge-tracks.js'
 
 const endpoints={

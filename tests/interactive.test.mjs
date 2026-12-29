@@ -5,7 +5,7 @@ import {randomBytes} from 'node:crypto'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {collection} from '../collection.mjs'
+import {collection} from '../src/library/collection.mjs'
 // These assertions exercise the optional source labels in song titles.
 process.env.LX_TITLE_SUFFIX='1'
 

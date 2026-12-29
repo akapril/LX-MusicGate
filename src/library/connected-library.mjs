@@ -2,7 +2,7 @@
 // Authorization header, an arbitrary HTTP client or an unfiltered response.
 import {createHash} from 'node:crypto'
 import {Readable} from 'node:stream'
-import {openHttps,mediaRedirectTarget} from './source-import.mjs'
+import {openHttps,mediaRedirectTarget} from '../lx/source-import.mjs'
 
 const unsupported=()=>{throw Error('LIBRARY_UNAVAILABLE')}
 const audioTypes={mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',flac:'audio/flac',opus:'audio/ogg',ogg:'audio/ogg',wav:'audio/wav'}

@@ -1,7 +1,7 @@
-import {validPlatform} from './lx-platforms.js'
+import {validPlatform} from '../shared/lx-platforms.js'
 // Only use allowlisted identifiers and files already indexed in the private library.
 // No external script, platform cookie, custom URL or pathname is executed.
-export {platforms} from './lx-platforms.js'
+export {platforms} from '../shared/lx-platforms.js'
 const text=value=>typeof value==='string'?value.trim():
   Number.isSafeInteger(value)&&value>=0?String(value):''
 const simple=value=>/^[a-zA-Z0-9_-]{1,160}$/.test(text(value))?text(value):''

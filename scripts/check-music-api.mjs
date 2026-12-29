@@ -6,8 +6,8 @@ import {tmpdir} from 'node:os'
 import {randomBytes} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import assert from 'node:assert/strict'
-import {library} from '../local-library.mjs'
-import {collection} from '../collection.mjs'
+import {library} from '../src/library/local-library.mjs'
+import {collection} from '../src/library/collection.mjs'
 const {default:worker}=await loadWorker()
 const dir=await mkdtemp(join(await realpath(tmpdir()),'lx-music-api-'))
 const env={MUSIC_PASS:randomBytes(24).toString('hex'),localLibrary:library([dir]),collections:collection(':memory:',{recommendations:true})}

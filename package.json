@@ -7,10 +7,11 @@
     "wrangler": "^4.177.0"
   },
   "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "quickjs-emscripten": "0.32.0"
   },
   "scripts": {
-    "build": "esbuild private.mjs lx-runtime.mjs --bundle --platform=node --target=node22 --format=esm --loader:.mp3=binary --external:quickjs-emscripten --entry-names=[name] --out-extension:.js=.mjs --outdir=dist",
+    "build": "esbuild src/server/private.mjs src/lx/lx-runtime.mjs --bundle --platform=node --target=node22 --format=esm --loader:.mp3=binary --external:quickjs-emscripten --entry-names=[name] --out-extension:.js=.mjs --outdir=dist",
     "check:build": "npm run build && node scripts/check-build.mjs",
     "test": "node --test --test-concurrency=4 tests/*.test.mjs examples/authorized-service/*.test.mjs",
     "test:core": "node --test --test-concurrency=4 tests/panel.test.mjs tests/lx-stream.test.mjs tests/lx-charts.test.mjs tests/multi-user.test.mjs tests/netease-import.test.mjs tests/merge-tracks.test.mjs tests/provider-search.test.mjs tests/custom-stream.test.mjs tests/adapter.test.mjs tests/lx-runtime.test.mjs tests/cloud-entry.test.mjs tests/panel-auth.test.mjs tests/settings-scripts.test.mjs",

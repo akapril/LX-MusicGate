@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {canMergeTracks,mergeSearchRows} from '../merge-tracks.js'
+import {canMergeTracks,mergeSearchRows} from '../src/providers/merge-tracks.js'
 
 test('mergeSearchRows merges identical tracks across kw/tx/kg preferring kw and keeping alts',()=>{
  const rows=[

@@ -1,6 +1,6 @@
 // Anonymous NetEase Cloud Music public playlist reader & cross-platform matcher.
 // Never requests, accepts or stores NetEase cookies, passwords or tokens.
-import {openPublic} from './lx-stream.mjs'
+import {openPublic} from '../lx/lx-stream.mjs'
 
 import {defaultHeaders,readNeteasePlaylist} from './netease-core.js'
 export {matchNeteaseTracks} from './netease-core.js'

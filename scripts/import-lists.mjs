@@ -4,8 +4,8 @@ import {fileURLToPath} from 'node:url'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
 import {execFileSync} from 'node:child_process'
-import {parseLX,parseRows} from '../lx-import.mjs'
-import {collection} from '../collection.mjs'
+import {parseLX,parseRows} from '../src/library/lx-import.mjs'
+import {collection} from '../src/library/collection.mjs'
 process.umask(0o077)
 const appFile=join(homedir(),'Library/Application Support/lx-music-desktop/LxDatas/lx.data.db')
 function fromApp(){

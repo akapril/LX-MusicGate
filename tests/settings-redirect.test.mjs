@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {settingsPage} from '../settings-page.js'
+import {settingsPage} from '../src/settings/settings-page.js'
 
 test('the public recording switch identifies the independent 302 test track',()=>{
  const html=settingsPage('test')

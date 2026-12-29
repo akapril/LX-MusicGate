@@ -1,10 +1,10 @@
-import {validPlatform} from './lx-platforms.js'
+import {validPlatform} from '../shared/lx-platforms.js'
 import {discovery,daily} from './discovery.mjs'
 import {stations} from './stations.mjs'
 import {platforms,sourceIndex} from './lx-sources.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
-import { catalog, publicSong } from './catalog.js'
+import { catalog, publicSong } from '../shared/catalog.js'
 
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32)

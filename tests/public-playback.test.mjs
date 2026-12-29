@@ -1,7 +1,7 @@
 import test from 'node:test'
 import {strict as assert} from 'node:assert'
 import {createHash} from 'node:crypto'
-import {cachedRecording,relayRecording} from '../public-playback.js'
+import {cachedRecording,relayRecording} from '../src/providers/public-playback.js'
 const raw=Buffer.from('OggS:0123456789')
 const file={size:raw.length,sha1:createHash('sha1').update(raw).digest('hex')}
 const req=new Request('http://localhost/')

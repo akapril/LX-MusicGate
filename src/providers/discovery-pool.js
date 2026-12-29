@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto'
 import {kugouRows,kugouUrl,neteaseRow} from './chart-tracks.js'
 import {defaultHeaders,readNeteasePlaylist} from './netease-core.js'
-import {kugouCharts,neteaseCharts} from './display-settings.js'
+import {kugouCharts,neteaseCharts} from '../settings/display-settings.js'
 
 export const poolDay=86400000
 export const poolDue=({updatedAt},now=Date.now())=>!(Date.parse(updatedAt)>now-poolDay)

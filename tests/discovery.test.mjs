@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
-import {discovery,daily} from '../discovery.mjs'
+import {discovery,daily} from '../src/library/discovery.mjs'
 
 const song=(id,title,artistId,albumId,genre,year)=>Object.freeze({
  id,title,artistId,artist:'乐队 '+artistId,albumId,album:'专辑 '+albumId,

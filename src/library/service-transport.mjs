@@ -1,6 +1,6 @@
-import {span} from './byte-range.js'
-export {span} from './byte-range.js'
-import {openHttps} from './source-import.mjs'
+import {span} from '../shared/byte-range.js'
+export {span} from '../shared/byte-range.js'
+import {openHttps} from '../lx/source-import.mjs'
 
 const maxBytes=4*1024*1024
 const types={
