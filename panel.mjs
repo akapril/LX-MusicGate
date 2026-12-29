@@ -1,3 +1,4 @@
+import {validPlatform,platforms} from './lx-platforms.js'
 import {fetchPool,mergePool} from './discovery-pool.js'
 import {displaySettings,validDisplay} from './display-settings.js'
 import {readFileSync,renameSync,writeFileSync,rmSync} from 'node:fs'
@@ -28,7 +29,7 @@ const defaults={providers:['kw','tx','kg'],mode:'library',script:''}
 const defaultPrivateOrigin=(process.env.PRIVATE_ORIGIN||'').replace(/\/+$/,'')
 function config(raw){
  if(!raw||!['library','public','lx'].includes(raw.mode)||!Array.isArray(raw.providers)||
-    raw.providers.length>3||!raw.providers.every(p=>defaults.providers.includes(p))||
+    raw.providers.length>16||!raw.providers.every(validPlatform)||
     typeof raw.script!=='string'||Buffer.byteLength(raw.script)>262144||raw.script.includes('\0'))return null
  if(raw.quality!=null&&!['auto','128k','320k','flac','flac24bit'].includes(raw.quality))return null
  return {mode:raw.mode,providers:[...new Set(raw.providers)],script:raw.script,...(raw.quality?{quality:raw.quality}:{})}
@@ -224,7 +225,8 @@ export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,co
   return {config,profile,scripts:metadata(scriptList(current,profile)),...playbackState()}
  }
  const search=provider=>(query,sources)=>{
-  const selected=sources.filter(s=>current.providers.includes(s))
+  const standard=sources.length===3&&defaults.providers.every(s=>sources.includes(s))
+  const selected=standard?current.providers.slice():sources.filter(s=>current.providers.includes(s))
   if(!matching())return provider(query,selected)
   const gen=revision
   const combine=rows=>gen===revision?knownResults(query,selected,Array.isArray(rows)?rows:[]):[]
@@ -412,8 +414,7 @@ export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,co
   if(next.mode==='lx'){
    try{nextProfile=await describeScript(next.script)}
    catch{return fail('脚本初始化失败。请检查平台声明和 musicUrl 处理函数，原设置未变。')}
-   const labels={kw:'酷我',tx:'QQ 音乐',kg:'酷狗'}
-   const names=Object.keys(nextProfile.sources).map(k=>labels[k]).join('、')
+   const names=Object.keys(nextProfile.sources).map(k=>platforms[k]||k).join('、')
    if(data.action==='test')return send({ok:true,profile:nextProfile,message:'脚本初始化成功，支持'+names+'。实际音频在点播时验证。'})
   }
   const [row,localId]=sample(localLibrary)
@@ -480,7 +481,7 @@ export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,co
   const cleaned=String(artist).replace(/[（(][^()（）]{0,48}[)）]/gu,' ').trim()||String(artist).trim()
   if(!cleaned)return []
   try{
-   const rows=await fallbackSearch(cleaned,['kw','tx','kg'])
+   const rows=await fallbackSearch(cleaned,current.providers)
    if(!Array.isArray(rows)||!rows.length)return []
    const normalized=rows.slice(0,30)
    collections?.registerTracks?.(normalized)

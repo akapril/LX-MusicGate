@@ -1,3 +1,4 @@
+import {inspectSourcesJs,decodeSources,validPlatform} from './lx-platforms.js'
 // This module is also the entry point of a disposable execution thread.
 // QuickJS receives no Node bindings, module loader, files or HTTP client.
 import {isMainThread,parentPort,workerData,Worker} from 'node:worker_threads'
@@ -8,7 +9,6 @@ const approved=new Map([
  ['https://upload.wikimedia.org/wikipedia/commons/c/cd/MeekerBallGame.ogg','live']
 ])
 const reject=()=>{throw Error('LX_REJECTED')}
-const platforms=['kw','tx','kg']
 const qualities=['128k','320k','flac','flac24bit']
 export function scriptInfo(script){
  const head=script.slice(0,4096).match(/^\s*\/\*[\s\S]*?\*\//)?.[0].slice(0,-2)||''
@@ -16,7 +16,7 @@ export function scriptInfo(script){
  const tag=key=>lines.find(line=>line.startsWith('@'+key+' '))?.slice(key.length+2).trim().replace(/[\x00-\x1f\x7f]/g,'').slice(0,256)||''
  return {name:tag('name'),version:tag('version'),author:tag('author'),description:tag('description'),homepage:tag('homepage')}
 }
-const metadata=['songmid','songId','strMediaMid','id','rid','hash','albumId','albumMid','albumAudioId','albumName','interval','duration','singer','name','localId']
+const metadata=['wyId','copyrightId','contentId','songmid','songId','strMediaMid','id','rid','hash','albumId','albumMid','albumAudioId','albumName','interval','duration','singer','name','localId']
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const own=(v,key)=>v==null?undefined:Object.getOwnPropertyDescriptor(v,key)?.value
 function fields(obj,keys){
@@ -68,23 +68,7 @@ const bootstrap=`
   const descriptor=obj==null?undefined:describe(obj,key)
   return descriptor&&has(descriptor,'value')?descriptor.value:undefined
  }
- function declares(sources,platform){
-  const declaration=own(sources,platform)
-  const actions=own(declaration,'actions')
-  if(!isArray(actions)||actions.length>128)return 0
-  let supported=false
-  for(let i=0;i<actions.length;i++)if(own(actions,i)==='musicUrl')supported=true
-  if(!supported)return 0
-  const values=own(declaration,'qualitys')
-  if(values===undefined)return 1
-  if(!isArray(values)||values.length>128)return 0
-  let mask=0
-  for(let i=0;i<values.length;i++){
-   const value=own(values,i)
-   for(let j=0;j<4;j++)if(value===qualities[j])mask|=1<<j
-  }
-  return mask
- }
+ ${inspectSourcesJs}
  const timers=Object.create(null),queue=Object.create(null),GuestError=Error
  let handler,started=false,blocked=false,answer,serial=0,clock=0,issued=0,completed=0
  const deny=()=>{blocked=true;throw null}
@@ -110,9 +94,7 @@ const bootstrap=`
    if(inspecting){
     const sources=own(value,'sources')
     if(answer!==undefined)deny()
-    const mask=declares(sources,'kw')|(declares(sources,'tx')<<4)|(declares(sources,'kg')<<8)
-    if(!mask)deny()
-    answer=encode(mask)
+    answer=inspectSources(sources)
    }
   },
   request(url,options,callback){
@@ -359,7 +341,7 @@ export async function resolveLX(script,options){
   const request=own(options,'request'),approveUrl=own(options,'approveUrl')
   if((request!==undefined&&typeof request!=='function')||(approveUrl!==undefined&&typeof approveUrl!=='function'))reject()
   if(!Number.isInteger(maxRequests)||maxRequests<1||maxRequests>32)reject()
-  if(typeof source!=='string'||!/^[A-Za-z0-9_-]{1,32}$/.test(source)||!record(musicInfo)||!qualities.includes(quality))reject()
+  if(!validPlatform(source)||!record(musicInfo)||!qualities.includes(quality))reject()
   const event={source,action:'musicUrl',info:{type:quality,musicInfo:track(source,musicInfo)}}
   const input=JSON.stringify({event,canRequest:!!request,maxRequests})
   if(Buffer.byteLength(input)>16384)reject()
@@ -370,14 +352,7 @@ export async function resolveLX(script,options){
 }
 
 export async function describeLX(script){
- const mask=await execute(script,'null')
- if(!Number.isInteger(mask)||mask<1||mask>4095)reject()
- const result={}
- for(const [i,source] of platforms.entries()){
-  const supported=qualities.filter((_,j)=>mask&(1<<(4*i+j)))
-  if(supported.length)result[source]=supported
- }
- return result
+ return decodeSources(await execute(script,'null'),qualities)
 }
 
 export async function inspectLX(script){

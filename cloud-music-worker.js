@@ -1,3 +1,4 @@
+import {platforms} from './lx-platforms.js'
 import {fetchPool,poolActions,poolDue} from './discovery-pool.js'
 import {neteaseRow,kugouRows,kugouUrl} from './chart-tracks.js'
 import {defaultHeaders,readNeteasePlaylist,readNeteaseLyrics} from './netease-core.js'
@@ -14,7 +15,9 @@ import {catalog,publicSong} from './catalog.js'
 import {mergeSearchRows} from './merge-tracks.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
 
-const platforms={kw:'酷我',tx:'QQ音乐',kg:'酷狗',wy:'网易云'}
+import {createProviderSearch} from './provider-search.mjs'
+import {searchPrefix} from './search-routing.js'
+const extraSearch=createProviderSearch({fetchImpl:(...args)=>fetch(...args)})
 const privateHeaders={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}
 const shaHex=async value=>createHash('sha256').update(value).digest('hex')
 const md5Hex=value=>createHash('md5').update(value).digest('hex')
@@ -84,6 +87,10 @@ const decodeHtml=s=>String(s||'').replace(/\\(?:&|u0026)/gi,'&').replace(/<\/?em
 
 const searchCache=new Map()
 async function searchProvider(source,q){
+ if(source==='wy'||source==='mg'){
+  const rows=await extraSearch(q,[source])
+  return rows.map(row=>({...row,id:'lx-'+digest32([source,row.sourceId]),coverUrl:null}))
+ }
  const key=source+':'+q
  const hit=searchCache.get(key)
  if(hit&&hit.until>Date.now())return hit.rows
@@ -93,6 +100,7 @@ async function searchProvider(source,q){
   kg:'https://songsearch.kugou.com/song_search_v2?platform=WebFilter&pagesize=20&page=1&keyword='+encodeURIComponent(q)
  }
  try{
+  if(!Object.hasOwn(urls,source))return []
   const res=await fetch(urls[source],{headers:{'User-Agent':'Mozilla/5.0'},signal:AbortSignal.timeout(source==='tx'?900:source==='kg'?1500:2200)})
   if(!res.ok)return []
   const text=await res.text()
@@ -320,7 +328,7 @@ async function rememberTracks(rows,db){
 }
 
 function formatSong(row,added,cloudTitleSuffix){
- const label=[platforms[row.source],'LX 点播'].filter(Boolean).join(' · ')
+ const label=[platforms[row.source]||row.source,'LX 点播'].filter(Boolean).join(' · ')
  const title=cloudTitleSuffix&&label?row.title+' 〔'+label+'〕':row.title
  const artistId='lxr-'+digest32(row.artist),albumId='lxa-'+digest32([row.artist,row.album||''])
  return {
@@ -1107,10 +1115,8 @@ export default {
   if(['search','search2','search3'].includes(action)){
    let q=(action==='search'?get('any'):get('query')).normalize('NFKC').trim().replace(/^[*"“《]+|[*"”》]+$/gu,'').trim()
    q=q.replace(/^可播放(?:\s+|:\s*)/u,'').trim()
-   const m=/^(酷我音乐|QQ音乐|酷狗音乐|酷我|QQ|酷狗|本地)(?:\s+|:\s*)(.+)$/iu.exec(q)
-   const map={酷我:'kw',酷我音乐:'kw',qq:'tx',qq音乐:'tx',酷狗:'kg',酷狗音乐:'kg',本地:'local'}
-   const sel=m&&map[m[1].toLowerCase()]
-   if(sel)q=m[2].trim()
+   const {selected:sel,term}=searchPrefix(q)
+   q=term
    let remote=[]
    if(q&&sel!=='local'){
     remote=await searchAll(q,sel?[sel]:['kw','tx','kg'])

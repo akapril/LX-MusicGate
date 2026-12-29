@@ -1,3 +1,4 @@
+import {inspectSourcesJs,decodeSources,validPlatform} from './lx-platforms.js'
 import {circuitSnapshot} from './diagnostics.js'
 // QuickJS WASM runtime for Cloudflare Workers (workerd).
 // Uses RELEASE_SYNC with a statically bundled .wasm module (no eval/new Function/worker_threads).
@@ -14,7 +15,6 @@ function getModule(){
 }
 
 const qualities=['128k','320k','flac','flac24bit']
-const platforms=['kw','tx','kg','wy']
 const blockedHost=/^(?:localhost|.*\.local|.*\.internal|0\.\d+\.\d+\.\d+|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|\[::1\])$/i
 
 export function isSafePublicHttpUrl(value){
@@ -43,23 +43,9 @@ const bootstrap=`
  const data=parse(input),inspecting=data===null,event=data?.event,maxRequests=data?.maxRequests||24
  const qualities=${JSON.stringify(qualities)}
  const has=Object.hasOwn,isArray=Array.isArray
- const own=(obj,key)=>{const d=obj==null?undefined:Object.getOwnPropertyDescriptor(obj,key);return d&&has(d,'value')?d.value:undefined}
- function declares(sources,platform){
-  const decl=own(sources,platform),actions=own(decl,'actions')
-  if(!isArray(actions)||actions.length>128)return 0
-  let ok=false
-  for(let i=0;i<actions.length;i++)if(own(actions,i)==='musicUrl')ok=true
-  if(!ok)return 0
-  const vals=own(decl,'qualitys')
-  if(vals===undefined)return 1
-  if(!isArray(vals)||vals.length>128)return 0
-  let mask=0
-  for(let i=0;i<vals.length;i++){
-   const v=own(vals,i)
-   for(let j=0;j<4;j++)if(v===qualities[j])mask|=1<<j
-  }
-  return mask
- }
+ const describe=Object.getOwnPropertyDescriptor
+ const own=(obj,key)=>{const d=obj==null?undefined:describe(obj,key);return d&&has(d,'value')?d.value:undefined}
+ ${inspectSourcesJs}
  const timers=Object.create(null),queue=Object.create(null),GuestError=Error
  let handler,started=false,blocked=false,answer,serial=0,clock=0,issued=0,completed=0
  const deny=()=>{blocked=true;throw null}
@@ -85,9 +71,7 @@ const bootstrap=`
    if(inspecting){
     const sources=own(value,'sources')
     if(answer!==undefined)deny()
-    const mask=declares(sources,'kw')|(declares(sources,'tx')<<4)|(declares(sources,'kg')<<8)|(declares(sources,'wy')<<12)
-    if(!mask)deny()
-    answer=encode(mask)
+    answer=inspectSources(sources)
    }
   },
   request(url,options,callback){
@@ -263,7 +247,8 @@ function buildMusicInfo(row){
  const refs=row.refs||{}
  const meta={
   songId:row.sourceId,albumName:row.album||'',albumId:refs.albumId,
-  ...(refs.rid?{rid:refs.rid}:{}),...(refs.mid?{songmid:refs.mid}:{}),
+  ...(refs.wyId?{wyId:refs.wyId}:{}),...(refs.copyrightId?{copyrightId:refs.copyrightId}:{}),
+  ...(refs.contentId?{contentId:refs.contentId}:{}),...(refs.rid?{rid:refs.rid}:{}),...(refs.mid?{songmid:refs.mid}:{}),
   ...(refs.numericId?{id:refs.numericId}:{}),...(refs.mediaMid?{strMediaMid:refs.mediaMid}:{}),
   ...(refs.hash?{hash:refs.hash}:{}),...(refs.albumAudioId?{albumAudioId:refs.albumAudioId}:{})
  }
@@ -299,13 +284,7 @@ export async function describeWasmLX(script){
     if(ctx.typeof(out)!=='string')continue
     text=ctx.getString(out)
    }finally{out.dispose()}
-   const mask=JSON.parse(text)
-   if(!Number.isInteger(mask)||mask<1||mask>65535)throw Error('INVALID_MASK')
-   const sources={}
-   for(const [idx,source] of platforms.entries()){
-    const q=qualities.filter((_,j)=>mask&(1<<(4*idx+j)))
-    if(q.length)sources[source]=q
-   }
+   const sources=decodeSources(JSON.parse(text),qualities)
    const info=scriptInfo(script)
    return {name:info.name||'自定义 LX',version:info.version,sources}
   }
@@ -316,7 +295,7 @@ export async function describeWasmLX(script){
 }
 
 export async function resolveWasmLX(script,row,{quality='128k',fetchImpl=fetch,maxRequests=24,onTrace=null,timeoutMs=2500}={}){
- if(typeof script!=='string'||!script.trim()||!row?.source||!row?.sourceId)return null
+ if(typeof script!=='string'||!script.trim()||!validPlatform(row?.source)||!row?.sourceId)return null
  const QuickJS=await getModule()
  const rt=QuickJS.newRuntime()
  let ctx,init,arg,step,reply

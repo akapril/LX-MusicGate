@@ -1,3 +1,4 @@
+import {validPlatform} from './lx-platforms.js'
 import {discovery,daily} from './discovery.mjs'
 import {stations} from './stations.mjs'
 import {platforms,sourceIndex} from './lx-sources.mjs'
@@ -5,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import { catalog, publicSong } from './catalog.js'
 
-const chartPlatforms={...platforms,wy:'网易云'}
+
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32)
 const clean = text => String(text??'').replace(/[\x00-\x1f\x7f]/g,' ').trim()
 const now = () => new Date().toISOString()
@@ -34,7 +35,7 @@ function readTrack(row){
 function lxSong(row,index,viaScript=false,suffix=showTitleSuffix()){
   const local=index(row)
   const linked=viaScript?viaScript(row,local):local
-  const source=chartPlatforms[row.source]
+  const source=platforms[row.source]||row.source
   const kind=linked?.id?.startsWith('svc-')?'授权曲库':linked?.pending?'LX 点播':linked?.id?.startsWith('live')?'在线公版':'本地'
   const label=[source,linked?kind:'仅记录'].filter(Boolean).join(' · ')
   const title=suffix&&label?row.title+' 〔'+label+'〕':row.title
@@ -138,7 +139,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   function registerTracks(rows){
     if(!Array.isArray(rows))return
     for(const t of rows){
-      if(!Object.hasOwn(chartPlatforms,t?.source)||!t.sourceId||!t.title)continue
+      if(!validPlatform(t?.source)||!t.sourceId||!t.title)continue
       const id=t.id||trackId(t)
       const row={...t,id}
       transient.delete(id)
@@ -160,7 +161,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       const selected=new Map()
       if(scope){
         for(const t of scope.rows){
-          if(!Object.hasOwn(platforms,t.source)||!t.sourceId||!t.title)continue
+          if(!validPlatform(t.source)||!t.sourceId||!t.title)continue
           const id=trackId(t)
           const row={...t,id}
           selected.set(id,row)
@@ -188,7 +189,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
         for(const chart of charts){
           const stamp=chart.updated||now()
           for(const t of chart.tracks||[]){
-            if(!Object.hasOwn(chartPlatforms,t?.source)||!t.sourceId||!t.title)continue
+            if(!validPlatform(t?.source)||!t.sourceId||!t.title)continue
             const id=t.id||trackId(t)
             const row={...t,id,added:t.added||stamp}
             if(includeAll||(action==='getPlaylist'&&currentListId===chart.id)){
@@ -373,7 +374,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       album:row.album,duration:row.duration,refs:row.refs}
   }
   // Exclude transient searches and include only platform records that the user saved.
-  const adapterRows=db.prepare(query+" WHERE t.source IN ('kw','kg','tx') ORDER BY t.rowid LIMIT 5001")
+  const adapterRows=db.prepare(query+" WHERE length(t.source) BETWEEN 1 AND 16 AND t.source NOT GLOB '*[^a-z0-9_-]*' AND t.source NOT IN ('__proto__','constructor','prototype') ORDER BY t.rowid LIMIT 5001")
   function coverFor(id,local){
     if(!id)return null
     if(id.startsWith('lx-'))return identify(id)

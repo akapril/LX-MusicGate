@@ -1,3 +1,4 @@
+import {sourceRank as rank,validPlatform} from './lx-platforms.js'
 import {circuitSnapshot,createHistory,probeTrack,audioDetails,failure} from './diagnostics.js'
 import {enabledScripts} from './lx-scripts.js'
 // Generic runtime bridge and SSRF-safe public HTTP/HTTPS proxy for user-saved
@@ -452,9 +453,8 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
  }
  async function findFallbackRows(row){
   const preMerged=Array.isArray(row?.alts)&&row.alts.length?row.alts:(Array.isArray(row?.refs?._alts)?row.refs._alts:[])
-  const rank={kw:0,tx:1,kg:2}
   if(preMerged.length){
-   const items=preMerged.filter(x=>x?.source&&x?.sourceId&&x.source!==row.source)
+   const items=preMerged.filter(x=>validPlatform(x?.source)&&x?.sourceId&&x.source!==row.source)
    if(items.length){
     items.sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9))
     return items.slice(0,2)
@@ -462,11 +462,14 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   }
   if(!fallbackSearch||!row?.title)return []
   try{
-   const others=['kw','tx','kg'].filter(s=>s!==row.source)
+   const cfg=getConfig?.()
+   const declared=enabledScripts(cfg,getProfile?.()).flatMap(s=>Object.keys(s.profile?.sources||{}))
+   const pool=cfg?.providers||[...new Set(['kw','tx','kg',...declared])]
+   const others=pool.filter(s=>validPlatform(s)&&s!==row.source)
    const q=(stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist||'')
    const list=await fallbackSearch(q.trim(),others)
    if(!Array.isArray(list))return []
-   const matches=list.filter(item=>sameSong(row,item))
+   const matches=list.filter(item=>validPlatform(item?.source)&&sameSong(row,item))
    // Prefer kw first because it resolves fastest and most reliably.
    matches.sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9))
    return matches.slice(0,2)
@@ -867,7 +870,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   if(!enabled||!available()||!row)return null
   // For slower/flakier non-kw platforms, hedge with an exact cross-platform kw
   // match after 1.8s so playback starts fast instead of waiting on a 9.5s timeout.
-  const skipPrimary=row.source==='wy'||!enabledScripts(getConfig(),getProfile?.(),row.source).length
+  const skipPrimary=!enabledScripts(getConfig(),getProfile?.(),row.source).length
   const hedgeFallback=!skipPrimary&&row.source!=='kw'&&!!fallbackSearch
   if(!hedgeFallback){
    let deferredOgg=null

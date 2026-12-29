@@ -1,3 +1,4 @@
+import {sourceRank,validPlatform} from './lx-platforms.js'
 // Pure JS helper to merge duplicate recordings across music platforms in search results
 // while preserving alternate candidates for faster parallel playback fallback.
 
@@ -5,7 +6,7 @@ const norm=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/\s+/gu,'')
 const stripParens=s=>String(s||'').replace(/[（(][^()（）]{0,48}[)）]/gu,' ').replace(/\s+/gu,' ').trim()
 const normText=s=>norm(s).replace(/[()（）【】\[\]·・\-_,.，。!！?？'"“”‘’]/gu,'')
 const versionTags=/(?:live|dj|remix|伴奏|纯音乐|翻唱|cover|3d|环绕|现场|演唱会|ktv|instrumental|acoustic|demo|sped|slowed|电音|降调|升调|钢琴版|吉他版|笛子版|合唱版|对唱版|男女对唱)/i
-const sourceRank={kw:0,tx:1,kg:2}
+
 
 function versionSignature(title){
  const m=String(title||'').toLowerCase().match(new RegExp(versionTags.source,'gi'))
@@ -42,10 +43,10 @@ function compactAlt(row){
 // Groups identical recordings across platforms into one entry (preferring kw as primary)
 // while keeping the original relative position of each group's first match.
 export function mergeSearchRows(rows){
- if(!Array.isArray(rows)||rows.length<=1)return Array.isArray(rows)?rows:[]
+ if(!Array.isArray(rows))return []
  const groups=[]
  for(const row of rows){
-  if(!row?.source||!row?.sourceId)continue
+  if(!validPlatform(row?.source)||!row?.sourceId)continue
   let matched=null
   for(const g of groups){
    if(g.some(x=>canMergeTracks(x,row))){matched=g;break}

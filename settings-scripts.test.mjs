@@ -29,11 +29,21 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
   batch:statements=>Promise.all(statements.map(s=>s.run()))
  }
  // Load the Worker with the same precompiled WASM binding as workerd.
- const bundle=await build({stdin:{contents:readFileSync('cloud-music-worker.js','utf8')+'\nexport {resolveWithFallback,handleApi,cloudSettingsHtml}',resolveDir:process.cwd()},
+ const bundle=await build({stdin:{contents:readFileSync('cloud-music-worker.js','utf8')+'\nexport {resolveWithFallback,handleApi,cloudSettingsHtml,describeWasmLX,searchProvider}',resolveDir:process.cwd()},
   define:{'import.meta.url':JSON.stringify(import.meta.url)},platform:'node',format:'esm',bundle:true,write:false,plugins:[{name:'wasm',setup(builder){
    builder.onLoad({filter:/\.wasm$/},({path})=>({contents:'export default new WebAssembly.Module(Buffer.from("'+readFileSync(path).toString('base64')+'","base64"))'}))
   }}]})
- const {default:worker,resolveWithFallback,handleApi,cloudSettingsHtml}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+ const {default:worker,resolveWithFallback,handleApi,cloudSettingsHtml,describeWasmLX,searchProvider}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+ const profile=await describeWasmLX(`lx.on('request',()=>{});const a={actions:['musicUrl'],qualitys:['flac','invalid']};
+ lx.send('inited',{sources:{wy:a,mg:a,custom_src:a,['__proto__']:a,constructor:a,prototype:a}})`)
+ assert.deepEqual(profile.sources,{wy:['flac'],mg:['flac'],custom_src:['flac']})
+ const originalFetch=globalThis.fetch
+ try{
+  globalThis.fetch=async()=>Response.json({result:{songs:[{id:45,name:'测试',artists:[{name:'甲'}],duration:90000}]},
+   songResultData:{result:[{copyrightId:'M1',contentId:'C2',name:'测试',singers:[{name:'乙'}]}]}})
+  assert.deepEqual((await searchProvider('wy','测试'))[0].refs,{wyId:'45'})
+  assert.deepEqual((await searchProvider('mg','测试'))[0].refs,{copyrightId:'M1',contentId:'C2'})
+ }finally{globalThis.fetch=originalFetch}
  const html=cloudSettingsHtml()
  assert.match(html,/id="scriptList"/)
  new Function(html.match(/<script>([^]*?)<\/script>/)[1])
@@ -139,7 +149,7 @@ test('diagnostics on mobile and desktop render plain text and handle a failed tr
  window.SETTINGS_AUTH={p:'mock-session'}
  window.fetch=async(_,opts)=>{
   const {action}=JSON.parse(opts.body)
-  if(action==='read')return Response.json({ok:true,config:{providers:['kw'],mode:'lx',quality:'128k',script:'saved'}})
+  if(action==='read')return Response.json({ok:true,scripts:[{name:'test',sources:['wy','mg','custom_src','constructor','__proto__']}],config:{providers:['kw','custom_src'],mode:'lx',quality:'128k',script:'saved'}})
   if(action==='probeTrack')return Response.json({ok:false,matchedCount:0,mode:'probe',reason:'no-match',ms:5})
   const circuit=action==='resetCircuit'?[]:[{host:'cdn.example.org',fails:3,remainingMs:5000}]
   return Response.json({ok:true,circuit,cache:{cache:action==='clearCache'?0:2,failCache:1},
@@ -150,6 +160,10 @@ test('diagnostics on mobile and desktop render plain text and handle a failed tr
  for(const width of [375,1280]){
   await page.setViewportSize({width,height:800})
   await page.goto('data:text/html;base64,'+Buffer.from(html).toString('base64'))
+  await page.waitForSelector('#provider-custom_src',{state:'attached'})
+  assert.equal(await page.isChecked('#provider-custom_src'),true)
+  assert.equal(await page.locator('#wy,#mg').count(),2)
+  assert.equal(await page.locator('#provider-constructor,#provider-__proto__').count(),0)
   await page.click('#tab-diagnostics')
   await page.waitForSelector('#resolveLogs td')
   assert.match(await page.innerText('#resolveLogs'),/<b>Demo<\/b>/)

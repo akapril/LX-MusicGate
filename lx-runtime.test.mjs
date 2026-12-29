@@ -65,9 +65,9 @@ test('inspectLX reports declared supported musicUrl sources in host order withou
  const code=`
    lx.on(lx.EVENT_NAMES.request,()=>lx.request('https://example.invalid'))
    const a={type:'music',actions:['musicUrl','musicUrl']}
-   lx.send('inited',{status:true,sources:{kg:a,mg:a,tx:a,kw:a,wy:a}})
+   lx.send('inited',{status:true,sources:{kg:a,mg:a,tx:a,kw:a,wy:a,custom_src:a,['__proto__']:a,constructor:a,prototype:a,'bad.key':a}})
  `
- assert.deepEqual(await inspectLX(code),['kw','tx','kg'])
+ assert.deepEqual(await inspectLX(code),['kw','tx','kg','wy','mg','custom_src'])
  await denied(code)
  const delayed=`lx.on('request',()=>{});setTimeout(()=>lx.send('inited',{status:true,sources:{
    kw:{actions:['lyric']},tx:{actions:['pic','musicUrl']},kg:{actions:'musicUrl'}
@@ -210,4 +210,12 @@ test('LX host metadata and desktop aliases stay inside the guest',async()=>{
   console.log('suppressed')
   return `+JSON.stringify(original))
  assert.deepEqual(await resolveLX(code,options),{id:'live-1910'})
+})
+
+test('inspection considers at most 16 own keys including non-enumerable declarations',async()=>{
+ const keys=Array.from({length:17},(_,i)=>'platform_'+i)
+ const code=`lx.on('request',()=>{});const sources={};
+ for(let i=0;i<17;i++)Object.defineProperty(sources,'platform_'+i,{value:{actions:['musicUrl']}})
+ lx.send('inited',{sources})`
+ assert.deepEqual(await inspectLX(code),keys.slice(0,16))
 })

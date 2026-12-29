@@ -1,3 +1,4 @@
+import {validPlatform} from './lx-platforms.js'
 // Shared by the private server and Worker. Only the active source is exposed to the legacy editor.
 export function scriptList(cfg,profile=cfg?.profile){
  if(Array.isArray(cfg?.scripts))return [...cfg.scripts].sort((a,b)=>a.priority-b.priority)
@@ -7,11 +8,11 @@ export function scriptList(cfg,profile=cfg?.profile){
 }
 
 export function enabledScripts(cfg,profile,source){
- return scriptList(cfg,profile).filter(s=>s.enabled!==false&&(!source||!s.profile?.sources||s.profile.sources[source]?.length))
+ return scriptList(cfg,profile).filter(s=>s.enabled!==false&&(source===undefined||validPlatform(source)&&(!s.profile?.sources||Object.hasOwn(s.profile.sources,source)&&s.profile.sources[source]?.length)))
 }
 
 export const metadata=list=>list.map(({id,name,version,enabled,priority,updatedAt,profile})=>
- ({id,name,version,enabled,priority,updatedAt,sources:Object.keys(profile?.sources||{})}))
+ ({id,name,version,enabled,priority,updatedAt,sources:Object.keys(profile?.sources||{}).filter(validPlatform).slice(0,16)}))
 
 export const scriptActions=['addScript','saveScript','toggleScript','moveScript','deleteScript']
 

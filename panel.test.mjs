@@ -183,3 +183,13 @@ test('admin manages live accounts and persists private display preferences',asyn
  assert.equal((await send('read',{password:next})).status,401)
  assert.equal(createPanel(options).users[username],undefined)
 })
+
+test('panel saves safe provider IDs and rejects reserved or excessive keys',async t=>{
+ const {send}=panelFixture(t)
+ const save=providers=>send('save',{config:{mode:'library',script:'',providers}})
+ const providers=['kw','tx','kg','wy','mg','custom_src']
+ assert.equal((await save([...providers,'wy'])).status,200)
+ assert.deepEqual((await send('read')).body.config.providers,providers)
+ for(const key of ['__proto__','constructor','prototype','bad.key','a'.repeat(17)])assert.equal((await save([key])).status,400)
+ assert.equal((await save(Array.from({length:17},(_,i)=>'p'+i))).status,400)
+})

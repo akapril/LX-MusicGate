@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {routeSearch} from './search-routing.js'
 import assert from 'node:assert/strict'
 import {createProviderSearch} from './provider-search.mjs'
 
@@ -107,4 +108,27 @@ test('Kuwo decodes escaped ampersands in single-quoted and standard JSON metadat
   const results=await search('韩红',['kw'])
   assert.deepEqual(results.map(r=>[r.title,r.artist,r.album]),[['A&B','韩红&陈奕迅','C&D']])
  }
+})
+
+test('explicit NetEase and Migu prefixes use anonymous bounded searches',async()=>{
+ const search=createProviderSearch({fetchImpl:async(url,opts)=>{
+  const u=new URL(url)
+  if(u.hostname==='music.163.com'){
+   assert.equal(opts.headers.Referer,'https://music.163.com/')
+   assert.equal(u.searchParams.get('s'),'歌曲')
+   return respond({result:{songs:[{id:42,name:'歌曲',artists:[{name:'甲'}],album:{name:'专辑'},duration:182000}]}})
+  }
+  assert.equal(u.hostname,'pd.musicapp.migu.cn')
+  assert.equal(u.searchParams.get('text'),'歌曲')
+  return respond({songResultData:{result:[{copyrightId:'A01',contentId:'123',name:'歌曲',singers:[{name:'乙'}],duration:182}]}})
+ }})
+ for(const prefix of ['网易','网易音乐','网易云','wy','咪咕','咪咕音乐','mg']){
+  const scope=await routeSearch('search3',new URLSearchParams({query:prefix+'：歌曲'}),search,'GET')
+  const wy=!['咪咕','咪咕音乐','mg'].includes(prefix)
+  assert.equal(scope.selected,wy?'wy':'mg')
+  assert.equal(scope.rows[0].duration,182)
+  assert.deepEqual(scope.rows[0].refs,wy?{wyId:'42'}:{copyrightId:'A01',contentId:'123'})
+ }
+ const stalled=createProviderSearch({fetchImpl:()=>new Promise(()=>{}),timeoutMs:10})
+ assert.deepEqual(await stalled('歌曲',['wy','mg']),[])
 })

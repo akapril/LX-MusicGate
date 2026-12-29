@@ -1,3 +1,4 @@
+import {platforms as platformNames} from './lx-platforms.js'
 import {chartNames} from './display-settings.js'
 
 export const poolCard=`<div class="card">
@@ -270,6 +271,7 @@ fieldset{border:0;padding:0;min-width:0}
 .chartOptions{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));column-gap:20px;margin-bottom:16px}
 #userList .tools,#userCard .tools{flex-wrap:wrap;overflow-wrap:anywhere}
 #userCard input{flex:1 1 160px;min-width:0}
+#extraProviders{display:contents}
 .choice{position:relative;min-height:55px;cursor:pointer;padding:8px 0}
 .choice + .choice{border-top:1px solid var(--rule)}
 .choice:last-child{margin-bottom:-9px}
@@ -338,7 +340,7 @@ summary{color:var(--brand);font-weight:550;cursor:pointer;padding:9px 0}
 .testlabel{font-size:13px;color:var(--muted);margin-bottom:10px}
 #dirty{color:var(--brand);font-weight:600;white-space:nowrap}
 footer{font-size:13px;color:var(--muted);text-align:center}
-@media(min-width:730px){header{padding-top:25px}.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.option{align-items:flex-start;gap:9px}.dot{margin-top:2px}.option small{margin-top:6px}.choices{display:flex;align-items:center;gap:24px}.choice{flex:1}.choice + .choice{border:0}.choice:last-child{margin-bottom:0}.search-note{margin-bottom:3px}}
+@media(min-width:730px){header{padding-top:25px}.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.option{align-items:flex-start;gap:9px}.dot{margin-top:2px}.option small{margin-top:6px}.choices{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px}.choice{flex:1 0 145px}.choice + .choice{border:0}.choice:last-child{margin-bottom:0}.search-note{margin-bottom:3px}}
 @media(max-width:480px){.wrap{width:calc(100% - 26px)}header{padding:4px 3px 18px}.card,.console{padding:16px;border-radius:17px;margin-bottom:12px}.option{padding:11px;gap:11px}.console{padding-bottom:max(env(safe-area-inset-bottom),14px)}.actions{gap:8px}.actions button{padding:10px 6px}h1{font-size:23px}.testlabel{font-size:12px}.line{gap:5px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#101c1e;--ink:#e8f3ef;--panel:#19292b;--muted:#acc0c2;--brand:#7adde0;--tint:#153a37;--entry:#112022;--rule:#33494a;--danger:#ffbcb5;--alert:#452528}.primary{background:#007662}.symbol{filter:brightness(.85)}}
@@ -610,9 +612,8 @@ GET 返回授权文件音频流，HEAD 仅返回响应头。
       <h2 id="scopetitle">搜索范围</h2>
       <p class="note search-note" id="scopenote">开启的平台会收到搜索词。导入脚本不会更改这里的选择。</p>
       <div class="choices" role="group" aria-labelledby="scopetitle" aria-describedby="scopenote">
-        <label class="choice"><span class="source"><span class="symbol" aria-hidden="true">酷</span>酷我音乐</span><input type="checkbox" value="kw" id="kw" role="switch"><span class="switch"></span></label>
-        <label class="choice"><span class="source"><span class="symbol qq" aria-hidden="true">Q</span>QQ 音乐</span><input type="checkbox" value="tx" id="tx" role="switch"><span class="switch"></span></label>
-        <label class="choice"><span class="source"><span class="symbol kg" aria-hidden="true">K</span>酷狗音乐</span><input type="checkbox" value="kg" id="kg" role="switch"><span class="switch"></span></label>
+        ${Object.entries(platformNames).map(([id,name])=>`<label class="choice"><span class="source"><span class="symbol ${id==='tx'?'qq':id}" aria-hidden="true">${id==='tx'?'Q':id==='kg'?'K':name[0]}</span>${name}</span><input type="checkbox" value="${id}" id="${id}" role="switch"><span class="switch"></span></label>`).join('')}
+        <div id="extraProviders"></div>
       </div>
     </div>
   </fieldset>
@@ -634,7 +635,26 @@ GET 返回授权文件音频流，HEAD 仅返回响应头。
 ${settingsNavigation}
 const byId=id=>document.getElementById(id)
 const remote=/^https:\/\/(?:[a-z0-9-]+\.){2}ts\.net:10443$/
-const platforms=['kw','tx','kg'],modes=['library','public','lx']
+const names=Object.assign(Object.create(null),${JSON.stringify(platformNames)})
+const platforms=Object.keys(names),modes=['library','public','lx']
+const extraProviders=new Map()
+function renderProviders(items=[],selected=config().providers){
+ const box=byId('extraProviders')
+ box.replaceChildren()
+ extraProviders.clear()
+ for(const id of new Set([...items.flatMap(item=>item.sources),...selected])){
+  if(names[id]||!/^[a-z0-9_-]{1,16}$/.test(id)||['constructor','__proto__','prototype'].includes(id))continue
+  const row=byId('kw').closest('label').cloneNode(true)
+  row.querySelector('.source').textContent=id
+  const input=row.querySelector('input')
+  input.id='provider-'+id
+  input.value=id
+  input.checked=selected.includes(id)
+  input.onchange=refresh
+  box.append(row)
+  extraProviders.set(id,input)
+ }
+}
 const login=byId('login'),panel=byId('panel'),logout=byId('logout'),pwd=byId('password')
 const code=byId('code'),url=byId('url'),size=byId('size')
 const injected=typeof window.SETTINGS_BASE==='string'&&!!window.SETTINGS_AUTH
@@ -674,6 +694,7 @@ function clear(secretMessage){
  version++
  pending?.abort()
  showScripts()
+ renderProviders([],[])
  scriptAddress.value=''
  key=origin=baseline=code.value=url.value=pwd.value=byId('file').value=''
  preset=null
@@ -736,6 +757,7 @@ ${scriptControlsJs}
 function changeScript(action,fields){
  run('正在保存脚本列表…',()=>send(action,fields),response=>{
   showScripts(response.scripts)
+  renderProviders(response.scripts)
   scriptAddress.value=''
   code.value=response.config.script
   baseline=JSON.stringify({...JSON.parse(baseline),script:code.value})
@@ -746,7 +768,7 @@ function changeScript(action,fields){
  })
 }
 function config(){
- return {providers:platforms.filter(k=>byId(k).checked),mode:modes.find(k=>byId(k).checked),script:code.value,quality:byId('quality').value||'auto'}
+ return {providers:platforms.filter(k=>byId(k).checked).concat([...extraProviders].filter(([,input])=>input.checked).map(([id])=>id)),mode:modes.find(k=>byId(k).checked),script:code.value,quality:byId('quality').value||'auto'}
 }
 function bytes(script){return new TextEncoder().encode(script).byteLength}
 function refresh(){
@@ -758,7 +780,7 @@ function refresh(){
  byId('dirty').textContent=state
  const mode=byId(c.mode).closest('label').querySelector('strong').textContent
  byId('sourceSummary').textContent=mode+' · '+state
- byId('searchSummary').textContent='搜索范围 · '+(c.providers.map(id=>({kw:'酷我音乐',tx:'QQ 音乐',kg:'酷狗音乐'})[id]).join('、')||'未开启')
+ byId('searchSummary').textContent='搜索范围 · '+(c.providers.map(id=>names[id]||id).join('、')||'未开启')
  byId('diagnosis').textContent=''
  notice('adapterMessage','')
  notice('status','')
@@ -789,7 +811,7 @@ async function signin(secret){
   if(id!==version)return
   management(response)
   renderPool(response.pool)
-  showScripts(response.scripts);render(response.config)
+  showScripts(response.scripts);renderProviders(response.scripts,response.config.providers);render(response.config)
   publicRedirect.checked=response.publicRedirect===true
   renderLXRedirect(response)
   renderLibrary(response.library)
@@ -831,7 +853,6 @@ function showProfile(profile){
  const title=document.createElement('strong')
  title.textContent=[profile.name||'未命名音源',profile.version].filter(Boolean).join(' · ')
  box.append(title)
- const names={kw:'酷我音乐',tx:'QQ 音乐',kg:'酷狗音乐',wy:'网易云音乐',mg:'咪咕音乐'}
  for(const [id,list] of Object.entries(profile.sources||{})){
   const line=document.createElement('small')
   line.textContent=(Object.hasOwn(names,id)?names[id]:id)+' · '+(Array.isArray(list)&&list.length?list.join(' / '):'未声明音质')
@@ -1259,7 +1280,7 @@ for(const button of ['test','save','diagnose']){
   if(c.mode==='lx'||c.script)checkScript(c.script)
   return send(action,{config:c})
  },response=>{
-  if(saving){showScripts(response.scripts);render(response.config);renderLXRedirect(response)}
+  if(saving){showScripts(response.scripts);renderProviders(response.scripts,response.config.providers);render(response.config);renderLXRedirect(response)}
   if(response.profile)showProfile(response.profile)
   notice(output,response.message||(saving?'设置已保存，立即生效。':'测试通过。测试不会保存设置。'))
  },output)

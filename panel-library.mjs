@@ -1,3 +1,4 @@
+import {validPlatform} from './lx-platforms.js'
 import {resolveLX,describeLX,scriptInfo} from './lx-runtime.mjs'
 import {directSource} from './direct-source.js'
 const stanley="Frank C. Stanley"
@@ -19,7 +20,7 @@ export async function describeScript(script){
  return {name:name.slice(0,60)||'自定义 LX',version:version.slice(0,60),sources}
 }
 export async function selectScript(script,row,localId,{quality='auto',profile,library,port,maxRequests}={}){
- if(!row)return null
+ if(!validPlatform(row?.source))return localId||null
  const permitted=publicId(row)
  const seconds=Math.max(0,Math.floor(row.duration||0))
  const options=profile?.sources?.[row.source]
@@ -29,7 +30,8 @@ export async function selectScript(script,row,localId,{quality='auto',profile,li
  const qualities=(options||[type]).map(type=>({type,size:null,...(refs.hash?{hash:refs.hash}:{})}))
  const byType=Object.fromEntries(qualities.map(({type,...extra})=>[type,extra]))
  const meta={songId:row.sourceId,albumName:row.album||'',albumId:refs.albumId,qualitys:qualities,_qualitys:byType,
-  ...(refs.rid?{rid:refs.rid}:{}),...(refs.mid?{songmid:refs.mid}:{}),
+  ...(refs.wyId?{wyId:refs.wyId}:{}),...(refs.copyrightId?{copyrightId:refs.copyrightId}:{}),
+  ...(refs.contentId?{contentId:refs.contentId}:{}),...(refs.rid?{rid:refs.rid}:{}),...(refs.mid?{songmid:refs.mid}:{}),
   ...(refs.numericId?{id:refs.numericId}:{}),...(refs.mediaMid?{strMediaMid:refs.mediaMid}:{}),
   ...(refs.hash?{hash:refs.hash}:{}),...(refs.albumAudioId?{albumAudioId:refs.albumAudioId}:{})}
  const musicInfo={...meta,meta,id:row.source+'_'+row.sourceId,songmid:row.sourceId,source:row.source,

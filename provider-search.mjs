@@ -3,6 +3,8 @@ import {parseRows} from './lx-import.mjs'
 import {mergeSearchRows} from './merge-tracks.js'
 
 const endpoints={
+ wy:'https://music.163.com/api/search/get/web?'+new URLSearchParams({csrf_token:'',type:'1',offset:'0',limit:'20'})+'&s=',
+ mg:'https://pd.musicapp.migu.cn/MIGUM3.0/v1.0/content/search_all.do?pageNo=1&pageSize=20&searchSwitch=%7B%22song%22%3A1%7D&text=',
  kw:'https://search.kuwo.cn/r.s?ft=music&itemset=web_2013&client=kt&pn=0&rn=20&encoding=utf8&rformat=json&vipver=1&show_copyright_off=1&correct=1&nodjc=1&all=',
  tx:'https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=20&format=json&inCharset=utf8&outCharset=utf-8&w=',
  kg:'https://songsearch.kugou.com/song_search_v2?platform=WebFilter&pagesize=20&page=1&keyword='
@@ -13,7 +15,7 @@ function keyword(input){
  const q=input.normalize('NFKC').trim().replace(/\s+/gu,' ')
  if(q.length>120||!/[\p{L}\p{N}]/u.test(q))return ''
  if(/[\\/@:=?#%{}]/u.test(q)||/\b(?:bearer|cookie|authorization|token|pass(?:word)?|api[-_ ]?key|secret)\b|密码|口令|密钥/i.test(q))return ''
- if(/(?:^|\s)(?:lx-|local-|kw_|tx_|kg_|sk-|ghp_)|\d{8,}|[a-z0-9_-]{28,}|\b\d{1,3}(?:\.\d{1,3}){3}\b/i.test(q))return ''
+ if(/(?:^|\s)(?:lx-|local-|kw_|tx_|kg_|wy_|mg_|sk-|ghp_)|\d{8,}|[a-z0-9_-]{28,}|\b\d{1,3}(?:\.\d{1,3}){3}\b/i.test(q))return ''
  if(/[\p{L}\d-]\.[a-z]{2,}(?:\b|$)|\.(?:mp3|m4a|aac|flac|wav|ogg|lxmc|lxlist)$/iu.test(q))return ''
  return q
 }
@@ -55,6 +57,20 @@ function id(value){
 function track(source,r){
  if(!r||typeof r!=='object')return
  let row
+ if(source==='wy'||source==='mg'){
+  const wy=source==='wy'
+  const identifier=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(value)?value:id(value)
+  const sourceId=wy?id(r.id):identifier(r.copyrightId)
+  const singers=wy?r.artists:r.singers
+  const singer=Array.isArray(singers)?singers.slice(0,20).map(s=>label(s?.name)).filter(Boolean).join('、'):label(r.singerName||r.singer)
+  const name=label(wy?r.name:r.songName||r.name)
+  const album=label(wy?r.album?.name:r.albumName||r.albums?.[0]?.name)
+  const duration=wy?Math.round(Number(r.duration)/1000):r.duration??r.length??r.listenUrlDuration??0
+  if(!sourceId||!name||!singer||(wy&&!(duration>0)))return
+  const item=parseRows([{name:'Search',list:[{source,sourceId,name,singer,album,duration}]}])[0].tracks[0]
+  item.refs=wy?{wyId:sourceId}:{copyrightId:sourceId,contentId:identifier(r.contentId)}
+  return item
+ }
  if(source==='kw'){
   if(typeof r.MUSICRID!=='string'||!/^MUSIC_[1-9]\d{0,23}$/.test(r.MUSICRID))return
   row={rid:r.MUSICRID,name:label(r.SONGNAME),singer:label(r.ARTIST),album:label(r.ALBUM),duration:r.DURATION}
@@ -73,7 +89,8 @@ function track(source,r){
 }
 function collect(source,text){
  const data=source==='kw'?parseKuwo(text):JSON.parse(text)
- const rows=source==='kw'?data.abslist:source==='tx'?data.data?.song?.list:data.data?.lists
+ const rows=source==='wy'?data.result?.songs:source==='mg'?data.songResultData?.result??data.songResultData?.songs??data.musics:
+  source==='kw'?data.abslist:source==='tx'?data.data?.song?.list:data.data?.lists
  if(!Array.isArray(rows))throw Error('Missing results')
  const results=new Map()
  for(const row of rows.slice(0,80)){
@@ -110,10 +127,11 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=3000}
   let timer
   try{
    const expire=new Promise((_,reject)=>{
-    timer=setTimeout(()=>{ctl.abort();reject(Error('Timeout'))},timeout)
+    timer=setTimeout(()=>{ctl.abort();reject(Error('Timeout'))},source==='wy'||source==='mg'?Math.min(timeout,1200):timeout)
    })
    const load=async()=>{
     const response=await fetchImpl(endpoints[source]+encodeURIComponent(q),{
+     ...(source==='wy'?{headers:{Referer:'https://music.163.com/'}}:{}),
      redirect:'error',credentials:'omit',signal:ctl.signal
     })
     return readBody(response)

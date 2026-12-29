@@ -31,3 +31,11 @@ test('canMergeTracks rejects version mismatches, artist mismatches and duration 
  assert.equal(canMergeTracks(base,{...base,source:'tx',duration:240}),false)
  assert.equal(canMergeTracks(base,{...base,source:'tx',duration:225}),true)
 })
+
+test('NetEase and Migu rank ahead of custom sources and reserved keys are discarded',()=>{
+ const rows=['custom_src','mg','wy','constructor'].map(source=>({source,sourceId:'1',title:'歌',artist:'甲'}))
+ const [primary]=mergeSearchRows(rows)
+ assert.equal(primary.source,'wy')
+ assert.deepEqual(primary.alts.map(a=>a.source),['mg','custom_src'])
+ assert.deepEqual(mergeSearchRows(rows.slice(-1)),[])
+})

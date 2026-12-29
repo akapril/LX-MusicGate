@@ -1,6 +1,7 @@
+import {validPlatform} from './lx-platforms.js'
 // Only use allowlisted identifiers and files already indexed in the private library.
 // No external script, platform cookie, custom URL or pathname is executed.
-export const platforms = Object.freeze({kg:'酷狗',kw:'酷我',tx:'QQ音乐'})
+export {platforms} from './lx-platforms.js'
 const text=value=>typeof value==='string'?value.trim():
   Number.isSafeInteger(value)&&value>=0?String(value):''
 const simple=value=>/^[a-zA-Z0-9_-]{1,160}$/.test(text(value))?text(value):''
@@ -12,6 +13,7 @@ const key=s=>JSON.stringify([norm(s.artist),norm(s.title)])
 
 export function platformInfo(row,meta){
   const source=row.source
+  if(!validPlatform(source))throw new TypeError('Unsupported platform')
   const fallback=text(row.id).replace(new RegExp('^'+source+'_','i'),'')
   const refs={}
   function add(k,v){if(v)refs[k]=v}
@@ -41,7 +43,9 @@ export function platformInfo(row,meta){
       add('mediaMid',simple(meta.strMediaMid)||simple(row.strMediaMid))
       break
     }
-    default:throw new TypeError('Unsupported platform')
+    default:
+      id=first(meta.songId,row.songmid,row.sourceId,row.songId,meta.copyrightId,row.copyrightId,fallback)
+      break
   }
   const sourceId=simple(id)
   if(!sourceId)throw new TypeError('歌曲平台 ID 无效')
