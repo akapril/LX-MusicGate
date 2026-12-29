@@ -178,3 +178,19 @@ test('admin task page displays safe status, retries, pauses and clears late resp
  await page.evaluate(()=>{reset(false);window.release()})
  assert.doesNotMatch(await page.locator('#tasks').innerText(),/榜单刷新/)
 })
+
+test('an unreadable Node task file does not block other requests or overwrite a paused schedule',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'lx-task-damaged-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ const file=join(dir,'maintenance.json')
+ for(const data of ['{','null','[]','{"charts":{"history":"invalid"}}']){
+  writeFileSync(file,data)
+  const panel=createPanel({dataDir:pathToFileURL(dir+'/'),pass:'fixture'})
+  const send=action=>panel.handle(new Request('https://example.org/api/sources',{method:'POST',
+   headers:{'content-type':'application/json'},body:JSON.stringify({u:'lx',p:'fixture',action,id:'charts'})}))
+  assert.equal((await send('read')).status,200)
+  assert.equal((await send('pauseTask')).status,503)
+  await assert.rejects(panel.runMaintenance())
+  assert.equal(readFileSync(file,'utf8'),data)
+ }
+})

@@ -1,12 +1,28 @@
+import {readFileSync} from 'node:fs'
 import {maintenance} from '../shared/maintenance.js'
 import {subscriptionTask} from '../providers/subscriptions.js'
 
-export function nodeMaintenance({dataDir,testing,read,atomic,users,subscriptions,chartCount,poolStatus,refreshPool,refreshCharts}){
+export function nodeMaintenance({dataDir,testing,atomic,users,subscriptions,chartCount,poolStatus,refreshPool,refreshCharts}){
  const file=new URL('maintenance.json',dataDir)
- let states={}
- if(!testing)states=JSON.parse(read(file,'{}'))
+ // Keep unreadable state from disabling media playback or silently
+ // discarding pause settings. The scheduler retries after a repair.
+ let states=testing?{}:null
+ function load(){
+  if(states)return states
+  let data
+  try{data=JSON.parse(readFileSync(file,'utf8'))}
+  catch(error){
+   if(error.code!=='ENOENT')throw error
+   data={}
+  }
+  const object=value=>value&&typeof value==='object'&&!Array.isArray(value)
+  if(!object(data)||Object.values(data).some(item=>!object(item)||
+    typeof item.version!=='string'||(item.history!=null&&!Array.isArray(item.history))))throw Error('Invalid task state')
+  states=data
+  return states
+ }
  const store={
-  read:id=>states[id]||{},
+  read:id=>load()[id]||{},
   write(id,version,next){
    if(states[id]?.version!==version)return false
    const updated={...states,[id]:next}

@@ -143,7 +143,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   for(const chart of list)collections?.registerTracks?.(chart.tracks)
   return list
  }
- const jobs=nodeMaintenance({dataDir,testing,read,atomic,users,subscriptions,poolStatus,refreshPool,
+ const jobs=nodeMaintenance({dataDir,testing,atomic,users,subscriptions,poolStatus,refreshPool,
   chartCount:()=>lxStream.enabled?display.enabledCharts.length:0,
   async refreshCharts(){
    // A failed fetch returns a cached chart, which is not a successful refresh.
