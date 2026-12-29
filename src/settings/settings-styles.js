@@ -195,7 +195,7 @@ nav{position:sticky;top:20px;grid-area:1/1/3;z-index:4}
 #menuToggle{display:none}
 .card,.console{border-radius:16px}
 .card .card{box-shadow:none}
-.card:last-child{margin-bottom:0}
+#lxSetup .note{margin-top:8px}
 .dashBar,.metric,.hourly,.tag,#serviceSnapshot,#dashboardIssues,.dashLink{font-variant-numeric:tabular-nums}
 .dashBar{display:flex;align-items:center;gap:12px;justify-content:flex-end;margin:-62px 0 16px;color:var(--muted);font-size:13px}
 .dashBar button{font-size:14px}

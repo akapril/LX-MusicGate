@@ -24,7 +24,7 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
   const {u,action}=r.request().postDataJSON()
   requests.push([u,action])
   const admin=u==='lx'
-  if(action==='read')return r.fulfill({json:{ok:true,user:u,admin,display,dashboard:admin,config:admin?{mode:'lx',providers:['kw'],quality:'auto',script:'test',name:'Private name'}:null,scripts:[]}})
+  if(action==='read')return r.fulfill({json:{ok:true,user:u,admin,display,dashboard:admin,config:admin?{mode:cloud?'lx':'library',providers:['kw'],quality:'auto',script:'test',name:'Private name'}:null,scripts:[]}})
   if(action==='listUsers')return r.fulfill({json:{ok:true,users:[{username:'lx',primary:true,playlists:21}]}})
   if(action==='listTasks')return r.fulfill({json:{ok:true,tasks:[{id:'charts',name:'榜单刷新',status:'error',processed:1,total:2,message:'部分榜单未返回数据'}]}})
   if(action==='dashboard')return fail?r.fulfill({status:503,json:{ok:false,message:'unavailable'}}):r.fulfill({json:{ok:true,dashboard}})
@@ -75,6 +75,15 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
  await page.click('#tab-sources')
  assert.ok(await page.isVisible('#sources'))
  assert.ok(!await page.isVisible('#tab-users'))
+ if(!cloud){
+  const before=requests.length
+  assert.ok(await page.isVisible('#configureLX'))
+  await page.click('#configureLX')
+  assert.ok(await page.isVisible('#scriptManager'))
+  assert.ok(await page.isChecked('#lx'))
+  assert.match(await page.innerText('#dirty'),/尚未保存/)
+  assert.equal(requests.length,before)
+ }
  await fits()
  await page.click('#logout')
  await page.waitForSelector(cloud?'#loginCard':'#login')

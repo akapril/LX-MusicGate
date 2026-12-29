@@ -103,6 +103,11 @@ ${settingsHeader}
         <button type="button" id="testLXStream" aria-describedby="lxStreamHint">测试在线解析</button>
         <div id="lxStreamMessage" role="status" aria-live="polite" hidden></div>
       </section>
+      <section id="lxSetup" hidden>
+        <h2>洛雪音源脚本</h2>
+        <p class="note">当前使用其他播放来源。打开编辑器会选中「自定义 LX」，保存前不影响客户端播放。</p>
+        <div class="tools"><button type="button" id="configureLX" class="primary">配置洛雪音源</button></div>
+      </section>
       <section id="custom" hidden>
         <h2 id="scriptTitle">洛雪音源脚本</h2>
         ${scriptControls(true)}

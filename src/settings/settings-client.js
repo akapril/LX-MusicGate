@@ -166,6 +166,7 @@ function bytes(script){return new TextEncoder().encode(script).byteLength}
 function refresh(){
  const c=config(),n=bytes(c.script)
  byId('custom').hidden=c.mode!=='lx'
+ byId('lxSetup').hidden=c.mode==='lx'
  byId('testHint').textContent=c.mode==='lx'?'测试仅检查脚本初始化':'测试不会保存设置'
  size.textContent=(n/1024).toFixed(n?1:0)+' / 256 KiB'
  const state=JSON.stringify(c)===baseline?'已保存':'尚未保存'
@@ -336,6 +337,11 @@ byId('reveal').onclick=()=>reveal(pwd.type==='password')
 logout.onclick=()=>clear(injected?'已退出设置。浏览器可能保留登录状态，共用设备请关闭浏览器。':'已退出设置。')
 window.addEventListener('pagehide',()=>clear('请重新连接。'))
 for(const id of [...platforms,...modes])byId(id).onchange=refresh
+byId('configureLX').onclick=()=>{
+ byId('lx').checked=true
+ refresh()
+ byId('url').focus({preventScroll:true})
+}
 byId('quality').onchange=refresh
 code.oninput=()=>{showProfile(null);refresh()}
 byId('inspect').onclick=()=>run('正在识别脚本…',inspect,inspected)
