@@ -43,16 +43,16 @@ export const displayCard=`<div class="card" id="displayCard" hidden>
 </div>`
 
 export const userCard=cloud=>`<div class="card" id="userCard" hidden>
- <h2>用户管理</h2>
+ <div class="line"><h2>用户管理</h2><button type="button" id="reloadUsers" class="quiet">刷新列表</button></div>
+ <p class="note">禁用后将停止登录和订阅同步，已有数据保留。最后活跃时间每 5 分钟最多更新一次。</p>
  <div id="userList"></div>
- ${cloud?'<p class="note">云端账号只读。新增或修改额外用户请运行 <code>wrangler secret put USERS_JSON</code>，提交完整账号配置。</p>':`
  <p class="note">用户名限 1–32 位字母、数字、下划线或短横线。主账号由服务配置管理。</p>
  <div class="tools">
   <input id="extraName" aria-label="用户名" placeholder="用户名" maxlength="32" autocomplete="off">
-  <input id="extraPass" aria-label="新密码" placeholder="新密码（至少 6 位）" type="password" autocomplete="new-password">
+  <input id="extraPass" maxlength="1024" aria-label="新密码" placeholder="新密码（至少 6 位）" type="password" autocomplete="new-password">
   <button type="button" id="saveUser" class="primary">新增用户</button>
   <button type="button" id="cancelReset" hidden>取消</button>
- </div>`}
+ </div>
  <p role="status" id="userMessage"></p>
 </div>`
 
@@ -68,10 +68,56 @@ function bindManagement(api,cloud=false){
   el('cancelReset').hidden=!name
   el('saveUser').textContent=name?'重置密码':'新增用户'
  }
+ function lockUsers(busy){
+  const card=el('userCard')
+  card.setAttribute('aria-busy',String(busy))
+  for(const item of card.querySelectorAll('input,button'))item.disabled=busy
+ }
+ function renderUsers(rows){
+  const list=el('userList')
+  list.replaceChildren()
+  for(const {username,primary,playlists,lastActive,enabled=true,needsReset} of rows){
+   const row=document.createElement('article')
+   row.className='userRow'
+   row.dataset.state=!enabled?'disabled':needsReset?'reset':'active'
+   const info=document.createElement('div')
+   info.className='userDetails'
+   const label=document.createElement('strong')
+   label.textContent=username+(primary?'（主账号）':'')
+   const state=document.createElement('span')
+   state.textContent=!enabled?'已禁用':needsReset?'需重置密码':'已启用'
+   const detail=document.createElement('small')
+   const when=lastActive?new Date(lastActive).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'暂无记录'
+   detail.textContent=(playlists==null?'歌单数不可用':playlists+' 个歌单')+' · 最后活跃 '+when
+   info.append(label,' ',state,detail)
+   row.append(info)
+   if(!primary){
+    const tools=document.createElement('div')
+    tools.className='tools'
+    const button=(text,click)=>{
+     const b=document.createElement('button')
+     b.type='button'
+     b.textContent=text
+     b.onclick=click
+     tools.append(b)
+    }
+    button('重置密码',()=>{reset(username);el('extraPass').focus()})
+    button(enabled?'禁用':'恢复',()=>{
+     if(!enabled||confirm('禁用账号 '+username+'？将暂停访问和订阅同步。'))users('setUserEnabled',{username,enabled:!enabled})
+    })
+    button('删除',()=>{
+     if(confirm('删除账号 '+username+'？歌单和订阅将保留，同名账号可重新访问。'))users('deleteUser',{username})
+    })
+    row.append(tools)
+   }
+   list.append(row)
+  }
+ }
  async function users(action='listUsers',fields={}){
   const current=++generation
   const msg=el('userMessage')
   msg.textContent=''
+  lockUsers(true)
   try{
    if(action!=='listUsers'){
     await api(action,fields)
@@ -79,37 +125,19 @@ function bindManagement(api,cloud=false){
     reset('')
     msg.textContent='已更新账号'
    }
-   const result=await api('listUsers')
+   const result=await api('listUsers',{includeActivity:true})
    if(current!==generation)return
-   el('userList').replaceChildren()
-   for(const {username,primary,playlists} of result.users){
-    const row=document.createElement('div')
-    row.className='tools'
-    row.textContent=username+(primary?'（主账号）':'')+' · '+playlists+' 张歌单'
-    if(!primary&&!cloud){
-     const button=(text,click)=>{
-      const b=document.createElement('button')
-      b.type='button'
-      b.textContent=text
-      b.onclick=click
-      row.append(b)
-     }
-     button('重置密码',()=>{reset(username);el('extraPass').focus()})
-     button('删除',()=>{
-      if(confirm('删除账号 '+username+'？歌单将保留，同名账号可重新访问。'))users('deleteUser',{username})
-     })
-    }
-    el('userList').append(row)
-   }
-  }catch(e){if(current===generation)msg.textContent=e.publicMessage||'账号操作失败，请重试。'}
+   renderUsers(result.users)
+  }catch(e){
+   if(current===generation)msg.textContent=e.publicMessage||(cloud&&e.message)||'账号操作失败，请重试。'
+  }finally{if(current===generation)lockUsers(false)}
  }
- if(!cloud){
-  el('cancelReset').onclick=()=>reset('')
-  el('saveUser').onclick=()=>{
-   const name=el('extraName')
-   users(name.readOnly?'resetUserPassword':'addUser',{username:name.value,newPassword:el('extraPass').value})
-   el('extraPass').value=''
-  }
+ el('reloadUsers').onclick=()=>users()
+ el('cancelReset').onclick=()=>reset('')
+ el('saveUser').onclick=()=>{
+  const name=el('extraName')
+  users(name.readOnly?'resetUserPassword':'addUser',{username:name.value.trim(),newPassword:el('extraPass').value})
+  el('extraPass').value=''
  }
  el('saveDisplay').onclick=async()=>{
   const display={
@@ -129,7 +157,9 @@ function bindManagement(api,cloud=false){
   el('userCard').hidden=!display||!admin
   el('displayCard').hidden=!display||!admin
   el('displayMessage').textContent=''
-  if(!cloud)reset('')
+  el('userMessage').textContent=''
+  reset('')
+  lockUsers(!admin||!display)
   if(!admin||!display)return
   for(const key of ['includeChartsInPlaylists','titleSuffix'])el(key).checked=display[key]
   for(const id of charts)el(id).checked=display.enabledCharts.includes(id)
