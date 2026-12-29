@@ -1,5 +1,6 @@
 import {stripParens} from '../shared/track-match.js'
-import {normalizeLrc} from '../shared/lyrics.js'
+import {metadataCache,metadataKey,imageResponse} from '../shared/metadata-cache.js'
+import {normalizeLrc,structuredLyrics,kuwoLrc,decodeLyricText} from '../shared/lyrics.js'
 import {defaultHeaders,readNeteaseLyrics} from '../providers/netease-core.js'
 // Optional online cover art and lyrics lookup for search/playlist tracks.
 // Uses SSRF-safe public requests with bounded size, timeouts and memory cache.
@@ -7,17 +8,6 @@ import {followPublic,openPublic} from './lx-stream.mjs'
 
 const maxImageBytes=4*1024*1024
 const maxTextBytes=256*1024
-const ttlMs=10*60*1000
-const maxCache=240
-const clean=value=>String(value??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/gu,'')
-const htmlEntities={amp:'&',lt:'<',gt:'>',nbsp:' ',quot:'"',apos:"'"}
-const decodeEntities=text=>text.replace(/&(amp|lt|gt|nbsp|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi,(_,name)=>{
- const n=name.toLowerCase()
- if(n[0]!=='#')return htmlEntities[n]
- const code=n.startsWith('#x')?parseInt(n.slice(2),16):Number(n.slice(1))
- return code>0&&code<=0x10ffff&&!(code>=0xd800&&code<=0xdfff)?String.fromCodePoint(code):''
-})
-
 async function readAll(res,limit){
  const chunks=[]
  let size=0
@@ -28,34 +18,6 @@ async function readAll(res,limit){
   chunks.push(buf)
  }
  return Buffer.concat(chunks,size)
-}
-
-function structuredLyrics(text,artist,title){
- const timed=[],plain=[]
- let offset=0
- for(const raw of clean(text).replace(/\r\n?/g,'\n').split('\n')){
-  const line=raw.trim()
-  if(!line)continue
-  const off=/^\[offset:\s*([+-]?\d{1,7})\]$/i.exec(line)
-  if(off){offset=Number(off[1]);continue}
-  if(/^\[(?:ar|al|ti|by|length|re|ve|au|tool|language):.*\]$/i.test(line))continue
-  const starts=[]
-  let pos=0
-  const tag=/\[(\d{1,4}):([0-5]\d)(?:[.:](\d{1,3}))?\]/y
-  for(let stamp;(stamp=tag.exec(line));){
-   starts.push((Number(stamp[1])*60+Number(stamp[2]))*1000+Number((stamp[3]||'0').padEnd(3,'0')))
-   pos=tag.lastIndex
-   if(starts.length>64)break
-  }
-  const value=line.slice(pos).trim()
-  if(!starts.length)plain.push({value})
-  else for(const start of starts)timed.push({start,value})
-  if(plain.length+timed.length>4096)break
- }
- const synced=timed.length>0
- const line=synced?timed.sort((a,b)=>a.start-b.start):plain
- if(!line.length)return null
- return {lyricsList:{structuredLyrics:[{displayArtist:artist,displayTitle:title,lang:'und',offset,synced,line}]}}
 }
 
 function parseKuwoJson(text){
@@ -75,18 +37,6 @@ function parseKuwoJson(text){
  return JSON.parse(json)
 }
 
-function cacheGet(map,key){
- const hit=map.get(key)
- if(!hit)return undefined
- if(hit.until<=Date.now()){map.delete(key);return undefined}
- return hit.value
-}
-function cacheSet(map,key,value){
- map.delete(key)
- if(map.size>=maxCache)map.delete(map.keys().next().value)
- map.set(key,{value,until:Date.now()+ttlMs})
-}
-
 async function fetchJson(url,{headers={},open=openPublic}={}){
  const res=await open(url,{method:'GET',headers:{Accept:'application/json, text/plain',...headers},timeoutMs:3500})
  try{
@@ -97,19 +47,9 @@ async function fetchJson(url,{headers={},open=openPublic}={}){
 }
 
 export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(url,opts,4,open)}={}){
- const metaCache=new Map(),lyricCache=new Map(),coverCache=new Map()
+ const meta=metadataCache(),lyrics=metadataCache(),images=metadataCache({bytes:24*1024*1024})
 
- const trackKey=(row,user='')=>JSON.stringify([user,row.source,row.sourceId,row.refs?.hash])
-
- async function fetchMetaCoverUrl(row,user){
-  const key=trackKey(row,user)
-  const hit=cacheGet(metaCache,key)
-  if(hit!==undefined)return hit
-  // Charts can prime a public cover. Never fall back to another account's import.
-  if(user){
-   const shared=cacheGet(metaCache,trackKey(row))
-   if(shared)return shared
-  }
+ async function findCover(row){
   let url=null
   try{
    if(row.source==='kw'){
@@ -119,7 +59,7 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
      const raw=await fetchJson('https://search.kuwo.cn/r.s?ft=music&itemset=web_2013&client=kt&pn=0&rn=5&encoding=utf8&rformat=json&vipver=1&show_copyright_off=1&all='+encodeURIComponent(q),{open})
      if(!raw)continue
      const list=parseKuwoJson(raw)?.abslist||[]
-     const matched=list.find(x=>String(x?.MUSICRID||'').replace(/^MUSIC_/i,'')===String(rid))||list[0]
+     const matched=list.find(x=>String(x?.MUSICRID||'').replace(/^MUSIC_/i,'')===String(rid))
      const short=matched?.web_albumpic_short
      if(typeof short==='string'&&/^[0-9a-zA-Z/_.-]+\.(?:jpg|jpeg|png|webp)$/i.test(short)){
       url='https://img4.kuwo.cn/star/albumcover/'+short.replace(/^120\//,'300/')
@@ -143,59 +83,43 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
     const raw=await fetchJson('https://songsearch.kugou.com/song_search_v2?platform=WebFilter&pagesize=5&page=1&keyword='+encodeURIComponent(row.title+' '+row.artist),{open})
     if(raw){
      const list=JSON.parse(raw)?.data?.lists||[]
-     const matched=(hash&&list.find(x=>String(x?.FileHash||'').toUpperCase()===hash.toUpperCase()))||list.find(x=>String(x?.Audioid||'')===String(row.sourceId))||list[0]
+     const matched=hash?list.find(x=>String(x?.FileHash||'').toUpperCase()===hash.toUpperCase()):list.find(x=>String(x?.Audioid||'')===String(row.sourceId))
      if(typeof matched?.Image==='string'&&/^https?:\/\//.test(matched.Image)){
       url=matched.Image.replace('{size}','400')
      }
     }
    }
   }catch{url=null}
-  cacheSet(metaCache,key,url)
   return url
  }
 
  function primeCover(row,url,user){
   if(!row||typeof url!=='string'||!/^https?:\/\//i.test(url))return
-  const key=trackKey(row,user)
-  coverCache.delete(key)
-  cacheSet(metaCache,key,url.replace(/^http:\/\//i,'https://'))
+  meta.put(metadataKey(row,user),url.replace(/^http:\/\//i,'https://'))
  }
 
- async function fetchImage(url,cacheKey){
+ async function fetchImage(url,user){
   if(!url)return null
-  const hit=cacheGet(coverCache,cacheKey)
-  if(hit)return new Response(hit.data,{headers:{'Content-Type':hit.type,'Content-Length':String(hit.data.length),'Cache-Control':'private, max-age=600','X-Content-Type-Options':'nosniff'}})
-  try{
+  return imageResponse(await images.load(JSON.stringify([user,url]),async()=>{
    const {res}=await follow(url,{method:'GET',headers:{Accept:'image/*'},timeoutMs:4000})
    try{
     const type=String(res.headers['content-type']||'').split(';')[0].trim().toLowerCase()
     if(res.statusCode!==200||!/^image\/(?:jpeg|png|webp|gif)$/.test(type))return null
     const data=await readAll(res,maxImageBytes)
     if(!data.length)return null
-    cacheSet(coverCache,cacheKey,{data,type})
-    return new Response(data,{headers:{'Content-Type':type,'Content-Length':String(data.length),'Cache-Control':'private, max-age=600','X-Content-Type-Options':'nosniff'}})
+    return {data,type}
    }finally{res.destroy()}
-  }catch{return null}
+  }))
  }
 
  async function getCover(row,user){
   if(!row)return null
-  const key=trackKey(row,user)
-  const hit=cacheGet(coverCache,key)
-  if(hit)return new Response(hit.data,{headers:{'Content-Type':hit.type,'Content-Length':String(hit.data.length),'Cache-Control':'private, max-age=600','X-Content-Type-Options':'nosniff'}})
-  const coverUrl=await fetchMetaCoverUrl(row,user)
-  return fetchImage(coverUrl,key)
+  const key=metadataKey(row,user)
+  const url=meta.get(key)||(user&&meta.get(metadataKey(row)))||await meta.load(key,()=>findCover(row))
+  return fetchImage(url,user)
  }
 
- async function getCoverByUrl(url){
-  if(!url)return null
-  return fetchImage(url,'url:'+url)
- }
-
- async function fetchLrc(row,user){
-  const key=trackKey(row,user)
-  const hit=cacheGet(lyricCache,key)
-  if(hit!==undefined)return hit
+ async function fetchLrc(row){
   let lrc=null
   try{
    if(row.source==='wy'){
@@ -205,16 +129,7 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
     const raw=await fetchJson('https://www.kuwo.cn/openapi/v1/www/lyric/getlyric?musicId='+encodeURIComponent(rid),{
      open,headers:{Referer:'https://www.kuwo.cn/'}
     })
-    const list=raw&&JSON.parse(raw)?.data?.lrclist
-    if(Array.isArray(list)&&list.length){
-     lrc=list.filter(x=>x&&x.time!=null).map(x=>{
-      const sec=Math.max(0,Number(x.time)||0)
-      const m=String(Math.floor(sec/60)).padStart(2,'0')
-      const s=String(Math.floor(sec%60)).padStart(2,'0')
-      const ms=String(Math.round((sec%1)*100)).padStart(2,'0')
-      return '['+m+':'+s+'.'+ms+']'+clean(x.lineLyric||'')
-     }).join('\n')
-    }
+    lrc=kuwoLrc(raw&&JSON.parse(raw)?.data?.lrclist)
    }else if(row.source==='tx'){
     const mid=row.refs?.mid||row.sourceId
     const raw=await fetchJson('https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid='+encodeURIComponent(mid)+'&format=json&nobase64=1',{
@@ -235,18 +150,18 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
     }
    }
   }catch{lrc=null}
-  lrc=lrc?decodeEntities(clean(lrc)).trim()||null:null
-  cacheSet(lyricCache,key,lrc)
+  lrc=lrc?decodeLyricText(lrc):null
   return lrc
  }
  async function getLyrics(action,row,user){
   if(!row)return null
-  const text=await fetchLrc(row,user)
+  const text=await lyrics.load(metadataKey(row,user),()=>fetchLrc(row))
   if(!text)return null
   if(action==='getLyrics')return {lyrics:{artist:row.artist,title:row.title,value:normalizeLrc(text)}}
   if(action==='getLyricsBySongId')return structuredLyrics(text,row.artist,row.title)
   return null
  }
 
- return {getCover,getCoverByUrl,primeCover,getLyrics}
+ return {getCover,getCoverByUrl:url=>fetchImage(url),primeCover,getLyrics,
+  clear(){meta.clear();images.clear();lyrics.clear()}}
 }

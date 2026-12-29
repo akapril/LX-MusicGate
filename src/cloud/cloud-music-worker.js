@@ -17,7 +17,7 @@ import {privateHeaders,md5Hex,safeEq,parseUsers} from './auth.js'
 import {handleApi} from './settings-api.js'
 import {findTrack,findTrackByMeta,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
 import {searchAll} from './search.js'
-import {fetchCoverUrl,fetchLyrics,parseStructured} from './extras.js'
+import {fetchCoverUrl,fetchCoverImage,fetchLyrics,parseStructured} from './extras.js'
 import {preferences,loadPool,refreshPool,refreshChartsInD1,loadCharts,cachedCharts} from './discovery.js'
 import {history,playback,getActiveScript,ensureCircuitHydrated,resolveWithFallback,hasRecentFailure,evictTrackUrl} from './playback.js'
 
@@ -360,19 +360,14 @@ export default {
      const match=(await ensureBaseSongs()).find(s=>cid.startsWith('lxr-')?s.artistId===cid:s.albumId===cid)
      if(match)tr=await findTrack(db,currentUser,match.id)
     }
-    if(tr){imgUrl=await fetchCoverUrl(tr);if(imgUrl)break}
+    if(tr){imgUrl=await fetchCoverUrl(tr,currentUser);if(imgUrl)break}
    }
-   if(!imgUrl||!isSafePublicHttpUrl(imgUrl))return reply(missing)
-   try{
-    const ir=await fetch(imgUrl,{signal:AbortSignal.timeout(4500)})
-    if(!ir.ok)return reply(missing)
-    return new Response(ir.body,{headers:{'Content-Type':ir.headers.get('content-type')||'image/jpeg','Cache-Control':'private, max-age=3600'}})
-   }catch{return reply(missing)}
+   return await fetchCoverImage(imgUrl,currentUser,isSafePublicHttpUrl)||reply(missing)
   }
   if(action==='getLyrics'||action==='getLyricsBySongId'){
    const reqArtist=get('artist').trim(),reqTitle=get('title').trim()
    const tr=await findTrack(db,currentUser,get('id'))||(action==='getLyrics'?await findTrackByMeta(reqArtist,reqTitle,currentUser):null)
-   const lrc=tr&&await fetchLyrics(tr)
+   const lrc=tr&&await fetchLyrics(tr,currentUser)
    if(action==='getLyricsBySongId')return reply(lrc?parseStructured(lrc,tr.artist,tr.title)||{lyricsList:{structuredLyrics:[]}}:{lyricsList:{structuredLyrics:[]}})
    return reply(lrc?{lyrics:{artist:reqArtist||tr.artist,title:reqTitle||tr.title,value:normalizeLrc(lrc)}}:{lyrics:{}})
   }

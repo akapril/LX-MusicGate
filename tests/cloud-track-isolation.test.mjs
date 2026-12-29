@@ -29,7 +29,7 @@ function database(t){
  const save=(user,id,rid,title)=>sql.prepare("INSERT INTO user_tracks(username,id,source,sourceId,title,artist,refs,coverUrl,added) VALUES(?,?,'kw',?,?,'测试组',?,?,'')").run(user,id,rid,title,JSON.stringify({rid}),'https://example.org/'+rid)
  t.mock.method(globalThis,'fetch',async raw=>{
   const url=new URL(raw)
-  if(url.hostname==='example.org')return new Response(url.pathname)
+  if(url.hostname==='example.org')return new Response(url.pathname,{headers:{'Content-Type':'image/png'}})
   if(url.hostname==='www.kuwo.cn')return Response.json({data:{lrclist:[{time:0,lineLyric:url.searchParams.get('musicId')}]}})
   return Response.json({})
  })

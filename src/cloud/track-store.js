@@ -1,3 +1,4 @@
+import {lyricScorer} from '../shared/lyrics.js'
 import {cachedCharts,loadCharts} from './discovery.js'
 import {refsForStorage} from '../shared/track-match.js'
 import {searchAll} from './search.js'
@@ -127,18 +128,8 @@ export function rememberPlayback(username,row){
 export async function findTrackByMeta(rawArtist,rawTitle,username=''){
  const artist=String(rawArtist||'').trim(),title=String(rawTitle||'').trim()
  if(!title)return null
- const normMeta=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[\s()（）【】\[\]·・\-_,.，。!！?？'"“”‘’|｜《》]/gu,'')
  const stripMeta=s=>String(s||'').replace(/[（(][^()（）]{0,48}[)）]/gu,' ').replace(/[|｜].*$/u,' ').replace(/\s+/gu,' ').trim()
- const nt=normMeta(stripMeta(title))||normMeta(title),na=normMeta(stripMeta(artist))||normMeta(artist)
- const score=r=>{
-  if(!r?.title)return -1
-  const rt=normMeta(stripMeta(r.title))||normMeta(r.title),ra=normMeta(stripMeta(r.artist))||normMeta(r.artist)
-  const titleHit=rt===nt?2:(rt.startsWith(nt)||nt.startsWith(rt)?1:0)
-  if(!titleHit)return -1
-  const artistHit=!na?1:(ra===na?3:(ra.includes(na)||na.includes(ra)?2:0))
-   const exactBonus=normMeta(r.title)===normMeta(title)?1:0
-   return artistHit*10+titleHit*2+exactBonus
- }
+ const score=lyricScorer(artist,title)
  const pick=rows=>{
   let best=null,bestScore=-1
   for(const r of rows){
@@ -146,7 +137,7 @@ export async function findTrackByMeta(rawArtist,rawTitle,username=''){
    const s=score(r)
    if(s>bestScore||(s===bestScore&&r.username&&!best?.username)){bestScore=s;best=r}
   }
-  return bestScore>=12?best:(bestScore>=10&&!na?best:null)
+  return bestScore>=12?best:(bestScore>=10&&!artist?best:null)
  }
  const recent=username?lastPlayedByUser.get(username):null
  if(recent&&Date.now()-recent.at<180000&&score(recent.row)>=12)return recent.row

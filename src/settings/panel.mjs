@@ -1,3 +1,4 @@
+import {lyricScorer} from '../shared/lyrics.js'
 import {validPlatform,platforms} from '../shared/lx-platforms.js'
 import {fetchPool,mergePool} from '../providers/discovery-pool.js'
 import {displaySettings,validDisplay} from './display-settings.js'
@@ -314,7 +315,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   if(data.action==='poolStatus')return send({ok:true,...poolStatus()})
   if(data.action==='listScripts')return send({ok:true,scripts:metadata(scriptList(current,profile))})
   if(data.action==='resetCircuit')lxStream.resetHostCircuit()
-  if(data.action==='clearCache')lxStream.clearCache()
+  if(data.action==='clearCache'){lxStream.clearCache();lxExtras.clear()}
   if(['resetCircuit','clearCache'].includes(data.action))return send({ok:true,...lxStream.diagnostics()})
   if(data.action==='refreshPool')return send(await refreshPool())
   if(scriptActions.includes(data.action)){
@@ -506,22 +507,12 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   if(!lxStream.enabled)return null
   const artist=String(rawArtist||'').trim(),title=String(rawTitle||'').trim()
   if(!title)return null
-  const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[\s()（）【】\[\]·・\-_,.，。!！?？'"“”‘’|｜《》]/gu,'')
   const strip=s=>String(s||'').replace(/[（(][^()（）]{0,48}[)）]/gu,' ').replace(/[|｜].*$/u,' ').replace(/\s+/gu,' ').trim()
-  const nt=norm(strip(title))||norm(title),na=norm(strip(artist))||norm(artist)
-  const score=r=>{
-   if(!r?.title)return -1
-   const rt=norm(strip(r.title))||norm(r.title),ra=norm(strip(r.artist))||norm(r.artist)
-   const titleHit=rt===nt?2:(rt.startsWith(nt)||nt.startsWith(rt)?1:0)
-   if(!titleHit)return -1
-   const artistHit=!na?1:(ra===na?3:(ra.includes(na)||na.includes(ra)?2:0))
-   const exactBonus=norm(r.title)===norm(title)?1:0
-   return artistHit*10+titleHit*2+exactBonus
-  }
+  const score=lyricScorer(artist,title)
   const pick=rows=>{
    let best=null,bestScore=-1
    for(const r of rows){const s=score(r);if(s>bestScore){bestScore=s;best=r}}
-   return bestScore>=12?best:(bestScore>=10&&!na?best:null)
+   return bestScore>=12?best:(bestScore>=10&&!artist?best:null)
   }
   const recent=username?lastPlayedByUser.get(username):null
   let match=(recent&&Date.now()-recent.at<180000&&score(recent.row)>=12)?recent.row:null
