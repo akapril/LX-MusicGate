@@ -1,0 +1,367 @@
+import {readFileSync,renameSync,writeFileSync,rmSync} from 'node:fs'
+import {randomBytes} from 'node:crypto'
+import {recording,knownResults} from './lx-recordings.mjs'
+import {aggregateRedirect} from './lx-redirect.mjs'
+import {createLXAdapter} from './lx-adapter.mjs'
+import {createLXStream} from './lx-stream.mjs'
+import {createLXExtras} from './lx-extras.mjs'
+import {createLXCharts} from './lx-charts.mjs'
+import {parseNeteaseInput,fetchNeteaseUserPlaylists,fetchNeteasePlaylist,matchNeteaseTracks} from './netease-import.mjs'
+import {authorizedService} from './authorized-service.mjs'
+import {connectedLibrary} from './connected-library.mjs'
+import {importScript} from './source-import.mjs'
+import {access} from './panel-auth.mjs'
+import {selectScript,publicId,sample,describeScript} from './panel-library.mjs'
+import {settingsPage} from './settings-page.js'
+
+const defaults={providers:['kw','tx','kg'],mode:'library',script:''}
+const defaultPrivateOrigin=(process.env.PRIVATE_ORIGIN||'').replace(/\/+$/,'')
+function config(raw){
+ if(!raw||!['library','public','lx'].includes(raw.mode)||!Array.isArray(raw.providers)||
+    raw.providers.length>3||!raw.providers.every(p=>defaults.providers.includes(p))||
+    typeof raw.script!=='string'||Buffer.byteLength(raw.script)>262144||raw.script.includes('\0'))return null
+ if(raw.quality!=null&&!['auto','128k','320k','flac','flac24bit'].includes(raw.quality))return null
+ return {mode:raw.mode,providers:[...new Set(raw.providers)],script:raw.script,...(raw.quality?{quality:raw.quality}:{})}
+}
+function read(url,fallback=''){
+ try{return readFileSync(url,'utf8').trim()}catch{return fallback}
+}
+function atomic(file,value){
+ const temp=new URL('settings.'+randomBytes(8).toString('hex')+'.tmp',file)
+ try{
+  writeFileSync(temp,JSON.stringify(value),{mode:0o600,flag:'wx',flush:true})
+  renameSync(temp,file)
+ }finally{rmSync(temp,{force:true})}
+}
+export function createPanel({dataDir,pass,passes,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importScript,fallbackSearch,transcodeOgg=true}){
+ const target=new URL('source-settings.json',dataDir)
+ const key=read(new URL('panel-key',dataDir))
+ let cloudOrigin=read(new URL('panel-origin',dataDir))
+ if(!/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(cloudOrigin))cloudOrigin=''
+ const libraryFile=new URL('connected-library.json',dataDir)
+ let current=defaults, profile=null, library=connectedLibrary(null,open),revision=0
+ if(!testing){
+  try{
+   const stored=JSON.parse(read(target))
+   current=config(stored)||defaults
+   if(current.mode==='lx')profile=stored.profile||null
+  }catch{}
+  try{library=connectedLibrary(JSON.parse(read(libraryFile)),open)}catch{}
+ }
+ const redirectFile=new URL('public-redirect.json',dataDir)
+ let publicRedirect=!testing&&read(redirectFile)==='true'
+ const lxRedirectFile=new URL('lx-redirect.json',dataDir)
+ const lxRedirect=aggregateRedirect({getConfig:()=>current,open,enabled:!testing&&read(lxRedirectFile)==='true',
+  persist:value=>{if(!testing)atomic(lxRedirectFile,value)}})
+ const matchFile=new URL('lx-match.json',dataDir)
+ let matchEnabled=!testing&&read(matchFile)==='true'
+ const lxStreamFile=new URL('lx-stream.json',dataDir)
+ let savedStream=null
+ if(!testing)try{
+  const rawStream=JSON.parse(read(lxStreamFile))
+  if(typeof rawStream==='boolean')savedStream={enabled:rawStream,mode:'proxy'}
+  else if(rawStream&&typeof rawStream==='object')savedStream={enabled:rawStream.enabled===true,mode:rawStream.mode==='redirect'?'redirect':'proxy'}
+ }catch{}
+ const lxStream=createLXStream({getConfig:()=>current,getProfile:()=>profile,enabled:savedStream?.enabled===true,mode:savedStream?.mode||'proxy',
+  persist:value=>{if(!testing)atomic(lxStreamFile,value)},fallbackSearch,transcodeOgg})
+ const lxExtras=createLXExtras()
+ const lxCharts=createLXCharts({primeCover:(row,url)=>lxExtras.primeCover(row,url)})
+ const loadCharts=async({force=false}={})=>{
+  if(!lxStream.enabled)return []
+  const list=await lxCharts.listCharts({force})
+  for(const chart of list)collections?.registerTracks?.(chart.tracks)
+  return list
+ }
+ const getChart=async id=>{
+  if(!lxStream.enabled)return null
+  const chart=await lxCharts.getChart(id)
+  if(chart)collections?.registerTracks?.(chart.tracks)
+  return chart
+ }
+ const lxCoverForId=async(rawId,songs=[],targetCollections=collections)=>{
+  if(!lxStream.enabled||!rawId)return null
+  const candidates=[rawId]
+  const stripped=rawId.replace(/^(?:al|ar|so)-/,'')
+  if(stripped!==rawId)candidates.push(stripped)
+  for(const id of candidates){
+   if(id.startsWith('chart-')){
+    const url=lxCharts.coverUrl(id)||(await getChart(id))?.coverUrl
+    if(url){
+     const img=await lxExtras.getCoverByUrl(url)
+     if(img)return img
+    }
+    const first=(await getChart(id))?.tracks?.[0]
+    if(first){
+     const img=await lxExtras.getCover(first)
+     if(img)return img
+    }
+    continue
+   }
+   const direct=lxCharts.findTrack(id)||targetCollections?.identify?.(id)||targetCollections?.coverFor?.(id,songs)
+   if(direct){
+    const img=await lxExtras.getCover(direct)
+    if(img)return img
+   }
+  }
+  return null
+ }
+ const matching=()=>matchEnabled&&lxRedirect.state().lxRedirectAvailable
+ const playbackState=()=>({...lxRedirect.state(),lxMatch:matching(),...lxStream.state()})
+ const serviceFile=new URL('authorized-service.json',dataDir)
+ let saved
+ if(!testing)try{saved=JSON.parse(read(serviceFile))}catch{}
+ const service=authorizedService({open,saved,
+  persist:value=>{if(!testing)atomic(serviceFile,value)},
+  remove:()=>{if(!testing)rmSync(serviceFile,{force:true})}
+ })
+ const adapterFile=new URL('lx-adapter.json',dataDir)
+ let adapterState
+ if(!testing)try{adapterState=JSON.parse(read(adapterFile))}catch{}
+ const adapter=createLXAdapter({saved:adapterState,collections,localLibrary,publicTrack,streamPublic,getLibrary:()=>library,
+  persist:value=>{if(!testing)atomic(adapterFile,value)},
+  remove:()=>{if(!testing)rmSync(adapterFile,{force:true})}
+ })
+ const matchService=row=>service.match(row)||adapter.match(row)
+ const memo=new Map()
+ function reset(){memo.clear();revision++;lxRedirect.reset();lxStream.reset()}
+ async function choose(row,localId){
+  if(!row)return null
+  if(current.mode==='library')return localId
+  if(current.mode==='public')return publicId(row)||localId
+  const id=JSON.stringify([row.source,row.sourceId,row.refs,localId,row.title,row.artist,row.album,row.duration])
+  const pending=memo.get(id)
+  if(pending&&pending.expires>Date.now())return pending.work
+  const gen=revision
+  const work=selectScript(current.script,row,localId,{quality:current.quality,profile,library}).then(result=>gen===revision?result:null)
+  if(memo.size>=300)memo.delete(memo.keys().next().value)
+  memo.set(id,{work,expires:Date.now()+120000})
+  const result=await work
+  if(!result&&memo.get(id)?.work===work)memo.delete(id)
+  return result
+ }
+ function save(value,nextProfile){
+  if(!testing)atomic(target,{...value,...(nextProfile?{profile:nextProfile}:{})})
+  current=value
+  profile=nextProfile
+  reset()
+ }
+ const search=provider=>(query,sources)=>{
+  const selected=sources.filter(s=>current.providers.includes(s))
+  if(!matching())return provider(query,selected)
+  const gen=revision
+  const combine=rows=>gen===revision?knownResults(query,selected,Array.isArray(rows)?rows:[]):[]
+  return Promise.resolve().then(()=>provider(query,selected)).then(combine,()=>combine([]))
+ }
+ async function handle(request){
+  const pathname=new URL(request.url).pathname
+  const activePrivateOrigin=testing?'http://127.0.0.1:18728':(defaultPrivateOrigin||read(new URL('private-origin',dataDir))||new URL(request.url).origin)
+  const {headers,allowed,check}=access(request,{privateOrigin:activePrivateOrigin,cloudOrigin,key,pass,passes})
+  const send=(body,status=200)=>Response.json(body,{status,headers})
+  const fail=(message,status=400)=>send({ok:false,message},status)
+  if(!allowed)return fail('不允许此来源',403)
+  if(pathname==='/'||pathname==='/settings'){
+   if(!['GET','HEAD'].includes(request.method))return fail('请求方式无效',405)
+   const nonce=randomBytes(20).toString('base64')
+   const policy="default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; connect-src 'self'"
+   return new Response(request.method==='HEAD'?null:settingsPage(nonce),{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':policy,'X-Frame-Options':'DENY'}})
+  }
+  if(request.method==='OPTIONS')return new Response(null,{status:204,headers})
+  if(request.method!=='POST'||!/^application\/json\b/i.test(request.headers.get('content-type')||''))return fail('仅接受 JSON 请求',415)
+  let data
+  try{data=await request.json()}catch{return fail('请求格式错误')}
+  if(!check(data?.password))return fail('登录已过期或密码错误，请刷新页面重试',401)
+  if(data.action==='read')return send({ok:true,config:current,profile,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect,...playbackState()})
+  if(data.action==='setLXMatch'){
+   if(typeof data.enabled!=='boolean'||data.enabled&&!lxRedirect.state().lxRedirectAvailable)return fail('请先保存兼容的洛雪脚本。')
+   try{if(!testing)atomic(matchFile,data.enabled)}catch{return fail('保存失败，原设置未变。',500)}
+   matchEnabled=data.enabled
+   reset()
+   return send({ok:true,...playbackState(),message:matching()?'已开启自动匹配可播版本。':'已关闭自动匹配。'})
+  }
+  if(data.action==='setLXStream'){
+   if(typeof data.enabled!=='boolean')return fail('请选择是否开启自定义源在线点播。')
+   if(data.mode!==undefined&&!['proxy','redirect'].includes(data.mode))return fail('请选择有效的播放方式。')
+   try{
+    const state=lxStream.set(data.enabled,data.mode)
+    if(!state)return fail('请先在「自定义 LX」中保存脚本，再开启在线点播。')
+    return send({ok:true,...state,message:state.lxStream?'已开启自定义源在线点播（'+(state.lxStreamMode==='redirect'?'302 直连':'服务端代理')+'）。':'已关闭自定义源在线点播。'})
+   }catch{return fail('保存失败，原设置未变。',500)}
+  }
+  if(data.action==='testLXStream'){
+   const target=data.track&&typeof data.track==='object'?data.track:collections?.adapterTracks?.()?.[0]||sample(localLibrary)[0]
+   const result=await lxStream.test(target)
+   return send(result,result.ok?200:400)
+  }
+  if(data.action==='listNeteasePlaylists'){
+   const parsed=parseNeteaseInput(data.input,'uid')
+   if(!parsed||parsed.type!=='uid')return fail('请输入有效的网易云用户 UID 或个人主页链接。')
+   try{
+    const playlists=await fetchNeteaseUserPlaylists(parsed.id,{open})
+    return send({ok:true,playlists,message:playlists.length?'找到 '+playlists.length+' 张公开歌单。':'未找到公开歌单（私密歌单无法免登录读取）。'})
+   }catch{return fail('读取网易云公开歌单失败，请确认 UID 正确且歌单已设为公开。',502)}
+  }
+  if(data.action==='importNeteasePlaylist'){
+   const parsed=parseNeteaseInput(data.input,'playlist')
+   if(!parsed||parsed.type!=='playlist')return fail('请输入有效的网易云歌单链接或歌单 ID。')
+   if(!fallbackSearch)return fail('当前未开启在线搜索，无法匹配歌单曲目。')
+   try{
+    const pl=await fetchNeteasePlaylist(parsed.id,{open,maxTracks:200})
+    if(!pl.tracks.length)return fail('该歌单为空或设为私密，无法导入。')
+    const {matched,unmatched}=await matchNeteaseTracks(pl.tracks,fallbackSearch)
+    if(!matched.length)return fail('未在酷我/QQ/酷狗中匹配到可播曲目，未创建歌单。')
+    for(const item of matched)if(item.coverUrl)lxExtras.primeCover(item.track,item.coverUrl)
+    const stats=collections.importLists([{name:pl.name,tracks:matched.map(m=>m.track)}])
+    const skippedMsg=unmatched>0?'，未匹配 '+unmatched+' 首':''
+    const createdMsg=stats.skipped?'（歌单已存在，跳过重复创建）':'（已保存到「我的歌单」，回音流下拉刷新即可查看）'
+    return send({ok:true,name:pl.name,total:pl.tracks.length,matched:matched.length,unmatched,stats,
+     message:'歌单《'+pl.name+'》共 '+pl.tracks.length+' 首，已匹配 '+matched.length+' 首'+skippedMsg+createdMsg})
+   }catch{return fail('导入网易云歌单失败，请确认链接有效且歌单已设为公开。',502)}
+  }
+  if(data.action==='setLXRedirect'){
+   try{
+    const state=lxRedirect.set(data.enabled)
+    if(!state)return fail('请先保存已支持的洛雪脚本，再切换直连。')
+    return send({ok:true,...state,message:state.lxRedirect?'已开启洛雪 302 直连，仅限可核验录音。':'已停用洛雪 302 直连。'})
+   }catch{return fail('保存失败，原设置未变。',500)}
+  }
+  if(data.action==='testLXRedirect'){
+   const result=await lxRedirect.test()
+   if(!result)return fail('请先保存已支持的洛雪脚本。')
+   return send({ok:true,status:result.status,ready:!!result.id,message:result.message})
+  }
+  if(data.action==='setPublicRedirect'){
+   if(typeof data.enabled!=='boolean')return fail('请选择是否使用公版录音直连。')
+   try{if(!testing)atomic(redirectFile,data.enabled)}catch{return fail('未能保存直连设置，原设置未变。',500)}
+   publicRedirect=data.enabled
+   return send({ok:true,publicRedirect,message:publicRedirect?'公版录音已开启 302 直连。':'公版录音已恢复服务端转发。'})
+  }
+  if(['testAdapter','connectAdapter','disconnectAdapter','adapterProgress'].includes(data.action)){
+   try{
+    const result=await adapter.manage(data)
+    return send(result,result.ok?200:400)
+   }catch{return fail('未能更新适配器，请检查 Mac 的配置。',500)}
+  }
+  if(['testService','connectService','refreshService','disconnectService'].includes(data.action)){
+   try{
+    const result=await service.manage(data.action,data.service)
+    return send({ok:true,...result})
+   }catch(error){
+    const messages={
+     SUPERSEDED:'连接已变更，请刷新页面确认。',NO_SERVICE:'请先连接授权音乐服务。',
+     CATALOG_INVALID:'曲目清单无效。请检查字段、重复 ID 和重复关联，最多 5000 首。原设置未变。',
+     PROBE_FAILED:'清单读取成功，但第一首的音频验证失败。请检查 HEAD、文件大小、音频类型和 Range 分段响应。原设置未变。',
+     SERVICE_UNAVAILABLE:'无法读取曲库。请检查公开 HTTPS 地址、令牌和 /v1/tracks 的 JSON 响应。原设置未变。'
+    }
+    return fail(Object.hasOwn(messages,error.message)?messages[error.message]:'操作失败，请检查 Mac 上的配置。')
+   }
+  }
+  if(data.action==='connectLibrary'){
+   try{
+    const candidate=connectedLibrary(data.library,open)
+    const account=await candidate.connect()
+    if(!testing)atomic(libraryFile,account)
+    library=candidate
+    reset()
+    return send({ok:true,library:library.summary,message:'已连接文件库。'})
+   }catch{return fail('连接失败。请核对 HTTPS WebDAV 目录、账号和应用密码。原文件库未变。')}
+  }
+  if(data.action==='disconnectLibrary'){
+   try{if(!testing)rmSync(libraryFile,{force:true})}catch{return fail('未能移除连接，请重试。',500)}
+   library=connectedLibrary(null,open)
+   reset()
+   return send({ok:true,library:null,message:'已断开文件库，本机曲库仍可用。'})
+  }
+  if(data.action==='import'||data.action==='inspect'){
+   let script=data.script
+   if(data.action==='import'){
+    try{script=await importer(data.url)}catch{return fail('无法读取脚本。请使用公开 HTTPS 直链，或选择本机 .js 文件。')}
+   }
+   try{
+    const detail=await describeScript(script)
+    return send({ok:true,profile:detail,...(data.action==='import'?{script}:{})})
+   }catch{return fail('脚本初始化失败。请检查脚本是否注册 musicUrl 并声明酷我、QQ 音乐或酷狗。')}
+  }
+  const next=config(data.config)
+  if(!next||!['save','test'].includes(data.action))return fail('请检查平台、播放模式、音质和脚本大小')
+  let nextProfile=null
+  if(next.mode==='lx'){
+   try{nextProfile=await describeScript(next.script)}
+   catch{return fail('脚本初始化失败。请检查平台声明和 musicUrl 处理函数，原设置未变。')}
+   const labels={kw:'酷我',tx:'QQ 音乐',kg:'酷狗'}
+   const names=Object.keys(nextProfile.sources).map(k=>labels[k]).join('、')
+   if(data.action==='test')return send({ok:true,profile:nextProfile,message:'脚本初始化成功，支持'+names+'。实际音频在点播时验证。'})
+  }
+  const [row,localId]=sample(localLibrary)
+  const result=next.mode==='public'?publicId(row):localId
+  if(data.action==='test'){
+   if(!result)return fail('Mac 曲库中未找到测试用的《友谊地久天长》，原设置未变。')
+   const req=new Request('http://localhost/',{headers:{Range:'bytes=0-4095'}})
+   const online=!!publicTrack(result)
+   try{
+    const r=await (online?streamPublic(req,result):localLibrary.stream(req,result))
+    if(r?.status!==206||!/^bytes 0-4095\//.test(r.headers.get('Content-Range')||'')){
+     await r?.body?.cancel()
+     throw Error()
+    }
+    const bytes=Buffer.from(await r.arrayBuffer())
+    if(bytes.length!==4096||online&&bytes.toString('ascii',0,4)!=='OggS')throw Error()
+   }catch{return fail('未能读取测试音频，请检查连接。原设置未变。',502)}
+   const source=online?'在线公版录音':'Mac 本机文件'
+   return send({ok:true,message:'已读到《友谊地久天长》的音频片段，来源为 '+source+'。测试未保存设置。'})
+  }
+  try{save(next,nextProfile)}catch{return fail('Mac 未能写入配置，原设置未变',500)}
+  return send({ok:true,config:current,profile,library:library.summary,...playbackState(),message:'已保存，下一次搜索或播放立即生效。'})
+ }
+ function fallback(row,localId){
+  if(!matching()||!row)return null
+  if(recording(row))return 'live-1910'
+  return localId||null
+ }
+ function binding(){
+  if(current.mode==='library'&&!service.summary&&!adapter.summary)return null
+  const mode=current.mode,active=profile,auto=matching(),onlineStream=lxStream.enabled
+  return (row,local)=>{
+   const matched=matchService(row)
+   if(matched)return matched
+   if(onlineStream&&(!active||active.sources[row.source]?.length)){
+    return {id:local?.id,duration:local?.duration||row.duration,pending:true,onlinePlayable:true,coverArt:local?.coverArt||row.id,
+     suffix:local?.suffix||'mp3',contentType:local?.contentType||'audio/mpeg',size:local?.size,bitRate:local?.bitRate}
+   }
+   if(auto){
+    if(recording(row))return publicTrack('live-1910')
+    return local||null
+   }
+   if(mode==='library')return local
+   const online=publicTrack(publicId(row))
+   if(mode==='public')return online||local
+   if(active&&!active.sources[row.source])return local||null
+   // Custom sources resolve on play. A declaration alone is not proof of audio.
+   return {id:local?.id,duration:local?.duration||row.duration,pending:true}
+  }
+ }
+ const lxSearchArtist=async artist=>{
+  if(!lxStream.enabled||!fallbackSearch||!artist)return []
+  const cleaned=String(artist).replace(/[（(][^()（）]{0,48}[)）]/gu,' ').trim()||String(artist).trim()
+  if(!cleaned)return []
+  try{
+   const rows=await fallbackSearch(cleaned,['kw','tx','kg'])
+   if(!Array.isArray(rows)||!rows.length)return []
+   const normalized=rows.slice(0,30)
+   collections?.registerTracks?.(normalized)
+   return normalized
+  }catch{return []}
+ }
+ return {handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
+  get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
+  lxCover:row=>lxStream.enabled?lxExtras.getCover(row):null,
+  lxCoverForId,
+  lxCharts:loadCharts,
+  refreshCharts:()=>loadCharts({force:true}),
+  lxChart:getChart,
+  lxFindTrack:id=>lxCharts.findTrack(id),
+  lxSearchArtist,
+  lxLyrics:(action,row)=>lxStream.enabled?lxExtras.getLyrics(action,row):null,
+  serviceTracks:()=>service.tracks().concat(adapter.tracks()),matchService,
+  streamService:(request,id)=>adapter.stream(request,id)??service.stream(request,id),adapterRequest:adapter.request,
+  stream:(request,id)=>library.stream(request,id)}
+}

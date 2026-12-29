@@ -1,0 +1,115 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,readFileSync,writeFileSync,statSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {pathToFileURL} from 'node:url'
+import {join} from 'node:path'
+import {createHash} from 'node:crypto'
+import {createPanel} from './panel.mjs'
+import cloud from './cloud-entry.js'
+const privateOrigin='https://example-node.example-tailnet.ts.net:10443'
+const cloudOrigin='https://lx-settings-example.test.workers.dev'
+const pass='fixture-only'
+const key='ac'.repeat(32)
+const register='lx.send("inited",{sources:{kw:{type:"music",actions:["musicUrl"],qualitys:["128k","flac"]}}});'
+const custom={mode:'lx',providers:['kw'],script:register+'lx.on("request",()=> "https://upload.wikimedia.org/wikipedia/commons/e/e3/Auld_Lang_Syne.ogg")'}
+const row={title:'Auld Lang Syne',artist:'Frank C. Stanley',duration:140,source:'kw',sourceId:'325730424'}
+function panelFixture(t){
+ const path=mkdtempSync(join(tmpdir(),'lx-panel-test-'))
+ t.after(()=>rmSync(path,{recursive:true,force:true}))
+ const dataDir=pathToFileURL(path+'/')
+ writeFileSync(new URL('panel-origin',dataDir),cloudOrigin)
+ writeFileSync(new URL('panel-key',dataDir),key)
+ const audio=Buffer.alloc(4096)
+ audio.write('OggS')
+ const segment=()=>new Response(audio,{status:206,headers:{'content-range':'bytes 0-4095/1943425'}})
+ const options={dataDir,pass,localLibrary:{tracks:()=>[{...row,id:'local-demo'}],stream:segment},
+ publicTrack:id=>id==='live-1910'?{id,suffix:'ogg'}:undefined,
+ streamPublic:segment}
+ const panel=createPanel(options)
+ const send=async(action,fields={},origin=privateOrigin,target=panel)=>{
+  const r=await target.handle(new Request(privateOrigin+'/api/sources',{method:'POST',headers:{'Content-Type':'application/json',origin},
+    body:JSON.stringify({action,password:pass,...fields})}))
+  return {status:r.status,body:await r.json(),headers:r.headers}
+ }
+ return {panel,send,options,file:new URL('source-settings.json',dataDir)}
+}
+
+test('cloud signed page can read the paired Mac only when token and origin agree',async t=>{
+ const {send}=panelFixture(t)
+ const env={PRIVATE_ORIGIN:privateOrigin,PANEL_KEY:key,AUTH_HASH:createHash('sha256').update('lx:'+pass).digest('hex')}
+ const page=await cloud.fetch(new Request(cloudOrigin,{headers:{Authorization:'Basic '+Buffer.from('lx:'+pass).toString('base64')}}),env)
+ const html=await page.text()
+ const password=JSON.parse(html.match(/window.SETTINGS_AUTH=(\{[^<]+?\});/)[1]).p
+ const read=await send('read',{password},cloudOrigin)
+ assert.equal(read.status,200)
+ assert.equal(read.headers.get('Access-Control-Allow-Origin'),cloudOrigin)
+ assert.equal((await send('read',{},cloudOrigin)).status,401)
+ assert.equal((await send('read',{password})).status,401)
+ assert.equal((await send('read',{password},'null')).status,403)
+ assert.equal((await send('read',{password},cloudOrigin+'.invalid')).status,403)
+})
+test('test does not save, configured LX choices are restricted, persisted and cleared on switching modes',async t=>{
+ const {panel,send,options,file}=panelFixture(t)
+ assert.equal((await send('test',{config:custom})).status,200)
+ assert.equal((await send('read')).body.config.mode,'library')
+ assert.equal((await send('save',{config:custom})).status,200)
+ assert.equal(statSync(file).mode&0o777,0o600)
+ assert.deepEqual(JSON.parse(readFileSync(file)),{...custom,profile:(await send('read')).body.profile})
+ assert.equal(await panel.choose(row,'local-demo'),'live-1910')
+ assert.equal(await panel.choose({...row,title:'Unrelated title'},'local-demo'),null)
+ assert.equal(await createPanel(options).choose(row,null),'live-1910')
+ const query=panel.search((q,sources)=>sources)
+ assert.deepEqual(query('music',['kw','kg','tx']),['kw'])
+ for(const script of ['while(true){}','lx.request("https://example.invalid")','lx.on("request",()=>"https://example.invalid")']){
+  assert.equal((await send('save',{config:{...custom,script}})).status,400)
+  assert.deepEqual((await send('read')).body.config,custom)
+  assert.deepEqual(JSON.parse(readFileSync(file)),{...custom,profile:(await send('read')).body.profile})
+ }
+ const local={mode:'library',providers:[],script:''}
+ assert.equal((await send('save',{config:local})).status,200)
+ assert.deepEqual(query('music',['kw','kg','tx']),[])
+ assert.equal(await panel.choose(row,'local-demo'),'local-demo')
+ assert.equal(panel.binding(),null)
+})
+test('public recording without local duplicate is usable, failed media checks report failure',async t=>{
+ const {send,options,panel}=panelFixture(t)
+ const config={mode:'public',script:'',providers:['kw','tx']}
+ await send('save',{config})
+ assert.equal(panel.binding()(row,null).suffix,'ogg')
+ assert.equal(await panel.choose(row,null),'live-1910')
+ assert.equal(await panel.choose({...row,artist:'another singer'},null),null)
+ assert.equal((await send('test',{config},privateOrigin,createPanel({...options,streamPublic:()=>new Response('bad')}))).status,502)
+})
+test('external scripts are imported, not hard-coded, and neither save nor inspect require a particular song',async t=>{
+ const {send,options}=panelFixture(t)
+ const script='/** @name My Source */\n'+register+'lx.on("request",async()=>{throw Error("no recording")})'
+ const url='https://music.example.org/api/source?v=22'
+ const panel=createPanel({...options,importer:async input=>{assert.equal(input,url);return script}})
+ const api=(name,data)=>send(name,data,privateOrigin,panel)
+ const result=await api('import',{url})
+ assert.equal(result.status,200)
+ assert.equal(result.body.script,script)
+ assert.deepEqual(result.body.profile.sources.kw,['128k','flac'])
+ assert.equal(result.body.profile.name,'My Source')
+ assert.equal((await api('inspect',{script})).status,200)
+ assert.equal((await api('test',{config:{...custom,script}})).status,200)
+ assert.equal((await api('save',{config:{...custom,script}})).status,200)
+ assert.equal(await panel.choose(row,'local-demo'),null)
+ assert.equal(await panel.choose({...row,source:'tx'},'local-demo'),'local-demo')
+ assert.equal((await api('read')).body.config.script,script)
+})
+test('playback hands actual track IDs, quality and local catalog requests to the guest',async t=>{
+ const {send,panel}=panelFixture(t)
+ const script=register+`lx.on('request',async ({source,action,info})=>{
+   if(source!=='kw'||action!=='musicUrl'||info.musicInfo.meta.songId!=='a21'||info.type!=='flac')throw 1
+   return new Promise((resolve,reject)=>lx.request('https://library.invalid/tracks/'+info.musicInfo.localId,{method:'GET'},
+    (err,resp)=>err?reject(err):resolve(resp.body.url)))
+ })`
+ assert.equal((await send('save',{config:{...custom,script,quality:'flac'}})).status,200)
+ const song={...row,title:'Different',sourceId:'a21'}
+ assert.equal(await panel.choose(song,'local-demo'),'local-demo')
+ assert.equal(await panel.choose(row,'local-demo'),null)
+ assert.equal((await send('save',{config:{...custom,script,quality:'128k'}})).status,200)
+ assert.equal(await panel.choose(song,'local-demo'),null)
+})

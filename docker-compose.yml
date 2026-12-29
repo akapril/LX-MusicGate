@@ -1,0 +1,19 @@
+services:
+  lx-music-gate:
+    build: .
+    container_name: lx-music-gate
+    restart: unless-stopped
+    ports:
+      - "18726:18726"
+    environment:
+      # 必填：主账号 lx 的强密码
+      MUSIC_PASS: ${MUSIC_PASS:?请设置 MUSIC_PASS}
+      # 可选：额外多用户，JSON 格式，如 '{"alice":"strong-pass-here"}'
+      USERS_JSON: ${USERS_JSON:-}
+      LX_HOST: "0.0.0.0"
+      PORT: "18726"
+      LX_TAILSCALE_SERVE: "0"
+      LX_OGG_TRANSCODE: ${LX_OGG_TRANSCODE:-1}
+      LX_CHART_REFRESH_MS: ${LX_CHART_REFRESH_MS:-1800000}
+    volumes:
+      - ./data:/app/data

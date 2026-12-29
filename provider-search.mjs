@@ -1,0 +1,150 @@
+// Public song metadata only. Neither credentials nor caller URLs are forwarded.
+import {parseRows} from './lx-import.mjs'
+
+const endpoints={
+ kw:'https://search.kuwo.cn/r.s?ft=music&itemset=web_2013&client=kt&pn=0&rn=20&encoding=utf8&rformat=json&vipver=1&show_copyright_off=1&correct=1&nodjc=1&all=',
+ tx:'https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=20&format=json&inCharset=utf8&outCharset=utf-8&w=',
+ kg:'https://songsearch.kugou.com/song_search_v2?platform=WebFilter&pagesize=20&page=1&keyword='
+}
+const maxBytes=512*1024, maxTracks=20, maxActive=9, maxCached=90, ttl=180000
+function keyword(input){
+ if(typeof input!=='string'||input.length>180||/[\p{Cc}\p{Cf}]/u.test(input))return ''
+ const q=input.normalize('NFKC').trim().replace(/\s+/gu,' ')
+ if(q.length>120||!/[\p{L}\p{N}]/u.test(q))return ''
+ if(/[\\/@:=?#%{}]/u.test(q)||/\b(?:bearer|cookie|authorization|token|pass(?:word)?|api[-_ ]?key|secret)\b|密码|口令|密钥/i.test(q))return ''
+ if(/(?:^|\s)(?:lx-|local-|kw_|tx_|kg_|sk-|ghp_)|\d{8,}|[a-z0-9_-]{28,}|\b\d{1,3}(?:\.\d{1,3}){3}\b/i.test(q))return ''
+ if(/[\p{L}\d-]\.[a-z]{2,}(?:\b|$)|\.(?:mp3|m4a|aac|flac|wav|ogg|lxmc|lxlist)$/iu.test(q))return ''
+ return q
+}
+
+// Kuwo sometimes returns single-quoted JSON. Only translate the string
+// delimiters and escaped quotes. Any executable syntax fails JSON.parse.
+function parseKuwo(text){
+ try{return JSON.parse(text)}catch{}
+ let quoted=false,json=''
+ for(let i=0;i<text.length;i++){
+  const ch=text[i]
+  if(ch==="'"){quoted=!quoted;json+='"'}
+  else if(quoted&&ch==='\\'){
+   const next=text[++i]
+   json+=next==="'"?next:'\\'+next
+  }else if(ch==='"'){
+   if(!quoted)throw Error('Invalid delimiter')
+   json+='\\"'
+  }else json+=ch
+ }
+ return JSON.parse(json)
+}
+const entities={amp:'&',lt:'<',gt:'>',nbsp:' ',quot:'"',apos:"'"}
+function label(value){
+ if(typeof value!=='string'||value.length>2048)return ''
+ const text=value.replace(/<\/?em>/gi,'').replace(/&(amp|lt|gt|nbsp|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi,(_,name)=>{
+  const n=name.toLowerCase()
+  if(n[0]!=='#')return entities[n]
+  const code=n.startsWith('#x')?parseInt(n.slice(2),16):Number(n.slice(1))
+  return code>0&&code<=0x10ffff&&!(code>=0xd800&&code<=0xdfff)?String.fromCodePoint(code):''
+ }).replace(/\s+/gu,' ').trim()
+ if(/<[^>]*>|[\p{Cc}\p{Cf}]/u.test(text))throw Error('Invalid label')
+ return text
+}
+function id(value){
+ if(typeof value!=='string'&&!Number.isSafeInteger(value))return ''
+ return /^[1-9]\d{0,23}$/.test(value)?String(value):''
+}
+function track(source,r){
+ if(!r||typeof r!=='object')return
+ let row
+ if(source==='kw'){
+  if(typeof r.MUSICRID!=='string'||!/^MUSIC_[1-9]\d{0,23}$/.test(r.MUSICRID))return
+  row={rid:r.MUSICRID,name:label(r.SONGNAME),singer:label(r.ARTIST),album:label(r.ALBUM),duration:r.DURATION}
+ }else if(source==='tx'){
+  if(typeof r.songmid!=='string'||!(/^[A-Za-z0-9]{1,64}$/.test(r.songmid)))return
+  row={songmid:r.songmid,songId:id(r.songid),strMediaMid:r.strMediaMid,name:label(r.songname),
+   singer:r.singer.slice(0,20).map(s=>label(s.name)).filter(Boolean).join('、'),album:label(r.albumname),duration:r.interval}
+ }else{
+  const songId=id(r.Audioid)
+  if(!songId||typeof r.FileHash!=='string'||!/^[0-9a-f]{32}$/i.test(r.FileHash))return
+  row={meta:{songId,hash:r.FileHash,albumAudioId:id(r.MixSongID)||id(r.ID)},name:label(r.SongName),
+   singer:label(r.SingerName),album:label(r.AlbumName),duration:r.Duration}
+ }
+ if(!row.name||!row.singer||!/^\d{1,6}$/.test(row.duration)||Number(row.duration)<=0)return
+ return parseRows([{name:'Search',list:[{source,...row}]}])[0].tracks[0]
+}
+function collect(source,text){
+ const data=source==='kw'?parseKuwo(text):JSON.parse(text)
+ const rows=source==='kw'?data.abslist:source==='tx'?data.data?.song?.list:data.data?.lists
+ if(!Array.isArray(rows))throw Error('Missing results')
+ const results=new Map()
+ for(const row of rows.slice(0,80)){
+  try{
+   const item=track(source,row)
+   if(item&&!results.has(item.sourceId))results.set(item.sourceId,item)
+   if(results.size>=maxTracks)break
+  }catch{/* Drop malformed entries without hiding valid siblings. */}
+ }
+ return [...results.values()]
+}
+async function readBody(response){
+ const mime=response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+ const textType=/^(?:text|application)\/(?:plain|json|(?:x-)?javascript)$/.test(mime)
+ if(!textType||response.status!==200||response.redirected||Number(response.headers.get('content-length'))>maxBytes){
+  await response.body?.cancel()
+  throw Error('Unexpected response')
+ }
+ const decoder=new TextDecoder('utf-8',{fatal:true})
+ let size=0,text=''
+ for await(const bytes of response.body){
+  size+=bytes.byteLength
+  if(size>maxBytes)throw Error('Search response too large')
+  text+=decoder.decode(bytes,{stream:true})
+ }
+ return text+decoder.decode()
+}
+
+export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=3000}={}){
+ const cache=new Map(),pending=new Map()
+ const timeout=Number.isFinite(timeoutMs)?Math.max(1,Math.min(10000,timeoutMs)):3000
+ async function request(source,q){
+  const ctl=new AbortController()
+  let timer
+  try{
+   const expire=new Promise((_,reject)=>{
+    timer=setTimeout(()=>{ctl.abort();reject(Error('Timeout'))},timeout)
+   })
+   const load=async()=>{
+    const response=await fetchImpl(endpoints[source]+encodeURIComponent(q),{
+     redirect:'error',credentials:'omit',signal:ctl.signal
+    })
+    return readBody(response)
+   }
+   return collect(source,await Promise.race([load(),expire]))
+  }finally{clearTimeout(timer)}
+ }
+ function lookup(source,q){
+  const key=source+':'+q
+  const saved=cache.get(key)
+  if(saved&&saved.expires>Date.now())return saved.items
+  if(pending.has(key))return pending.get(key)
+  if(pending.size>=maxActive)return []
+  const task=request(source,q).then(items=>{
+   cache.delete(key)
+   if(cache.size>=maxCached)cache.delete(cache.keys().next().value)
+   cache.set(key,{items,expires:Date.now()+ttl})
+   return items
+  }).catch(()=>[]).finally(()=>pending.delete(key))
+  pending.set(key,task)
+  return task
+ }
+ return async (query,sources=['kw','tx','kg'])=>{
+  const q=keyword(query)
+  if(!q||!Array.isArray(sources))return []
+  const selected=[...new Set(sources.filter(s=>typeof s==='string'&&Object.hasOwn(endpoints,s)))]
+  const groups=await Promise.all(selected.map(s=>lookup(s,q)))
+  const tracks=[]
+  for(let i=0;i<maxTracks;i++)for(const rows of groups){
+   const item=rows[i]
+   if(item)tracks.push({...item,refs:{...item.refs}})
+  }
+  return tracks
+ }
+}

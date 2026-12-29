@@ -1,0 +1,394 @@
+import {discovery,daily} from './discovery.mjs'
+import {stations} from './stations.mjs'
+import {platforms,sourceIndex} from './lx-sources.mjs'
+import { DatabaseSync } from 'node:sqlite'
+import { createHash, randomUUID } from 'node:crypto'
+import { catalog, publicSong } from './catalog.js'
+
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32)
+const clean = text => String(text??'').replace(/[\x00-\x1f\x7f]/g,' ').trim()
+const now = () => new Date().toISOString()
+const mutations = new Set(['createPlaylist','updatePlaylist','deletePlaylist','star','unstar',
+  'scrobble','setRating','createBookmark','deleteBookmark','savePlayQueue','savePlayQueueByIndex',
+  'createInternetRadioStation','updateInternetRadioStation','deleteInternetRadioStation'])
+const dailyId='auto-daily'
+const saveActions=new Set(['star','createPlaylist','updatePlaylist','savePlayQueue','savePlayQueueByIndex','createBookmark','setRating'])
+const detailActions=new Set(['getSong','getAlbum','getAlbumInfo','getAlbumInfo2','getArtist','getArtistInfo','getArtistInfo2',
+ 'getMusicDirectory','getSimilarSongs','getSimilarSongs2','getTopSongs','scrobble'])
+function issue(code,message){throw Object.assign(new Error(message),{apiCode:code})}
+function requireItem(value){if(!value)issue(70,'Not found');return value}
+function valid(test){if(!test)issue(10,'Invalid or missing parameter')}
+function nameOf(name){
+  const text=clean(name)
+  valid(text && text.length<=256)
+  return text
+}
+function readTrack(row){
+  if(!row)return null
+  return {...row,refs:row.extra?JSON.parse(row.extra):{}}
+}
+function lxSong(row,index,viaScript=false){
+  const local=index(row)
+  const linked=viaScript?viaScript(row,local):local
+  const source=platforms[row.source]
+  const kind=linked?.id?.startsWith('svc-')?'授权曲库':linked?.pending?'LX 点播':linked?.id?.startsWith('live')?'在线公版':'本地'
+  const label=[source,linked?kind:'仅记录'].filter(Boolean).join(' · ')
+  const artistId='lxr-'+digest(row.artist),albumId='lxa-'+digest([row.artist,row.album])
+  return {
+    id:row.id,source:row.source,title:row.title+(label?' 〔'+label+'〕':''),artist:row.artist,artistId,
+    album:row.album||'洛雪导入',albumId,parent:albumId,type:'music',isDir:false,
+    ...(row.added?{created:row.added}:{}),
+    duration:linked?.duration||row.duration||0,
+    ...(linked?.onlinePlayable?{onlinePlayable:true,isVideo:false}:{}),
+    ...(linked?{fileId:linked.id,coverArt:linked.coverArt,size:linked.size,contentType:linked.contentType,suffix:linked.suffix,bitRate:linked.bitRate}:{})
+  }
+}
+
+export function collection(file,{recommendations=false,username='lx'}={}){
+  const db=new DatabaseSync(file)
+  db.exec('PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;')
+  db.exec(`CREATE TABLE IF NOT EXISTS stars (id TEXT PRIMARY KEY, at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS playlists (
+      id TEXT PRIMARY KEY,name TEXT NOT NULL,comment TEXT NOT NULL,shared INTEGER NOT NULL,
+      created TEXT NOT NULL,changed TEXT NOT NULL,entries TEXT NOT NULL,importKey TEXT UNIQUE
+    );
+    CREATE TABLE IF NOT EXISTS lx_tracks (
+      id TEXT PRIMARY KEY,source TEXT NOT NULL,sourceId TEXT NOT NULL,title TEXT NOT NULL,
+      artist TEXT NOT NULL,album TEXT NOT NULL,duration INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS lx_added (id TEXT PRIMARY KEY REFERENCES lx_tracks(id),added TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS lx_identifiers (
+      id TEXT PRIMARY KEY REFERENCES lx_tracks(id),extra TEXT NOT NULL
+    );`)
+  const history=discovery(db,username),radio=stations(db)
+  // Unselected search results exist only in a bounded, per-service memory cache.
+  const transient=new Map()
+  const query='SELECT t.*,r.extra,a.added FROM lx_tracks t LEFT JOIN lx_identifiers r ON r.id=t.id LEFT JOIN lx_added a ON a.id=t.id'
+  const addDate=db.prepare('INSERT OR IGNORE INTO lx_added VALUES(?,?)')
+  const allLX=db.prepare(query)
+  const findLX=db.prepare(query+' WHERE t.id=?')
+  const putRefs=db.prepare('INSERT INTO lx_identifiers VALUES(?,?) ON CONFLICT(id) DO UPDATE SET extra=excluded.extra')
+  const putLX=db.prepare('INSERT OR IGNORE INTO lx_tracks VALUES(?,?,?,?,?,?,?)')
+  const putStar=db.prepare('INSERT OR IGNORE INTO stars VALUES(?,?)')
+  const delStar=db.prepare('DELETE FROM stars WHERE id=?')
+  const listStars=db.prepare('SELECT id,at FROM stars ORDER BY at DESC,rowid DESC')
+  const getList=db.prepare('SELECT * FROM playlists WHERE id=?')
+  const putList=db.prepare('INSERT INTO playlists VALUES(?,?,?,?,?,?,?,?)')
+  const editList=db.prepare('UPDATE playlists SET name=?,comment=?,shared=?,changed=?,entries=? WHERE id=?')
+  const dropList=db.prepare('DELETE FROM playlists WHERE id=?')
+  const allLists=db.prepare('SELECT * FROM playlists ORDER BY rowid')
+  const seen=db.prepare('SELECT id FROM playlists WHERE importKey=?')
+  function atomic(fn){
+    db.exec('BEGIN IMMEDIATE')
+    try{const result=fn();db.exec('COMMIT');return result}
+    catch(err){db.exec('ROLLBACK');throw err}
+  }
+  function add(name,ids,fingerprint=null){
+    const id='pl-'+randomUUID(),date=now()
+    putList.run(id,nameOf(name),'',0,date,date,JSON.stringify(ids),fingerprint)
+    return id
+  }
+  function trackId(t){
+    const id='lx-'+digest([t.source,t.sourceId])
+    if(t.source==='kg'&&t.refs?.hash){
+      const prev=readTrack(findLX.get(id))||transient.get(id)
+      if(prev?.refs?.hash&&t.refs.hash!==prev.refs.hash)return 'lx-'+digest([t.source,t.sourceId,t.refs.hash])
+    }
+    return id
+  }
+  function storeTrack(t,id,stats){
+    const before=readTrack(findLX.get(id))
+    if(!before){
+      const change=putLX.run(id,t.source,t.sourceId,t.title,t.artist||'未知歌手',t.album||'',t.duration||0)
+      if(change.changes)addDate.run(id,now())
+      if(stats)stats.tracks+=change.changes
+    }
+    if(t.refs){
+      const extra=JSON.stringify({...before?.refs,...t.refs})
+      if(before?.extra!==extra)putRefs.run(id,extra)
+    }
+    return id
+  }
+  function importLists(lists){
+    const stats={created:0,skipped:0,entries:0,tracks:0,starred:0}
+    return atomic(()=>{
+      for(const list of lists){
+        const ids=list.tracks.map(t=>storeTrack(t,trackId(t),stats))
+        const fingerprint=digest([list.name,!!list.favorite,ids])
+        if(seen.get(fingerprint)){stats.skipped++;continue}
+        const date=now()
+        list.tracks.forEach((t,i)=>{
+          if(list.favorite)stats.starred+=putStar.run(ids[i],date).changes
+        })
+        add(list.name,ids,fingerprint)
+        stats.created++;stats.entries+=ids.length
+      }
+      return stats
+    })
+  }
+  function resolve(id,local){
+    const row=readTrack(findLX.get(id))||transient.get(id)
+    return row?(lxSong(row,sourceIndex(local)).fileId??null):null
+  }
+  function registerTracks(rows){
+    if(!Array.isArray(rows))return
+    for(const t of rows){
+      if(!Object.hasOwn(platforms,t?.source)||!t.sourceId||!t.title)continue
+      const id=t.id||trackId(t)
+      const row={...t,id}
+      transient.delete(id)
+      transient.set(id,row)
+      if(transient.size>3000)transient.delete(transient.keys().next().value)
+    }
+  }
+  function handle(action,p,local,method,scope,viaScript=false,charts=[]){
+    const get=k=>p.get(k)||''
+    const multi=k=>[...p.getAll(k),...p.getAll(k+'[]')]
+    if(['ping','stream','download','getUser','getLicense','probe','lxProbe'].includes(action))return null
+    function work(){
+      const stationResult=radio(action,p)
+      if(stationResult)return stationResult
+      const idx=sourceIndex(local)
+      const wanted=new Set(['id','songId','songIdToAdd','artistId','albumId'].flatMap(multi))
+      const selected=new Map()
+      if(scope){
+        for(const t of scope.rows){
+          if(!Object.hasOwn(platforms,t.source)||!t.sourceId||!t.title)continue
+          const id=trackId(t)
+          const row={...t,id}
+          selected.set(id,row)
+          transient.delete(id)
+          transient.set(id,row)
+          if(transient.size>3000)transient.delete(transient.keys().next().value)
+        }
+      }else if(detailActions.has(action)||saveActions.has(action)){
+        const matchGroup=[...wanted].some(id=>id.startsWith('lxa-')||id.startsWith('lxr-'))
+        for(const [id,t] of transient){
+          let hit=wanted.has(id)
+          if(!hit&&matchGroup){
+            const song=lxSong(t,idx)
+            hit=wanted.has(song.artistId)||wanted.has(song.albumId)
+          }
+          if(!hit)continue
+          if(saveActions.has(action))storeTrack(t,id)
+          else selected.set(id,t)
+        }
+      }
+      const discoverActions=new Set(['getSimilarSongs','getSimilarSongs2','getTopSongs','getRandomSongs','getAlbumList','getAlbumList2','getAlbum','getArtist','getArtistInfo','getArtistInfo2','getSong'])
+      if(Array.isArray(charts)&&charts.length){
+        const currentListId=get('playlistId')||get('id')
+        const includeAll=discoverActions.has(action)
+        for(const chart of charts){
+          const stamp=chart.updated||now()
+          for(const t of chart.tracks||[]){
+            if(!Object.hasOwn(platforms,t?.source)||!t.sourceId||!t.title)continue
+            const id=t.id||trackId(t)
+            const row={...t,id,added:t.added||stamp}
+            if(includeAll||(action==='getPlaylist'&&currentListId===chart.id)){
+              if(!selected.has(id))selected.set(id,row)
+            }else if(detailActions.has(action)||saveActions.has(action)){
+              if(wanted.has(id)){
+                if(saveActions.has(action))storeTrack(row,id)
+                else selected.set(id,row)
+              }
+            }
+          }
+        }
+      }
+      const saved=allLX.all().map(readTrack)
+      const known=new Set(saved.map(row=>row.id))
+      const shown=saved.concat([...selected.values()].filter(row=>!known.has(row.id)))
+      let songs=local.concat(shown.map(row=>{
+        const song=lxSong(row,idx,viaScript)
+        if(scope&&selected.has(row.id))song.remoteHit=true
+        return song
+      }))
+      if(scope?.selected&&scope.selected!=='local')songs=songs.filter(s=>s.source===scope.selected)
+      if(scope?.playable)songs=songs.filter(s=>!s.id.startsWith('lx-')||s.fileId||s.onlinePlayable)
+      songs=history.decorate(songs)
+      const tracks=new Map(songs.map(s=>[s.id,s]))
+      const stars=new Map(listStars.all().map(r=>[r.id,r.at]))
+      function recommendation(detail){
+        const entries=daily(songs,stars).map(s=>s.id)
+        const midnight=new Date()
+        midnight.setHours(0,0,0,0)
+        const stamp=midnight.toISOString()
+        return playlist({id:dailyId,name:'每日推荐',comment:'按私人曲库、收藏和播放记录生成，仅含可播放曲目',
+          shared:0,created:stamp,changed:stamp,entries:JSON.stringify(entries)},detail)
+      }
+      function playlist(row,detail){
+        const {id,name,comment,shared,created,changed}=row
+        let duration=0,coverArt=row.coverArt
+        const ids=JSON.parse(row.entries)
+        const entry=[]
+        for(const k of ids){
+          const track=tracks.get(k)
+          duration+=track?.duration||0
+          if(!coverArt&&track?.coverArt)coverArt=track.coverArt
+          if(detail)entry.push(track?publicSong(track):{id:k,title:k.startsWith('svc-')?'授权曲库文件不可用':'本地文件不可用',isDir:false,type:'music',duration:0})
+        }
+        return {id,name,owner:username,comment,public:!!shared,created,changed,songCount:ids.length,duration,...(coverArt?{coverArt}:{}),...(detail?{entry}:{})}
+      }
+      function chartPlaylist(chart,detail){
+        const totalDuration=(chart.tracks||[]).reduce((sum,t)=>sum+(t.duration||0),0)
+        const base=playlist({
+          id:chart.id,name:chart.name,comment:chart.comment,shared:0,
+          created:chart.updated,changed:chart.updated,
+          entries:JSON.stringify((chart.tracks||[]).map(t=>t.id)),
+          coverArt:chart.id
+        },detail)
+        return {...base,duration:totalDuration||base.duration}
+      }
+      const getById=id=>requireItem(getList.get(id))
+      const checkIds=ids=>{valid(ids.length<=50000);for(const id of ids)requireItem(tracks.has(id))}
+      const listId=get('playlistId')||get('id')
+      function operation(){
+        if(recommendations&&listId===dailyId&&['createPlaylist','updatePlaylist','deletePlaylist'].includes(action))issue(50,'每日推荐为自动歌单')
+        if(listId.startsWith('chart-')&&['createPlaylist','updatePlaylist','deletePlaylist'].includes(action))issue(50,'排行榜为自动歌单')
+        // A transient search result can disappear after a restart. Count the
+        // underlying library file without inserting a new record on playback.
+        let params=p
+        if(action==='scrobble'&&selected.size){
+          params=new URLSearchParams(p)
+          params.delete('id')
+          params.delete('id[]')
+          for(const id of multi('id')){
+            const linked=tracks.get(id)?.fileId
+            params.append('id',linked&&!known.has(id)?linked:id)
+          }
+        }
+        const hasCharts=Array.isArray(charts)&&charts.length>0
+        if(hasCharts&&action==='getRandomSongs'){
+          const onlineSongs=songs.filter(s=>s.id.startsWith('lx-')&&s.coverArt)
+          if(onlineSongs.length){
+            const picked=history.handle(action,params,onlineSongs,stars,method)
+            if(picked)return picked
+          }
+        }
+        const discovered=history.handle(action,params,songs,stars,method)
+        if(discovered){
+          if(hasCharts&&(action==='getAlbumList'||action==='getAlbumList2')){
+            const key=action==='getAlbumList'?'albumList':'albumList2'
+            const albumType=get('type')
+            if((albumType==='frequent'||albumType==='recent')&&!(discovered[key]?.album?.length)){
+              const targetChart=charts.find(c=>c.id===(albumType==='frequent'?'chart-kw-hot':'chart-kw-soar'))||charts[0]
+              const ids=new Set((targetChart?.tracks||[]).map(t=>t.id))
+              const pool=songs.filter(s=>ids.has(s.id)&&s.coverArt)
+              if(pool.length){
+                const clone=new URLSearchParams(p)
+                clone.set('type','newest')
+                return catalog(pool,action,k=>clone.get(k)||'',stars)
+              }
+            }
+          }
+          return discovered
+        }
+        if(hasCharts&&(action==='getAlbumList'||action==='getAlbumList2')&&get('type')==='random'){
+          const pool=songs.filter(s=>s.id.startsWith('lx-')&&s.coverArt)
+          if(pool.length)return catalog(pool,action,get,stars)
+        }
+        switch(action){
+          case 'star':case 'unstar':{
+            const songIds=multi('id'), artists=multi('artistId'), albums=multi('albumId')
+            const ids=[...new Set([...songIds,...artists,...albums])]
+            valid(ids.length&&ids.every(Boolean))
+            if(action==='star'){
+              const a=new Set(songs.map(s=>s.artistId)),b=new Set(songs.map(s=>s.albumId))
+              requireItem(songIds.every(k=>tracks.has(k)||a.has(k)||b.has(k))&&artists.every(k=>a.has(k))&&albums.every(k=>b.has(k)))
+              const date=now()
+              for(const id of ids)putStar.run(id,date)
+            }else for(const id of ids)delStar.run(id)
+            return {}
+          }
+          case 'getPlaylists':
+            return {playlists:{playlist:allLists.all().map(r=>playlist(r,false)).concat(recommendations?[recommendation(false)]:[]).concat(Array.isArray(charts)?charts.map(c=>chartPlaylist(c,false)):[])}}
+          case 'getPlaylist':{
+            if(recommendations&&listId===dailyId)return {playlist:recommendation(true)}
+            const chart=Array.isArray(charts)?charts.find(c=>c.id===listId):null
+            if(chart)return {playlist:chartPlaylist(chart,true)}
+            return {playlist:playlist(getById(listId),true)}
+          }
+          case 'createPlaylist':{
+            const ids=multi('songId')
+            checkIds(ids)
+            let id=listId
+            if(id){
+              const r=getById(id)
+              const renameOnly=p.has('name')&&!p.has('songId')&&!p.has('songId[]')
+              editList.run(p.has('name')?nameOf(get('name')):r.name,r.comment,r.shared,now(),renameOnly?r.entries:JSON.stringify(ids),id)
+            }else id=add(get('name'),ids)
+            return {playlist:playlist(getById(id),true)}
+          }
+          case 'updatePlaylist':{
+            const r=getById(listId),old=JSON.parse(r.entries)
+            const remove=new Set(multi('songIndexToRemove').map(i=>{
+              valid(/^\d+$/.test(i)&&Number(i)<old.length)
+              return Number(i)
+            }))
+            const extra=multi('songIdToAdd')
+            checkIds(extra)
+            const entries=old.filter((_,i)=>!remove.has(i)).concat(extra)
+            valid(entries.length<=50000)
+            const name=p.has('name')?nameOf(get('name')):r.name
+            const comment=p.has('comment')?clean(get('comment')):r.comment
+            valid(comment.length<=4096)
+            if(p.has('public'))valid(['true','false','1','0'].includes(get('public')))
+            const shared=p.has('public')?Number(['1','true'].includes(get('public'))):r.shared
+            editList.run(name,comment,shared,now(),JSON.stringify(entries),listId)
+            return {}
+          }
+          case 'deletePlaylist':
+            getById(listId);dropList.run(listId);return {}
+          default:return catalog(songs,action,get,stars)
+        }
+      }
+      function mark(obj){
+        if(!obj||typeof obj!=='object')return
+        if(stars.has(obj.id))obj.starred=stars.get(obj.id)
+        for(const val of Object.values(obj))if(val&&typeof val==='object')mark(val)
+      }
+      const result=operation()
+      if(stars.size)mark(result)
+      return result
+    }
+    try{
+      if(mutations.has(action)){valid(method!=='HEAD');return atomic(work)}
+      return work()
+    }catch(err){
+      if(err.apiCode)return {error:{code:err.apiCode,message:err.message}}
+      throw err
+    }
+  }
+  function identify(id){
+    const row=readTrack(findLX.get(id))||transient.get(id)
+    if(!row)return null
+    return {source:row.source,sourceId:row.sourceId,title:row.title,artist:row.artist,
+      album:row.album,duration:row.duration,refs:row.refs}
+  }
+  // Exclude transient searches and include only platform records that the user saved.
+  const adapterRows=db.prepare(query+" WHERE t.source IN ('kw','kg','tx') ORDER BY t.rowid LIMIT 5001")
+  function coverFor(id,local){
+    if(!id)return null
+    if(id.startsWith('lx-'))return identify(id)
+    if(id===dailyId){
+      const songs=local.concat(allLX.all().map(readTrack).map(r=>lxSong(r,sourceIndex(local))))
+      const hit=daily(songs,new Map(listStars.all().map(r=>[r.id,r.at]))).find(s=>s.coverArt)
+      return hit?.coverArt?.startsWith('lx-')?identify(hit.coverArt):null
+    }
+    if(id.startsWith('pl-')){
+      const row=getList.get(id)
+      if(!row)return null
+      for(const k of JSON.parse(row.entries)){
+        if(k.startsWith('lx-')){const t=identify(k);if(t)return t}
+      }
+      return null
+    }
+    if(id.startsWith('lxa-')||id.startsWith('lxr-')){
+      const all=allLX.all().map(readTrack).concat([...transient.values()])
+      const match=all.find(t=>id.startsWith('lxr-')?'lxr-'+digest(t.artist)===id:'lxa-'+digest([t.artist,t.album])===id)
+      return match||null
+    }
+    return null
+  }
+  return {handle,resolve,identify,registerTracks,coverFor,importLists,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
+}

@@ -1,0 +1,11 @@
+{
+  "tracks": [
+    {
+      "id": "demo",
+      "title": "示例",
+      "artist": "歌手",
+      "duration": 120,
+      "format": "mp3"
+    }
+  ]
+}
