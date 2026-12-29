@@ -1,4 +1,5 @@
-import {displaySettings,validDisplay} from './display-settings.js'
+import {defaultHeaders,readNeteasePlaylist,matchNeteaseTracks} from './netease-core.js'
+import {neteaseCharts,displaySettings,validDisplay} from './display-settings.js'
 import {createHistory,probeTrack,audioDetails,failure} from './diagnostics.js'
 import {scriptControls,scriptControlsJs} from './script-controls.js'
 import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from './lx-scripts.js'
@@ -156,7 +157,8 @@ const chartDefs=[
  {id:'chart-kw-western',name:'酷我欧美榜',comment:'欧美热门单曲排行（Cloudflare 定时刷新）',source:'kw',bangId:'22',time:'T23:00:00.000Z'},
  {id:'chart-kw-short',name:'短视频热歌榜',comment:'短视频流行热歌排行（Cloudflare 定时刷新）',source:'kw',bangId:'158',time:'T23:00:00.000Z'},
  {id:'chart-tx-hot',name:'QQ音乐热歌榜',comment:'QQ音乐热歌流行指数排行（Cloudflare 定时刷新）',source:'tx',topId:'26',time:'T23:00:00.000Z'},
- {id:'chart-tx-new',name:'QQ音乐新歌榜',comment:'QQ音乐最新上榜新歌（Cloudflare 定时刷新）',source:'tx',topId:'27',time:'T23:50:00.000Z'}
+ {id:'chart-tx-new',name:'QQ音乐新歌榜',comment:'QQ音乐最新上榜新歌（Cloudflare 定时刷新）',source:'tx',topId:'27',time:'T23:50:00.000Z'},
+ ...neteaseCharts.map(c=>({...c,time:'T23:00:00.000Z'}))
 ]
 
 async function preferences(env){
@@ -171,36 +173,47 @@ async function refreshChartsInD1(env){
  let okCount=0
  await Promise.all(chartDefs.filter(def=>enabledCharts.includes(def.id)).map(async def=>{
   try{
-   const url=def.source==='kw'
-    ?'http://kbangserver.kuwo.cn/ksong.s?from=pc&fmt=json&pn=0&rn=30&type=bang&data=content&id='+def.bangId+'&show_copyright_off=0'
-    :'https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?tpl=3&page=detail&topid='+def.topId+'&type=top&song_begin=0&song_num=30&format=json'
-   const res=await fetch(url,{headers:def.source==='tx'?{Referer:'https://y.qq.com/'}:{},signal:AbortSignal.timeout(5000)})
-   if(!res.ok)return
-   const data=await res.json()
    const tracks=[]
-   let coverUrl=null
-   if(def.source==='kw'){
-    coverUrl=typeof (data.v9_pic2||data.pic)==='string'?(data.v9_pic2||data.pic).replace(/^http:\/\//i,'https://').replace('/120/','/300/'):null
-    for(const item of (data.musiclist||[]).slice(0,30)){
-     const rid=String(item?.id||'').replace(/^MUSIC_/i,'').trim()
-     const title=String(item?.name||'').trim(),artist=String(item?.artist||'').trim()
-     if(!/^\d+$/.test(rid)||!title||!artist)continue
-     const duration=Math.round(Number(item?.song_duration)||Number(item?.duration)||0)
-     tracks.push({id:'lx-'+digest32(['kw',rid]),source:'kw',sourceId:rid,title,artist,album:String(item?.album||'').trim(),duration,refs:{rid},coverUrl:null})
-    }
+   let coverUrl=null,data={}
+   if(def.source==='wy'){
+    const pl=await readNeteasePlaylist(def.topId,async url=>{
+     const res=await fetch(url,{headers:defaultHeaders,signal:AbortSignal.timeout(5000)})
+     return res.ok?res.json():null
+    },60)
+    coverUrl=pl.coverUrl
+    // Four charts run in parallel, one Kuwo lookup per chart at a time.
+    const {matched}=await matchNeteaseTracks(pl.tracks,q=>searchProvider('kw',q),{concurrency:1})
+    for(const item of matched)tracks.push({...item.track,coverUrl:item.track.coverUrl||item.coverUrl})
    }else{
-    coverUrl=typeof (data.topinfo?.pic_v12||data.topinfo?.pic_album)==='string'?(data.topinfo?.pic_v12||data.topinfo?.pic_album).replace(/^http:\/\//i,'https://'):null
-    for(const entry of (data.songlist||[]).slice(0,30)){
-     const item=entry?.data
-     const mid=String(item?.songmid||'').trim(),title=String(item?.songname||'').trim()
-     const artist=Array.isArray(item?.singer)?item.singer.map(s=>String(s?.name||'').trim()).filter(Boolean).join('、'):''
-     if(!/^[A-Za-z0-9]{1,64}$/.test(mid)||!title||!artist)continue
-     const refs={mid}
-     if(item.songid)refs.numericId=String(item.songid)
-     if(item.strMediaMid)refs.mediaMid=String(item.strMediaMid)
-     const cUrl=typeof item?.albummid==='string'&&/^[A-Za-z0-9]{4,40}$/.test(item.albummid)
-      ?'https://y.gtimg.cn/music/photo_new/T002R300x300M000'+item.albummid+'.jpg':null
-     tracks.push({id:'lx-'+digest32(['tx',mid]),source:'tx',sourceId:mid,title,artist,album:String(item?.albumname||'').trim(),duration:Math.round(Number(item?.interval)||0),refs,coverUrl:cUrl})
+    const url=def.source==='kw'
+     ?'http://kbangserver.kuwo.cn/ksong.s?from=pc&fmt=json&pn=0&rn=100&type=bang&data=content&id='+def.bangId+'&show_copyright_off=0'
+     :'https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?tpl=3&page=detail&topid='+def.topId+'&type=top&song_begin=0&song_num=100&format=json'
+    const res=await fetch(url,{headers:def.source==='tx'?{Referer:'https://y.qq.com/'}:{},signal:AbortSignal.timeout(5000)})
+    if(!res.ok)return
+    data=await res.json()
+    if(def.source==='kw'){
+     coverUrl=typeof (data.v9_pic2||data.pic)==='string'?(data.v9_pic2||data.pic).replace(/^http:\/\//i,'https://').replace('/120/','/300/'):null
+     for(const item of (data.musiclist||[]).slice(0,100)){
+      const rid=String(item?.id||'').replace(/^MUSIC_/i,'').trim()
+      const title=String(item?.name||'').trim(),artist=String(item?.artist||'').trim()
+      if(!/^\d+$/.test(rid)||!title||!artist)continue
+      const duration=Math.round(Number(item?.song_duration)||Number(item?.duration)||0)
+      tracks.push({id:'lx-'+digest32(['kw',rid]),source:'kw',sourceId:rid,title,artist,album:String(item?.album||'').trim(),duration,refs:{rid},coverUrl:null})
+     }
+    }else{
+     coverUrl=typeof (data.topinfo?.pic_v12||data.topinfo?.pic_album)==='string'?(data.topinfo?.pic_v12||data.topinfo?.pic_album).replace(/^http:\/\//i,'https://'):null
+     for(const entry of (data.songlist||[]).slice(0,100)){
+      const item=entry?.data
+      const mid=String(item?.songmid||'').trim(),title=String(item?.songname||'').trim()
+      const artist=Array.isArray(item?.singer)?item.singer.map(s=>String(s?.name||'').trim()).filter(Boolean).join('、'):''
+      if(!/^[A-Za-z0-9]{1,64}$/.test(mid)||!title||!artist)continue
+      const refs={mid}
+      if(item.songid)refs.numericId=String(item.songid)
+      if(item.strMediaMid)refs.mediaMid=String(item.strMediaMid)
+      const cUrl=typeof item?.albummid==='string'&&/^[A-Za-z0-9]{4,40}$/.test(item.albummid)
+       ?'https://y.gtimg.cn/music/photo_new/T002R300x300M000'+item.albummid+'.jpg':null
+      tracks.push({id:'lx-'+digest32(['tx',mid]),source:'tx',sourceId:mid,title,artist,album:String(item?.albumname||'').trim(),duration:Math.round(Number(item?.interval)||0),refs,coverUrl:cUrl})
+     }
     }
    }
    if(!tracks.length)return

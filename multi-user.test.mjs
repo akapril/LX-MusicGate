@@ -124,7 +124,7 @@ test('mobile admin changes immediately affect Subsonic and display settings',asy
  await page.waitForFunction(()=>!document.getElementById('userList').textContent.includes('member'))
  assert.equal(await ping('second-key'),'failed')
  await page.click('#tab-playlists')
- assert.equal(await page.locator('.chartOptions input').count(),8)
+ assert.equal(await page.locator('.chartOptions input').count(),12)
  await page.click('#chart-kw-new + span')
  await page.click('#includeChartsInPlaylists + span')
  await page.click('#saveDisplay')

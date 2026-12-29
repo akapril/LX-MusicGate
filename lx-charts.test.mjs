@@ -126,3 +126,104 @@ test('online playable chart tracks populate similar songs, top songs, newest and
  assert.equal(frequent.albumList2.album.length,3)
  assert(frequent.albumList2.album.every(a=>a.coverArt))
 })
+
+test('default requests fetch 100 songs from each original chart without a search provider',async t=>{
+ const urls=[]
+ const rows=Array.from({length:101},(_,i)=>({id:String(i+1),name:'歌'+i,artist:'歌手'+i,album:'专辑'+i}))
+ const charts=createLXCharts({open:async url=>{
+  urls.push(new URL(url))
+  return jsonRes({musiclist:rows,songlist:rows.map(r=>({data:{songmid:r.id,songname:r.name,singer:[{name:r.artist}]}}))})
+ }})
+ const list=await charts.listCharts()
+ assert.equal(list.length,8)
+ assert.equal(urls.length,8)
+ assert.equal(urls.filter(u=>u.searchParams.get('rn')==='100').length,6)
+ assert.equal(urls.filter(u=>u.searchParams.get('song_num')==='100').length,2)
+ assert(list.every(c=>c.tracks.length===100))
+ assert.equal(await charts.getChart('chart-wy-hot'),null)
+ const db=collection(':memory:',{recommendations:false})
+ t.after(()=>db.close())
+ const api=(action,params={})=>db.handle(action,new URLSearchParams(params),[],'GET',null,()=>({pending:true,onlinePlayable:true}),[list[0]])
+ assert.equal(api('getPlaylist',{id:list[0].id}).playlist.entry.length,100)
+ assert.equal(api('getAlbumList2').albumList2.album.length,10)
+ assert.equal(api('getAlbumList2',{offset:'95'}).albumList2.album.length,5)
+ assert.equal(api('getArtists').artists.index.flatMap(i=>i.artist).length,100)
+})
+
+test('NetEase charts preserve playable source order, isolate failures and feed artist and playlist indexes',async t=>{
+ const ids=[],queries=[]
+ let active=0,peak=0
+ const charts=createLXCharts({open:async url=>{
+  const params=new URL(url).searchParams
+  ids.push([params.get('id'),params.get('n')])
+  if(params.get('id')==='2884035')throw Error('timeout')
+  return jsonRes({code:200,playlist:{tracks:['kw','tx','kg','missing'].map((name,i)=>({id:i+1,name,ar:[{name:'歌手'+i}]}))}})
+ },search:async(q,sources)=>{
+  queries.push(sources)
+  peak=Math.max(peak,++active)
+  await new Promise(resolve=>setImmediate(resolve))
+  active--
+  const [source,artist]=q.split(' ')
+  return [{source:source==='missing'?'kw':source,sourceId:'1',title:source==='missing'?'其他':source,artist,album:source,duration:200,refs:{}}]
+ }})
+ const list=await charts.listCharts({enabledCharts:['chart-wy-hot','chart-wy-new','chart-wy-soar','chart-wy-orig']})
+ assert.deepEqual(ids,['3778678','3779629','19723756','2884035'].map(id=>[id,'100']))
+ assert.equal(queries.length,12)
+ assert(queries.every(s=>s.join(',')==='kw,tx,kg'))
+ assert(peak<=5)
+ assert.equal(list.length,3)
+ const chart=list[0]
+ assert.deepEqual(chart.tracks.map(t=>t.source),['kw','tx','kg'])
+ for(const row of chart.tracks)assert.deepEqual(charts.findTrack(row.id),row)
+ const db=collection(':memory:',{recommendations:false})
+ t.after(()=>db.close())
+ const api=(action,params={})=>db.handle(action,new URLSearchParams(params),[],'GET',null,()=>({pending:true,onlinePlayable:true}),list)
+ assert.equal(api('getPlaylists').playlists.playlist.length,3)
+ assert.equal(api('getPlaylist',{id:chart.id}).playlist.entry.length,3)
+ assert.equal(api('getArtists').artists.index.flatMap(i=>i.artist).length,3)
+ assert.equal(api('getAlbumList2').albumList2.album.length,3)
+})
+
+test('display settings default to twelve charts and preserve explicit selections',async()=>{
+ const {displaySettings,validDisplay,chartNames}=await import('./display-settings.js')
+ const ids=Object.keys(chartNames)
+ const legacy=ids.filter(id=>!id.startsWith('chart-wy-'))
+ assert.equal(legacy.length,8)
+ assert.deepEqual(displaySettings().enabledCharts,ids)
+ assert.deepEqual(ids.slice(8),['chart-wy-hot','chart-wy-new','chart-wy-soar','chart-wy-orig'])
+ const old={includeChartsInPlaylists:true,titleSuffix:false,enabledCharts:legacy}
+ assert(validDisplay(old))
+ assert.deepEqual(displaySettings(old),old)
+ assert.deepEqual(displaySettings({enabledCharts:[]}).enabledCharts,[])
+})
+
+test('scheduled cloud refresh stores only compact tracks and caps NetEase at 60',async t=>{
+ const {build}=await import('esbuild')
+ const bundle=await build({entryPoints:['cloud-music-worker.js'],bundle:true,platform:'node',format:'esm',loader:{'.wasm':'binary'},write:false})
+ const {default:worker}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+ const saved=new Map()
+ const DB={prepare:()=>({first:async()=>null,bind:(id,name,comment,source,cover,updated,tracks)=>({run:async()=>saved.set(id,JSON.parse(tracks))})})}
+ const rows=Array.from({length:101},(_,i)=>({id:i+1,name:'歌'+i,artist:'甲',ar:[{name:'甲'}]}))
+ const urls=[]
+ t.mock.method(globalThis,'fetch',async url=>{
+  const {hostname,searchParams:p}=new URL(url)
+  urls.push(p)
+  if(hostname==='music.163.com')return Response.json({code:200,playlist:{tracks:rows}})
+  if(hostname==='search.kuwo.cn'){
+   const title=p.get('all').split(' ')[0]
+   return Response.json({abslist:[{MUSICRID:title.slice(1),SONGNAME:title,ARTIST:'甲',DURATION:200}]})
+  }
+  if(hostname==='kbangserver.kuwo.cn')return Response.json({musiclist:rows})
+  return Response.json({songlist:rows.map(r=>({data:{songmid:r.id,songname:r.name,singer:r.ar}}))})
+ })
+ let pending
+ await worker.scheduled({},{DB},{waitUntil:task=>{pending=task}})
+ assert.equal(await pending,12)
+ assert.equal(urls.filter(p=>p.get('n')==='60').length,4)
+ assert.equal(urls.filter(p=>p.get('rn')==='100').length,6)
+ assert.equal(urls.filter(p=>p.get('song_num')==='100').length,2)
+ for(const [id,tracks] of saved){
+  assert.equal(tracks.length,id.startsWith('chart-wy-')?60:100)
+  assert.deepEqual(Object.keys(tracks[0]).sort(),['album','artist','coverUrl','duration','id','refs','source','sourceId','title'])
+ }
+})

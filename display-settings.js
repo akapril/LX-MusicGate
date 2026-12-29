@@ -1,8 +1,16 @@
+export const neteaseCharts=[
+ {id:'chart-wy-hot',name:'网易云热歌榜',topId:'3778678'},
+ {id:'chart-wy-new',name:'网易云新歌榜',topId:'3779629'},
+ {id:'chart-wy-soar',name:'网易云飙升榜',topId:'19723756'},
+ {id:'chart-wy-orig',name:'网易云原创榜',topId:'2884035'}
+].map(chart=>({...chart,source:'wy',comment:'网易云公开榜单（自动定时刷新，只读）'}))
+
 export const chartNames={
  'chart-kw-hot':'酷我热歌榜','chart-kw-soar':'酷我飙升榜',
  'chart-kw-new':'酷我新歌榜','chart-kw-classic':'酷我经典榜',
  'chart-kw-western':'酷我欧美榜','chart-kw-short':'短视频热歌榜',
- 'chart-tx-hot':'QQ音乐热歌榜','chart-tx-new':'QQ音乐新歌榜'
+ 'chart-tx-hot':'QQ音乐热歌榜','chart-tx-new':'QQ音乐新歌榜',
+ ...Object.fromEntries(neteaseCharts.map(c=>[c.id,c.name]))
 }
 
 export function displaySettings(raw={},suffix=false){

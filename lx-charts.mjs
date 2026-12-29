@@ -3,6 +3,9 @@
 import {createHash} from 'node:crypto'
 import {openPublic} from './lx-stream.mjs'
 
+import {neteaseCharts} from './display-settings.js'
+import {fetchNeteasePlaylist,matchNeteaseTracks} from './netease-import.mjs'
+
 const ttlMs=30*60*1000
 const maxBodyBytes=512*1024
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32)
@@ -14,7 +17,8 @@ const chartDefs=[
  {id:'chart-kw-western',name:'酷我欧美榜',comment:'欧美热门单曲排行（自动定时刷新，只读）',source:'kw',bangId:'22'},
  {id:'chart-kw-short',name:'短视频热歌榜',comment:'短视频平台流行热歌排行（自动定时刷新，只读）',source:'kw',bangId:'158'},
  {id:'chart-tx-hot',name:'QQ音乐热歌榜',comment:'QQ音乐热歌流行指数排行（自动定时刷新，只读）',source:'tx',topId:'26'},
- {id:'chart-tx-new',name:'QQ音乐新歌榜',comment:'QQ音乐最新上榜新歌（自动定时刷新，只读）',source:'tx',topId:'27'}
+ {id:'chart-tx-new',name:'QQ音乐新歌榜',comment:'QQ音乐最新上榜新歌（自动定时刷新，只读）',source:'tx',topId:'27'},
+ ...neteaseCharts
 ]
 
 async function readJson(url,{headers={},open=openPublic,timeoutMs=4000}={}){
@@ -43,13 +47,43 @@ function normalizeUrl(url){
  return url.replace(/^http:\/\//i,'https://')
 }
 
-export function createLXCharts({open=openPublic,primeCover,limit=30}={}){
+export function createLXCharts({open=openPublic,primeCover,search,limit=100}={}){
  const cache=new Map()
  const pending=new Map()
  const tracksById=new Map()
  const chartIds=new Set(chartDefs.map(c=>c.id))
 
+ // Share five search slots across all simultaneously refreshing charts.
+ const waiting=[]
+ let active=0
+ async function chartSearch(q,sources){
+  if(active>=5)await new Promise(resolve=>waiting.push(resolve))
+  else active++
+  try{
+   const rows=await search(q,sources)
+   return rows.filter(row=>sources.includes(row?.source)&&row.sourceId)
+  }finally{
+   if(waiting.length)waiting.shift()()
+   else active--
+  }
+ }
+
  async function loadChart(def){
+  if(def.source==='wy'){
+   if(typeof search!=='function')return null
+   const pl=await fetchNeteasePlaylist(def.topId,{open,maxTracks:Math.min(limit,100)})
+   const {matched}=await matchNeteaseTracks(pl.tracks,chartSearch)
+   const tracks=[]
+   for(const {track,coverUrl} of matched){
+    const {source,sourceId,title,artist,album,duration,refs}=track
+    const row={id:'lx-'+digest([source,sourceId]),source,sourceId,title,artist,album,duration,refs}
+    if(coverUrl||track.coverUrl)primeCover?.(row,coverUrl||track.coverUrl)
+    tracksById.set(row.id,row)
+    tracks.push(row)
+   }
+   if(!tracks.length)return null
+   return {id:def.id,name:def.name,comment:def.comment,source:def.source,coverUrl:pl.coverUrl,updated:new Date().toISOString(),tracks}
+  }
   const url=def.source==='kw'
    ?'http://kbangserver.kuwo.cn/ksong.s?from=pc&fmt=json&pn=0&rn='+limit+'&type=bang&data=content&id='+def.bangId+'&show_copyright_off=0'
    :'https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?tpl=3&page=detail&topid='+def.topId+'&type=top&song_begin=0&song_num='+limit+'&format=json'
@@ -130,8 +164,17 @@ export function createLXCharts({open=openPublic,primeCover,limit=30}={}){
   return task
  }
 
- async function listCharts({force=false,enabledCharts}={}){
-  const results=await Promise.all(chartDefs.filter(def=>!enabledCharts||enabledCharts.includes(def.id)).map(def=>getChart(def.id,{force})))
+ async function listCharts({force=false,enabledCharts,wyWaitMs}={}){
+  const results=await Promise.all(chartDefs.filter(def=>!enabledCharts||enabledCharts.includes(def.id)).map(async def=>{
+   const task=getChart(def.id,{force})
+   if(def.source!=='wy'||!wyWaitMs)return task
+   // Continue filling the cache in the background while serving other charts.
+   let timer
+   const stale=new Promise(resolve=>{
+    timer=setTimeout(()=>resolve(cache.get(def.id)?.value||null),wyWaitMs)
+   })
+   try{return await Promise.race([task,stale])}finally{clearTimeout(timer)}
+  }))
   const list=results.filter(Boolean)
   if(list.length)lastRefreshedAt=new Date().toISOString()
   return list
