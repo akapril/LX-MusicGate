@@ -263,9 +263,8 @@ async function identify(result,{allowedIds,approveUrl}){
 }
 let running=0
 function isolated(script,input,capabilities){
- // esbuild bundles the server under dist/. The child loads this module alone,
- // never the HTTP server, so it cannot inherit its credentials or open ports.
- const file=new URL(import.meta.url.endsWith('/lx-runtime.mjs')?'./lx-runtime.mjs':'../lx-runtime.mjs',import.meta.url)
+ // The worker is a separate entry beside this module, both in source and in dist/.
+ const file=new URL('./lx-runtime.mjs',import.meta.url)
  return new Promise(resolve=>{
   const thread=new Worker(file,{
    workerData:{task:'lx-resolve-v1',script,input},execArgv:[],env:{},

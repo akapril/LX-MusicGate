@@ -24,7 +24,5 @@ jobs:
           --test panel.test.mjs lx-stream.test.mjs lx-charts.test.mjs
           multi-user.test.mjs netease-import.test.mjs merge-tracks.test.mjs
           provider-search.test.mjs custom-stream.test.mjs
-      - name: Check private server bundle
-        run: >-
-          node_modules/.bin/esbuild private.mjs --bundle --platform=node --format=esm
-          --loader:.mp3=binary --external:quickjs-emscripten --outfile=/tmp/lx-private-check.mjs
+      - name: Check server and isolated LX worker
+        run: npm run check:build

@@ -20,3 +20,7 @@ extract.py
 *.lxbackup
 音乐
 .git
+
+wrangler.jsonc
+wrangler.cloud.jsonc
+wrangler.settings.jsonc

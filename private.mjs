@@ -55,7 +55,7 @@ if(!testing&&panel.lxStreamEnabled){
  },chartRefreshMs).unref()
 }
 const providerSearch=rawProviderSearch?panel.search(rawProviderSearch):null
-const port=testing?18728:(Number(process.env.PORT)||18726)
+const port=testing?(process.env.PORT==='0'?0:18728):(Number(process.env.PORT)||18726)
 const host=testing?'127.0.0.1':(process.env.LX_HOST||'127.0.0.1')
 const server=http.createServer(async(req,res)=>{
  const started=Date.now()
@@ -122,7 +122,7 @@ server.requestTimeout=15000
 server.headersTimeout=10000
 server.listen(port,host)
 await once(server,'listening')
-console.log(new Date().toISOString(),'LX-Subsonic listening on http://'+host+':'+port)
+console.log(new Date().toISOString(),'LX-Subsonic listening on http://'+host+':'+server.address().port)
 const useTailscale=!testing&&process.env.LX_TAILSCALE_SERVE!=='0'&&existsSync('/usr/local/bin/tailscale')
 if(useTailscale){
  const serve=spawn('/usr/local/bin/tailscale',['serve','--https=10443','http://127.0.0.1:'+port],{stdio:['ignore','inherit','inherit']})

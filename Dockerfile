@@ -3,10 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
-RUN node_modules/.bin/esbuild private.mjs \
-  --bundle --platform=node --format=esm \
-  --loader:.mp3=binary --external:quickjs-emscripten \
-  --outfile=dist/private.mjs
+RUN npm run check:build
 
 FROM node:22-slim
 WORKDIR /app
@@ -16,7 +13,6 @@ RUN apt-get update \
 COPY --from=builder /app/package.json /app/package-lock.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/lx-runtime.mjs ./lx-runtime.mjs
 RUN mkdir -p /app/data/users && chmod 700 /app/data /app/data/users
 
 ENV NODE_ENV=production \

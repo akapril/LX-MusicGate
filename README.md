@@ -39,11 +39,8 @@ Node.js 和 Docker 版的设置页使用与 Subsonic 客户端相同的用户名
 ### Node.js（Node 22+）
 
 ```bash
-npm install
-node_modules/.bin/esbuild private.mjs \
-  --bundle --platform=node --format=esm \
-  --loader:.mp3=binary --external:quickjs-emscripten \
-  --outfile=dist/private.mjs
+npm ci
+npm run build
 
 MUSIC_PASS="your-password" LX_HOST=127.0.0.1 LX_TAILSCALE_SERVE=0 node dist/private.mjs
 ```

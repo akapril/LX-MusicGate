@@ -1,1 +1,16 @@
-{"name":"lx-music-gate","private":true,"type":"module","devDependencies":{"wrangler":"^4.177.0"},"dependencies":{"quickjs-emscripten":"0.32.0"}}
+{
+  "name": "lx-music-gate",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "wrangler": "^4.177.0"
+  },
+  "dependencies": {
+    "quickjs-emscripten": "0.32.0"
+  },
+  "scripts": {
+    "build": "esbuild private.mjs lx-runtime.mjs --bundle --platform=node --target=node22 --format=esm --loader:.mp3=binary --external:quickjs-emscripten --entry-names=[name] --out-extension:.js=.mjs --outdir=dist",
+    "check:build": "npm run build && node scripts/check-build.mjs"
+  }
+}
