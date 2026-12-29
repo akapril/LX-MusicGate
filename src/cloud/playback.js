@@ -1,4 +1,4 @@
-import {createHistory,audioDetails,failure} from '../shared/diagnostics.js'
+import {createHistory,createPlaybackStats,audioDetails,failure} from '../shared/diagnostics.js'
 import {scriptList,enabledScripts} from '../lx/lx-scripts.js'
 import {resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler} from './cloud-lx-wasm.js'
 import {stripParens,matchesFallbackTrack,storedFallbackTracks,versionSignature} from '../shared/track-match.js'
@@ -71,6 +71,7 @@ const inflightResolve=new Map()
 const inflightUrlReads=new Map()
 const failCache=new Map()
 export const history=createHistory()
+export const playback=createPlaybackStats()
 let cacheGeneration=0
 
 export function clearPlaybackCache(){

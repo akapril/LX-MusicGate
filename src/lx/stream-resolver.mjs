@@ -159,7 +159,7 @@ export function createStreamResolver({getConfig,getProfile,open,history}){
   }finally{
    const reason=url?(isOggStream('',url)?'ogg':''):info.reason||'unavailable'
    history.record(row,start,{url,mode:info.mode,reason})
-   if(options.details)options.details.reason=reason
+   if(options.details)Object.assign(options.details,{reason,cacheHit:info.mode==='cache'})
   }
  }
  async function resolveUrl(row,{bypassCache=false,failedUrl,prewarm=false},info){

@@ -171,41 +171,61 @@ test('diagnostics on mobile and desktop render plain text and handle a failed tr
   return t.skip('Provide a local Playwright installation for this browser test')
  }
  const {settingsPage}=await import('../src/settings/settings-page.js')
+ const {cloudSettingsHtml}=await import('../src/cloud/settings-html.js')
  const browser=await chromium.launch({channel:'chrome',headless:true})
  t.after(()=>browser.close())
  const page=await browser.newPage()
  page.setDefaultTimeout(5000)
- const mock=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-test'; script-src 'nonce-test'">
- <script nonce="test">
+ const csp=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-test'; script-src 'nonce-test'">`
+ const mock=`<script nonce="test">
  window.SETTINGS_BASE='https://test.demo.ts.net:10443'
  window.SETTINGS_AUTH={u:'lx',p:'mock-session'}
  window.fetch=async(_,opts)=>{
   const {action}=JSON.parse(opts.body)
-  if(action==='read')return Response.json({ok:true,scripts:[{name:'test',sources:['wy','mg','custom_src','constructor','__proto__']}],config:{providers:['kw','custom_src'],mode:'lx',quality:'128k',script:'saved'}})
+  if(action==='read')return Response.json({ok:true,admin:true,user:'lx',scripts:[{name:'test',sources:['wy','mg','custom_src','constructor','__proto__']}],config:{providers:['kw','custom_src'],mode:'lx',quality:'128k',script:'saved'}})
   if(action==='probeTrack')return Response.json({ok:false,matchedCount:0,mode:'probe',reason:'no-match',ms:5})
   const circuit=action==='resetCircuit'?[]:[{host:'cdn.example.org',fails:3,remainingMs:5000}]
-  return Response.json({ok:true,circuit,cache:{cache:action==='clearCache'?0:2,failCache:1},
+  const playback=action==='resetCircuit'?undefined:action==='clearCache'?{limit:200,total:0,avgMs:null,p95Ms:null}:
+   {limit:200,total:8,successes:7,failures:1,cacheHits:4,redirects:3,fallbacks:2,retries:0,avgMs:41,p95Ms:123,privateField:'redacted-value'}
+  return Response.json({ok:true,playback,circuit,cache:{cache:action==='clearCache'?0:2,failCache:1},
    logs:[{at:1,title:'<b>Demo</b>',source:'kw',ok:true,mode:'cache',ms:20,host:'cdn.example.org'}]})
  }
  </script>`
- const html=settingsPage('test').replace('<head>','<head>'+mock)
- for(const width of [375,1280]){
+ for(const cloud of [false,true])for(const width of [375,1280]){
+  const html=(cloud?cloudSettingsHtml():settingsPage('test')).replace('<head>','<head>'+(cloud?'':csp)+mock)
   await page.setViewportSize({width,height:800})
   await page.goto('data:text/html;base64,'+Buffer.from(html).toString('base64'))
-  await page.waitForSelector('#provider-custom_src',{state:'attached'})
-  assert.equal(await page.isChecked('#provider-custom_src'),true)
-  assert.equal(await page.locator('#wy,#mg').count(),2)
-  assert.equal(await page.locator('#provider-constructor,#provider-__proto__').count(),0)
+  if(cloud){
+   await page.fill('#u','lx')
+   await page.fill('#p','mock-session')
+   await page.click('#loginBtn')
+  }else{
+   await page.waitForSelector('#provider-custom_src',{state:'attached'})
+   assert.equal(await page.isChecked('#provider-custom_src'),true)
+   assert.equal(await page.locator('#wy,#mg').count(),2)
+   assert.equal(await page.locator('#provider-constructor,#provider-__proto__').count(),0)
+  }
   await page.click('#tab-diagnostics')
   await page.waitForSelector('#resolveLogs td')
   assert.match(await page.innerText('#resolveLogs'),/<b>Demo<\/b>/)
+  assert.deepEqual(await page.locator('#playbackStats dd').allTextContents(),['8','87.5%','41 ms','123 ms','50%','2','0','3'])
+  assert.match(await page.innerText('#playbackCard'),/当前实例最近 200 次/)
+  assert.doesNotMatch(await page.innerText('#playbackCard'),/redacted-value/)
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
   await page.click('#clearCache')
   await page.getByText('播放地址 0',{exact:false}).waitFor()
+  assert.match(await page.innerText('#playbackCard'),/暂无起播请求/)
+  assert.doesNotMatch(await page.innerText('#playbackCard'),/NaN|null|87.5%/)
   await page.click('#resetCircuit')
   await page.getByText('当前无熔断域名').waitFor()
+  assert.equal(await page.isVisible('#playbackCard'),false)
   await page.fill('#probeQuery','Demo')
   await page.click('#probeTrack')
   await page.getByText('未找到歌曲',{exact:false}).waitFor()
+  await page.waitForSelector('#playbackStats dd')
+  if(!cloud){
+   await page.click('#logout')
+   assert.equal(await page.textContent('#playbackStats'),'')
+  }
  }
 })

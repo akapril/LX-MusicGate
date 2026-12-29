@@ -1,5 +1,9 @@
 export const settingsStyles=`
 #diagnostics,#diagnostics .card{min-width:0}
+#playbackStats{margin-top:14px;font-size:14px;color:var(--muted)}
+#playbackStats dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 8px;margin:0}
+#playbackStats dd{margin:2px 0 0;font-size:19px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+@media(max-width:600px){#playbackStats dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .diagTable{overflow:auto;max-height:55vh;margin-top:16px;font-size:14px;color:var(--muted)}
 .diagTable table{width:100%;border-collapse:collapse;text-align:left}
 .diagTable th,.diagTable td{padding:10px 8px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere;min-width:6em}

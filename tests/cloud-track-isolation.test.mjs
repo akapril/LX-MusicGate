@@ -33,11 +33,14 @@ function database(t){
   if(url.hostname==='www.kuwo.cn')return Response.json({data:{lrclist:[{time:0,lineLyric:url.searchParams.get('musicId')}]}})
   return Response.json({})
  })
- return {sql,DB,request,api,save}
+ const diagnostics=async(action='diagnostics')=>(await worker.fetch(new Request('https://example.org/api/sources',{
+  method:'POST',body:JSON.stringify({action,u:'lx',p:'demo'})
+ }),env)).json()
+ return {sql,DB,request,api,save,diagnostics}
 }
 
 test('simultaneous streams share cold D1 reads and warm playback needs none',async t=>{
- const {sql,DB,request,save}=database(t)
+ const {sql,DB,request,save,diagnostics}=database(t)
  sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('active',?,'burst')").run(script)
  const id='lx-burst'
  save('lx',id,'50','并发播放')
@@ -58,6 +61,14 @@ test('simultaneous streams share cold D1 reads and warm playback needs none',asy
  const warm=await burst()
  assert.ok(warm.every(r=>r.headers.get('X-LX-Source')==='lx-mem-302'))
  assert.equal(queries.callCount(),0)
+ await request('lx','stream',{id:'lx-missing'})
+ const {playback}=await diagnostics()
+ assert.equal(playback.total,17)
+ assert.equal(playback.redirects,16)
+ assert.equal(playback.successes,16)
+ assert.equal(playback.cacheHits,8)
+ assert.equal(playback.failures,1)
+ assert.doesNotMatch(JSON.stringify(playback),/example\.org|lx-burst|demo/)
 })
 
 test('overlapping lookups share only a matching database, user and track',async t=>{

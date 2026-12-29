@@ -28,6 +28,41 @@ export function createHistory(){
  }
  return {record,read:()=>logs.slice()}
 }
+
+// One bounded, anonymous sample per LX stream start, regardless of resolver fan-out.
+export function createPlaybackStats(now=Date.now){
+ const limit=200,samples=[]
+ async function measure(req,play){
+  const sample={}
+  const range=req.headers.get('range')
+  if(req.method==='HEAD'||!new URL(req.url).pathname.match(/\/stream(?:\.view)?$/)||
+     (range&&!/^bytes=0-\d*$/i.test(range.trim())))return play(sample)
+  const start=now()
+  let response
+  try{
+   response=await play(sample)
+   return response
+  }finally{
+   const status=response?.status
+   if(!req.signal.aborted&&status!==499&&status!==416){
+    const redirect=status===302,ok=redirect||status===200||status===206
+    samples.push({ms:Math.max(0,now()-start),ok,redirect,cache:ok&&!!sample.cacheHit,
+     fallback:ok&&!!sample.fallback,retried:!!sample.retried})
+    if(samples.length>limit)samples.shift()
+   }
+  }
+ }
+ function snapshot(){
+  const total=samples.length,times=samples.map(s=>s.ms).sort((a,b)=>a-b)
+  const count=key=>samples.filter(s=>s[key]).length
+  const successes=count('ok')
+  return {limit,total,successes,failures:total-successes,redirects:count('redirect'),
+   cacheHits:count('cache'),fallbacks:count('fallback'),retries:count('retried'),
+   avgMs:total?Math.round(times.reduce((sum,ms)=>sum+ms,0)/total):null,
+   p95Ms:times[Math.ceil(total*.95)-1]??null}
+ }
+ return {measure,snapshot}
+}
 export function audioDetails(url,status,type){
  const path=new URL(url).pathname
  const ext=/\.(mp3|mp4|m4a|aac|flac|wav|opus|ogg|oga|ape|wma)$/i.exec(path)?.[1]?.toLowerCase()||''

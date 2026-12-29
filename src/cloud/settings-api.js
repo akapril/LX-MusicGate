@@ -8,7 +8,7 @@ import {privateHeaders,parseUsers,safeEq} from './auth.js'
 import {clearTrackCache,evictUserTrack,trackCacheSize} from './track-store.js'
 import {clearCoverCache} from './extras.js'
 import {preferences,poolStatus,refreshPool,refreshChartsInD1,hasFreshCharts,clearChartCache} from './discovery.js'
-import {history,getActiveScript,ensureCircuitHydrated,checkAudio,clearPlaybackCache,playbackCacheStats} from './playback.js'
+import {history,playback,getActiveScript,ensureCircuitHydrated,checkAudio,clearPlaybackCache,playbackCacheStats} from './playback.js'
 
 async function importCloudScript(value){
  if(!isSafePublicHttpUrl(value))throw Error('无效地址')
@@ -89,7 +89,7 @@ export async function handleApi(req,env){
    clearChartCache()
   }
   const cache={...playbackCacheStats(),memTracks:trackCacheSize(),chartsCache:hasFreshCharts()}
-  return Response.json({ok:true,circuit:getHostCircuit(),logs:history.read(),cache},{headers:privateHeaders})
+  return Response.json({ok:true,circuit:getHostCircuit(),logs:history.read(),cache,playback:playback.snapshot()},{headers:privateHeaders})
  }
  if(data.action==='poolStatus')return Response.json({ok:true,...await poolStatus(db)})
  if(data.action==='refreshPool'){

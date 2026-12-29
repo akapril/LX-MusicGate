@@ -16,7 +16,7 @@ import {findTrack,findTrackByMeta,rememberTracks,rememberPlayback,saveTrackIfNee
 import {searchAll} from './search.js'
 import {fetchCoverUrl,fetchLyrics,parseStructured} from './extras.js'
 import {preferences,loadPool,refreshPool,refreshChartsInD1,loadCharts,cachedCharts} from './discovery.js'
-import {history,getActiveScript,ensureCircuitHydrated,resolveWithFallback,hasRecentFailure,evictTrackUrl} from './playback.js'
+import {history,playback,getActiveScript,ensureCircuitHydrated,resolveWithFallback,hasRecentFailure,evictTrackUrl} from './playback.js'
 
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 
@@ -373,13 +373,17 @@ export default {
    if(action==='getLyricsBySongId')return reply(lrc?parseStructured(lrc,tr.artist,tr.title)||{lyricsList:{structuredLyrics:[]}}:{lyricsList:{structuredLyrics:[]}})
    return reply(lrc?{lyrics:{artist:reqArtist||tr.artist,title:reqTitle||tr.title,value:normalizeLrc(lrc)}}:{lyrics:{}})
   }
-  if(action==='stream'||action==='download'){
+  if(action==='stream'||action==='download')return playback.measure(req,async sample=>{
    const [tr,cfg]=await Promise.all([
     findTrack(db,currentUser,get('id')),getActiveScript(db),ensureCircuitHydrated(db,ctx)
    ])
    if(!tr)return reply(missing,{'X-LX-Reason':'not-found'},404)
    rememberPlayback(currentUser,tr)
-   const resolved=await resolveWithFallback(db,tr,ctx)
+   let resolved=await resolveWithFallback(db,tr,ctx)
+   const select=result=>{
+    sample.cacheHit=result.src==='lx-mem'||result.src==='lx-cache'
+    sample.fallback=result.src?.startsWith('lx-wasm-')
+   }
    if(!resolved?.url){
     const reason=resolved?.reason||'unavailable'
     return reply({error:{code:70,message:reasonText[reason]||reasonText.unavailable}},{'X-LX-Reason':reason},404)
@@ -389,6 +393,7 @@ export default {
    // Proxy .flac URLs so Worker rewrites audio/x-flac -> audio/flac and ensures Accept-Ranges: bytes for iOS AVPlayer.
    const canRedirect=action==='stream'&&['GET','HEAD'].includes(req.method)&&(cfg?.streamMode!=='proxy')&&!!directHttps&&!isFlacUrl(resolved.url)
    if(canRedirect){
+    select(resolved)
     return new Response(null,{status:302,headers:{...privateHeaders,Location:directHttps,'Content-Length':'0','X-LX-Source':resolved.src+'-302'}})
    }
    const fwdHeaders=new Headers({'User-Agent':'Mozilla/5.0'})
@@ -406,9 +411,11 @@ export default {
     if(up&&(up.ok||up.status===206))break
     history.record(tr,started,{url:attemptUrl,mode:'proxy',ok:false,reason:headerCtl.signal.aborted?'timeout':[403,410].includes(up?.status)?'expired':'upstream'})
     if(attempt===0){
+     sample.retried=true
      await evictTrackUrl(db,tr)
      const fresh=await resolveWithFallback(db,tr,ctx)
      if(!fresh?.url||fresh.url===attemptUrl)break
+     resolved=fresh
      attemptUrl=fresh.url
     }
    }
@@ -420,9 +427,10 @@ export default {
    if(rawCt==='audio/x-flac')outH.set('Content-Type','audio/flac')
    else if(rawCt==='audio/x-aac')outH.set('Content-Type','audio/aac')
    else if(rawCt==='audio/mp3'||rawCt==='audio/x-mpeg')outH.set('Content-Type','audio/mpeg')
+   select(resolved)
    outH.set('X-LX-Source',resolved.src)
    return new Response(req.method==='HEAD'?null:up.body,{status:up.status,headers:outH})
-  }
+  })
   if(action==='getArtistInfo'||action==='getArtistInfo2'){
    const hit=(await ensureBaseSongs()).find(s=>s.artistId===get('id'))
    return reply({[action]:{biography:hit?hit.artist+' · 云端在线曲库':'',similarArtist:[]}})

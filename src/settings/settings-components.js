@@ -137,6 +137,11 @@ function bindManagement(api,cloud=false){
 `
 
 export const diagnosticsHtml=`
+<div class="card" id="playbackCard" hidden>
+ <h2>播放统计</h2>
+ <p class="note">统计当前实例最近 <span id="playbackLimit"></span> 次 LX 起播请求，耗时截至服务返回响应。302 仅表示已返回直连地址，服务成功率无法反映客户端是否播放完成。</p>
+ <div id="playbackStats"></div>
+</div>
 <div class="card" id="health">
  <h2>解析缓存与熔断</h2>
  <p class="note" id="cacheStats"></p>
@@ -162,6 +167,29 @@ function bindDiagnostics(api,session=()=>0){
  const names={cache:'播放地址',memUrlCache:'播放地址',failCache:'失败',memTracks:'曲目',chartsCache:'榜单'}
  const reasons={timeout:'超时',expired:'已过期',ogg:'Ogg',unavailable:'无法解析',upstream:'音频校验失败','no-match':'未找到歌曲',skipped:'已跳过'}
  const outcome=r=>[r.ok?'成功':'失败',reasons[r.reason]||r.reason,r.mode].filter(Boolean).join(' · ')
+ function playback(stats){
+  const box=el('playbackStats')
+  box.replaceChildren()
+  el('playbackCard').hidden=!stats
+  if(!stats)return
+  el('playbackLimit').textContent=stats.limit
+  if(!stats.total){box.textContent='暂无起播请求';return}
+  const percent=n=>Math.round(n*1000/stats.total)/10+'%'
+  const list=document.createElement('dl')
+  for(const [label,value] of [
+   ['起播请求',stats.total],['服务成功率',percent(stats.successes)],
+   ['平均响应耗时',stats.avgMs+' ms'],['P95 响应耗时',stats.p95Ms+' ms'],
+   ['缓存命中率',percent(stats.cacheHits)],['换源成功请求',stats.fallbacks],
+   ['重试请求',stats.retries],['302 直连请求',stats.redirects]
+  ]){
+   const item=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd')
+   dt.textContent=label
+   dd.textContent=value
+   item.append(dt,dd)
+   list.append(item)
+  }
+  box.append(list)
+ }
  function table(id,headers,rows,empty){
   const box=el(id)
   box.textContent=rows.length?'':empty
@@ -197,6 +225,7 @@ function bindDiagnostics(api,session=()=>0){
    }
    const d=await api(action==='probeTrack'?'diagnostics':action)
    if(session()!==current)return
+   playback(d.playback)
    el('cacheStats').textContent=Object.entries(d.cache).map(([k,v])=>names[k]+' '+(typeof v==='boolean'?(v?'有效':'未缓存'):v)).join('　')
    table('circuitTable',['域名','失败次数','剩余时间'],d.circuit.filter(c=>c.remainingMs>0).map(c=>[c.host,c.fails,Math.ceil(c.remainingMs/1000)+' 秒']),'当前无熔断域名')
    table('resolveLogs',['时间','歌名','平台','结果 / 原因','耗时','主机'],d.logs.map(r=>[new Date(r.at).toLocaleTimeString('zh-CN'),r.title,r.source,outcome(r),r.ms+' ms',r.host]),'暂无解析记录')

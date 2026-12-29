@@ -12,6 +12,7 @@ import {createLXPort,createLXStream,openPublic,parsePublicUrl} from '../src/lx/l
 import {createLXExtras} from '../src/lx/lx-extras.mjs'
 import {createPanel} from '../src/settings/panel.mjs'
 import {collection} from '../src/library/collection.mjs'
+import * as diagnostics from '../src/shared/diagnostics.js'
 
 const {default:worker,publicTrack,streamPublic}=await loadWorker()
 
@@ -87,6 +88,32 @@ test('LX port filters headers, preserves safe redirect location and bounds bodie
  assert.equal(r3.body.length,2048)
 })
 
+test('playback metrics bound latency samples and exclude canceled, partial and non-play requests',async()=>{
+ let time=0
+ const stats=diagnostics.createPlaybackStats(()=>time)
+ assert.equal(stats.snapshot().p95Ms,null)
+ const req=new Request('https://example.org/rest/stream.view?u=someone&p=private')
+ const play=async(ms,code=200,request=req)=>stats.measure(request,async sample=>{
+  time+=ms
+  sample.cacheHit=true
+  sample.retried=true
+  sample.fallback=true
+  return new Response(null,{status:code})
+ })
+ for(const code of [416,499])await play(500,code)
+ for(const init of [{method:'HEAD'},{headers:{Range:'bytes=21-'}},{signal:AbortSignal.abort()}]){
+  await play(500,200,new Request(req.url,init))
+ }
+ await play(500,200,new Request('https://example.org/rest/download.view'))
+ assert.equal(stats.snapshot().total,0)
+ await play(15000,502)
+ for(let ms=1;ms<=200;ms++)await play(ms,ms===1?302:ms===2?502:206)
+ assert.deepEqual(stats.snapshot(),{limit:200,total:200,successes:199,failures:1,redirects:1,
+  cacheHits:199,fallbacks:199,retries:200,avgMs:101,p95Ms:190})
+ await assert.rejects(stats.measure(req,async()=>{throw Error('offline')}))
+ assert.equal(stats.snapshot().failures,2)
+})
+
 test('createLXStream caches URLs for seeking, follows redirects, retries stale 403 and rejects HTML',async()=>{
  let resolveCalls=0,audioCalls=0,stale=true
  const audio=Buffer.from('ID3'+ 'x'.repeat(200))
@@ -148,6 +175,13 @@ test('createLXStream caches URLs for seeking, follows redirects, retries stale 4
  const r4=await lxStream.stream(new Request('http://localhost/rest/stream.view'),row,{canRedirect:true})
  assert.equal(r4.status,302)
  assert.equal(r4.headers.get('location'),'https://cdn.example.com/fresh.mp3')
+ await lxStream.stream(new Request('http://localhost/rest/stream.view',{headers:{range:'bytes=0-1'}}),row,{canRedirect:true})
+ const {playback}=lxStream.diagnostics()
+ assert.equal(playback.total,3)
+ assert.equal(playback.successes,3)
+ assert.equal(playback.redirects,2)
+ assert.equal(playback.cacheHits,1)
+ assert.equal(playback.retries,1)
 })
 
 const warmRow=sourceId=>({source:'tx',sourceId,title:'Demo',artist:'Artist',duration:200,refs:{mid:sourceId}})
@@ -391,6 +425,10 @@ test('stream falls back to an exact match on another platform when the selected 
  assert.equal(resJP.headers.get('x-lx-source'),'lx-stream-fallback-kw')
  const live=await lxStream.stream(new Request('http://localhost/rest/stream.view'),{source:'tx',sourceId:'003',title:'晴天 (Live/注释)',artist:'周杰伦',duration:269,refs:{mid:'003'}})
  assert.equal(live,null)
+ const stats=lxStream.diagnostics().playback
+ assert.equal(stats.total,3)
+ assert.equal(stats.fallbacks,2)
+ assert.equal(stats.failures,1)
 })
 
 test('fallback rechecks merged and stored alternatives before limiting candidates or searching',async()=>{
