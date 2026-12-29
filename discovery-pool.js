@@ -48,8 +48,8 @@ export async function fetchPool({cloud=false,request=fetch}={}){
  const wyCore=new Set(neteaseCharts.map(c=>c.topId))
  async function read(url){
   const headers=url.startsWith('https://music.163.com/')?defaultHeaders:{}
-  const res=await request(url,{headers,redirect:'error',signal:AbortSignal.timeout(4000)})
-  if(!res.ok)throw Error('Unavailable')
+  const res=await request(url,{headers,redirect:'manual',signal:AbortSignal.timeout(4000)})
+  if(res.status!==200)throw Error('Unavailable')
   return res.json()
  }
  const safe=async fn=>{try{return await fn()}catch{return []}}

@@ -54,6 +54,19 @@ function id(value){
  if(typeof value!=='string'&&!Number.isSafeInteger(value))return ''
  return /^[1-9]\d{0,23}$/.test(value)?String(value):''
 }
+function miguDuration(r){
+ const explicit=Number(r.duration??r.length??r.listenUrlDuration)
+ if(Number.isFinite(explicit)&&explicit>0)return Math.round(explicit)
+ const formats=[...(Array.isArray(r.newRateFormats)?r.newRateFormats:[]),...(Array.isArray(r.rateFormats)?r.rateFormats:[])]
+ for(const [type,bps] of [['HQ',40000],['PQ',16000],['LQ',8000]]){
+  const hit=formats.find(f=>f?.formatType===type&&f?.fileType==='mp3'&&Number(f.size)>0)
+  if(hit){
+   const sec=Math.round(Number(hit.size)/bps)
+   if(sec>0&&sec<7200)return sec
+  }
+ }
+ return 0
+}
 function track(source,r){
  if(!r||typeof r!=='object')return
  let row
@@ -65,7 +78,7 @@ function track(source,r){
   const singer=Array.isArray(singers)?singers.slice(0,20).map(s=>label(s?.name)).filter(Boolean).join('、'):label(r.singerName||r.singer)
   const name=label(wy?r.name:r.songName||r.name)
   const album=label(wy?r.album?.name:r.albumName||r.albums?.[0]?.name)
-  const duration=wy?Math.round(Number(r.duration)/1000):r.duration??r.length??r.listenUrlDuration??0
+  const duration=wy?Math.round(Number(r.duration)/1000):miguDuration(r)
   if(!sourceId||!name||!singer||(wy&&!(duration>0)))return
   const item=parseRows([{name:'Search',list:[{source,sourceId,name,singer,album,duration}]}])[0].tracks[0]
   item.refs=wy?{wyId:sourceId}:{copyrightId:sourceId,contentId:identifier(r.contentId)}

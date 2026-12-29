@@ -17,7 +17,13 @@ import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setC
 
 import {createProviderSearch} from './provider-search.mjs'
 import {searchPrefix} from './search-routing.js'
-const extraSearch=createProviderSearch({fetchImpl:(...args)=>fetch(...args)})
+// Workers fetch rejects redirect:'error' and unsupported credentials options; readBody enforces status===200 and !redirected.
+const extraSearch=createProviderSearch({fetchImpl:async(url,opts={})=>{
+ const headers={'User-Agent':'Mozilla/5.0',...(opts.headers||{})}
+ const next={...opts,headers,redirect:'manual'}
+ delete next.credentials
+ return fetch(url,next)
+}})
 const privateHeaders={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}
 const shaHex=async value=>createHash('sha256').update(value).digest('hex')
 const md5Hex=value=>createHash('md5').update(value).digest('hex')

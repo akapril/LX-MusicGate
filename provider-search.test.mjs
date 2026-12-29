@@ -132,3 +132,12 @@ test('explicit NetEase and Migu prefixes use anonymous bounded searches',async()
  const stalled=createProviderSearch({fetchImpl:()=>new Promise(()=>{}),timeoutMs:10})
  assert.deepEqual(await stalled('歌曲',['wy','mg']),[])
 })
+
+test('Migu estimates duration from CBR mp3 rateFormats when duration is omitted',async()=>{
+ const search=createProviderSearch({fetchImpl:async()=>respond({songResultData:{result:[{
+  copyrightId:'69910406417',contentId:'600908000006799484',name:'十年',singers:[{name:'陈奕迅'}],
+  newRateFormats:[{formatType:'PQ',fileType:'mp3',size:'3287878'},{formatType:'HQ',fileType:'mp3',size:'8219378'}]
+ }]}})})
+ const [row]=await search('十年',['mg'])
+ assert.equal(row.duration,205)
+})
