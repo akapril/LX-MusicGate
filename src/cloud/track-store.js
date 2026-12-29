@@ -1,4 +1,5 @@
 import {cachedCharts,loadCharts} from './discovery.js'
+import {refsForStorage} from '../shared/track-match.js'
 import {searchAll} from './search.js'
 
 const maxTracks=1000
@@ -46,7 +47,7 @@ export async function rememberTracks(rows,db){
    updatedAt=excluded.updatedAt`)
   try{
    await db.batch(valid.slice(0,40).map(r=>{
-    const storeRefs=r.alts?.length?{...(r.refs||{}),_alts:r.alts}:(r.refs||{})
+    const storeRefs=refsForStorage(r)
     return stmt.bind(
      String(r.id),String(r.source||''),String(r.sourceId||''),String(r.title||''),String(r.artist||''),
      String(r.album||''),Number(r.duration)||0,JSON.stringify(storeRefs),r.coverUrl||null,nowMs
@@ -54,6 +55,11 @@ export async function rememberTracks(rows,db){
    }))
   }catch{}
  }
+}
+
+function readTrack(row){
+ const {_alts,_pool,_priorPool,...refs}=JSON.parse(row.refs||'{}')
+ return {...row,refs,...(Array.isArray(_alts)&&_alts.length?{alts:_alts}:{})}
 }
 
 export async function findTrack(db,username,id){
@@ -64,7 +70,7 @@ export async function findTrack(db,username,id){
  const shared=memTracks.get(trackKey('',id))
  if(shared&&sharedHits.has(key))return shared
  const saved=await db.prepare('SELECT * FROM user_tracks WHERE username=? AND id=?').bind(username,id).first()
- if(saved)return cacheTrack({...saved,username,refs:JSON.parse(saved.refs||'{}')})
+ if(saved)return cacheTrack(readTrack({...saved,username}))
  // Remember only that this user fell back to the catalog, never a stale copy of it.
  const useShared=row=>{
   sharedHits.add(key)
@@ -77,12 +83,7 @@ export async function findTrack(db,username,id){
   if(t)return useShared(cacheTrack(t))
  }
  const meta=await db.prepare('SELECT * FROM meta_tracks WHERE id=?').bind(id).first().catch(()=>null)
- if(meta){
-  const parsed=JSON.parse(meta.refs||'{}')
-  const {_alts,_pool,_priorPool,...refs}=parsed
-  const row={...meta,refs,...(Array.isArray(_alts)&&_alts.length?{alts:_alts}:{})}
-  return useShared(cacheTrack(row))
- }
+ if(meta)return useShared(cacheTrack(readTrack(meta)))
  const charts=await loadCharts(db)
  for(const c of charts){
   const t=c.tracks.find(x=>x.id===id)
@@ -94,7 +95,7 @@ export async function findTrack(db,username,id){
 export async function saveTrackIfNeeded(db,username,row){
  if(!row?.id||row.username)return
  await db.prepare(`INSERT OR IGNORE INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
-  .bind(username,row.id,row.source,row.sourceId,row.title,row.artist,row.album||'',row.duration||0,JSON.stringify(row.refs||{}),row.coverUrl||null,new Date().toISOString()).run()
+  .bind(username,row.id,row.source,row.sourceId,row.title,row.artist,row.album||'',row.duration||0,JSON.stringify(refsForStorage(row)),row.coverUrl||null,new Date().toISOString()).run()
  evictUserTrack(username,row.id)
 }
 

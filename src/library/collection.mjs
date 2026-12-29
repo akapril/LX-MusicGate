@@ -1,4 +1,5 @@
 import {validPlatform} from '../shared/lx-platforms.js'
+import {refsForStorage,storedFallbackTracks} from '../shared/track-match.js'
 import {discovery,daily} from './discovery.mjs'
 import {stations} from './stations.mjs'
 import {platforms,sourceIndex} from './lx-sources.mjs'
@@ -109,8 +110,8 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       if(change.changes)addDate.run(id,now())
       if(stats)stats.tracks+=change.changes
     }
-    if(t.refs){
-      const extra=JSON.stringify({...before?.refs,...t.refs})
+    if(t.refs||t.alts){
+      const extra=JSON.stringify({...before?.refs,...refsForStorage({...before,...t})})
       if(before?.extra!==extra)putRefs.run(id,extra)
     }
     return id
@@ -370,8 +371,9 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   function identify(id){
     const row=readTrack(findLX.get(id))||transient.get(id)
     if(!row)return null
+    const alts=storedFallbackTracks(row)
     return {source:row.source,sourceId:row.sourceId,title:row.title,artist:row.artist,
-      album:row.album,duration:row.duration,refs:row.refs}
+      album:row.album,duration:row.duration,refs:row.refs,...(alts.length?{alts}:{})}
   }
   // Exclude transient searches and include only platform records that the user saved.
   const adapterRows=db.prepare(query+" WHERE length(t.source) BETWEEN 1 AND 16 AND t.source NOT GLOB '*[^a-z0-9_-]*' AND t.source NOT IN ('__proto__','constructor','prototype') ORDER BY t.rowid LIMIT 5001")

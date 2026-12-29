@@ -13,7 +13,20 @@ test('track matching tolerates title annotations, artist credits and five second
  assert.equal(matchesTrackMetadata(track,{...other,duration:0}),true)
  assert.equal(matchesTrackMetadata(track,{...other,artist:'丙组'}),false)
  assert.equal(matchesTrackMetadata(track,{...other,title:'测试 B'}),false)
+ assert.equal(matchesTrackMetadata(track,{...other,title:'测试 A (Alive)'}),true)
  assert.equal(matchesTrackMetadata({title:''},{title:''}),false)
+})
+
+test('matching uses complete artist credits, not substrings of names',()=>{
+ for(const artist of ['甲组长','小甲组','乙组、甲组长']){
+  assert.equal(matchesFallbackTrack(track,{...other,artist}),false,artist)
+  assert.equal(matchesFallbackTrack({...other,artist},track),false,artist)
+ }
+ for(const artist of ['乙组 & 甲组','甲组/乙组','甲组，乙组','乙组 feat. 甲组']){
+  assert.equal(matchesFallbackTrack(track,{...other,artist}),true,artist)
+  assert.equal(matchesFallbackTrack({...track,artist},other),true,artist)
+ }
+ assert.equal(matchesFallbackTrack({...track,artist:'甲组、丙组'},other),false)
 })
 
 test('playback fallback also requires a different source',()=>{
@@ -22,6 +35,26 @@ test('playback fallback also requires a different source',()=>{
  assert.equal(matchesFallbackTrack(track,other),true)
  assert.equal(matchesFallbackTrack(track,{...other,artist:'丙组'}),false)
  assert.equal(matchesFallbackTrack(track,null),false)
+})
+
+test('recording versions survive title normalization in either fallback direction',()=>{
+ const original={...track,title:'测试 A'}
+ for(const tag of ['Live','现场版','演唱会','伴奏','Instrumental','翻唱','Cover','DJ版','Remix','混音版','纯音乐','Acoustic','３Ｄ环绕版','現場版','演唱會','純音樂']){
+  const variant={...other,title:'测试 A（'+tag+'）'}
+  assert.equal(matchesTrackMetadata(original,variant),false,tag)
+  assert.equal(matchesFallbackTrack(variant,original),false,tag)
+ }
+ const live={...track,title:'测试 A（ＬＩＶＥ）'}
+ assert.equal(matchesFallbackTrack(live,{...other,title:'测试 A (live)'}),true)
+ assert.equal(matchesFallbackTrack(live,{...other,title:'测试 A (Remix)'}),false)
+ assert.equal(matchesFallbackTrack({...track,title:'Alive'},{...other,title:'Alive (Live)'}),false)
+})
+
+test('fallback requires a verifiable title and artist for both tracks',()=>{
+ for(const missing of [{title:''},{artist:' '},{artist:undefined}]){
+  assert.equal(matchesFallbackTrack(track,{...other,...missing}),false)
+  assert.equal(matchesFallbackTrack({...track,...missing},other),false)
+ }
 })
 
 test('LRC normalization applies offsets, clamps negatives and sorts centiseconds',()=>{

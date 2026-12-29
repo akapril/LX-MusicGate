@@ -315,9 +315,34 @@ test('stream falls back to an exact match on another platform when the selected 
  assert.equal(res.status,200)
  assert.equal(res.headers.get('x-lx-source'),'lx-stream-fallback-kw')
 
- const resJP=await lxStream.stream(new Request('http://localhost/rest/stream.view'),{source:'tx',sourceId:'002',title:'晴天 (Live/注释)',artist:'周杰伦 (Jay Chou)',duration:269,refs:{mid:'002'}})
+ const resJP=await lxStream.stream(new Request('http://localhost/rest/stream.view'),{source:'tx',sourceId:'002',title:'晴天 (注释)',artist:'周杰伦 (Jay Chou)',duration:269,refs:{mid:'002'}})
  assert.equal(resJP.status,200)
  assert.equal(resJP.headers.get('x-lx-source'),'lx-stream-fallback-kw')
+ const live=await lxStream.stream(new Request('http://localhost/rest/stream.view'),{source:'tx',sourceId:'003',title:'晴天 (Live/注释)',artist:'周杰伦',duration:269,refs:{mid:'003'}})
+ assert.equal(live,null)
+})
+
+test('fallback rechecks merged and stored alternatives before limiting candidates or searching',async()=>{
+ const queries=[],resolved=[]
+ const row={source:'wy',sourceId:'10',title:'测试 A',artist:'甲组',duration:150}
+ const match={...row,source:'kw',sourceId:'11'}
+ const stale=[{...match,sourceId:'12',title:'测试 A (Live)'},{...match,sourceId:'13',artist:''}]
+ const stream=createLXStream({
+  enabled:true,mode:'redirect',getConfig:()=>({mode:'lx',script:demoScript,quality:'128k'}),
+  getProfile:()=>({sources:{kw:['128k']}}),
+  fallbackSearch:async q=>{queries.push(q);return [{...match,sourceId:'14'}]},
+  open:async url=>{
+   resolved.push(new URL(url).searchParams.get('id'))
+   return mockResponse(200,{'content-type':'application/json'},JSON.stringify({url:'https://cdn.example.com/audio.mp3'}))
+  }
+ })
+ const play=overrides=>stream.stream(new Request('http://localhost/rest/stream.view'),{...row,...overrides},{canRedirect:true})
+ assert.equal((await play({alts:[...stale,match]}))?.status,302)
+ assert.deepEqual(queries,[])
+ assert.deepEqual(resolved,['11'])
+ assert.equal((await play({refs:{_alts:stale}}))?.status,302)
+ assert.deepEqual(queries,['测试 A 甲组'])
+ assert.deepEqual(resolved,['11','14'])
 })
 
 test('Ogg prefers non-Ogg cross-platform source first, then falls back to ffmpeg MP3 transcode',async()=>{

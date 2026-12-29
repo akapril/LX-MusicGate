@@ -72,3 +72,13 @@ test('matchNeteaseTracks prefers kw exact match and ignores paren subtitles',asy
  assert.equal(matched[0].track.source,'kw')
  assert.equal(matched[0].coverUrl,'https://p1.music.126.net/1.jpg')
 })
+
+test('NetEase import rejects other versions before ranking platforms',async()=>{
+ const row={title:'测试 A',artist:'甲组',duration:120}
+ const result=await matchNeteaseTracks([row,{...row,title:'测试 A (伴奏)'}],async()=>[
+  {...row,source:'kw',sourceId:'1',title:'测试 A (现场版)'},
+  {...row,source:'tx',sourceId:'2'}
+ ])
+ assert.equal(result.unmatched,1)
+ assert.deepEqual(result.matched.map(r=>r.track.sourceId),['2'])
+})

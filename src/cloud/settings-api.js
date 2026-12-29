@@ -1,4 +1,4 @@
-import {stripParens,matchesFallbackTrack} from '../shared/track-match.js'
+import {stripParens,matchesFallbackTrack,refsForStorage} from '../shared/track-match.js'
 import {displaySettings,validDisplay} from '../settings/display-settings.js'
 import {probeTrack,failure} from '../shared/diagnostics.js'
 import {scriptList,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from '../lx/lx-scripts.js'
@@ -51,7 +51,7 @@ export async function handleApi(req,env){
    if(!hit)continue
    const cUrl=typeof raw?.al?.picUrl==='string'?raw.al.picUrl.replace(/^http:\/\//i,'https://'):hit.coverUrl
    await db.prepare(`INSERT OR REPLACE INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(u,hit.id,hit.source,hit.sourceId,hit.title,hit.artist,hit.album,hit.duration,JSON.stringify(hit.refs||{}),cUrl,nowIso).run()
+    .bind(u,hit.id,hit.source,hit.sourceId,hit.title,hit.artist,hit.album,hit.duration,JSON.stringify(refsForStorage(hit)),cUrl,nowIso).run()
    evictUserTrack(u,hit.id)
    ids.push(hit.id)
   }

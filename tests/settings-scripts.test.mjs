@@ -149,6 +149,18 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
  assert.ok(failed.logs.some(r=>r.reason==='expired'))
  assert.equal(failed.cache.failCache,1)
  assert.equal((await api('clearCache')).cache.failCache,0)
+
+ // The mocked provider only finds the studio recording. A previous cache key or
+ // stale merged result must not cause it to replace a requested live recording.
+ await api('toggleScript',{id:items[2].id,enabled:true})
+ const kw={source:'kw',sourceId:'123',title:'Demo',artist:'A',duration:180}
+ const live={...kw,source:'tx',sourceId:'abc',title:'Demo (Live)'}
+ const cfg=sql.prepare("SELECT updatedAt,quality FROM lx_scripts WHERE id='active'").get()
+ const previousKey=[cfg.updatedAt,cfg.quality,live.source,live.sourceId].join(':')
+ sql.prepare("INSERT INTO track_cache VALUES(?,?,?,?)").run(previousKey,good,'128k',Date.now()+60000)
+ assert.equal((await resolveWithFallback(DB,{...live,alts:[kw]})).url,null)
+ assert.equal((await resolveWithFallback(DB,{...live,title:'Demo',alts:[kw]})).url,good)
+ assert.equal((await resolveWithFallback(DB,{...live,sourceId:'def',refs:{_alts:[{...kw,title:'Demo (Live)'}]}})).url,good)
 })
 
 test('diagnostics on mobile and desktop render plain text and handle a failed track probe',async t=>{

@@ -3,19 +3,7 @@ import {sourceRank,validPlatform} from '../shared/lx-platforms.js'
 // Pure JS helper to merge duplicate recordings across music platforms in search results
 // while preserving alternate candidates for faster parallel playback fallback.
 
-const versionTags=/(?:live|dj|remix|伴奏|纯音乐|翻唱|cover|3d|环绕|现场|演唱会|ktv|instrumental|acoustic|demo|sped|slowed|电音|降调|升调|钢琴版|吉他版|笛子版|合唱版|对唱版|男女对唱)/i
-
-
-function versionSignature(title){
- const m=String(title||'').toLowerCase().match(new RegExp(versionTags.source,'gi'))
- return m?[...new Set(m)].sort().join(','):''
-}
-
-export function canMergeTracks(a,b){
- if(!a||!b)return false
- if(versionSignature(a.title)!==versionSignature(b.title))return false
- return matchesTrackMetadata(a,b)
-}
+export {matchesTrackMetadata as canMergeTracks}
 
 function compactAlt(row){
  const {alts:_ignored,...rest}=row
@@ -41,7 +29,8 @@ export function mergeSearchRows(rows){
   if(!validPlatform(row?.source)||!row?.sourceId)continue
   let matched=null
   for(const g of groups){
-   if(g.some(x=>canMergeTracks(x,row))){matched=g;break}
+   // Pairwise tolerances are not transitive, and any group member can become primary.
+   if(g.every(x=>matchesTrackMetadata(x,row))){matched=g;break}
   }
   if(matched)matched.push(row)
   else groups.push([row])

@@ -1,6 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {canMergeTracks,mergeSearchRows} from '../src/providers/merge-tracks.js'
+import {collection} from '../src/library/collection.mjs'
+
+test('saved recordings keep only compatible fallback candidates for playback',t=>{
+ const db=collection(':memory:')
+ t.after(()=>db.close())
+ const base={source:'kw',sourceId:'1',title:'测试曲目',artist:'甲组',duration:180,refs:{rid:'1'}}
+ const same={...base,source:'tx',sourceId:'2',refs:{mid:'2'}}
+ const wrong={...same,sourceId:'3',title:'测试曲目 (Live)'}
+ db.importLists([{name:'Test',favorite:true,tracks:[{...base,alts:[wrong,same]}]}])
+ const [visible]=db.handle('getStarred2',new URLSearchParams(),[],'GET').starred2.song
+ assert.equal(visible.alts,undefined)
+ const saved=db.identify(visible.id)
+ assert.deepEqual(saved.alts,[same])
+ assert.deepEqual(saved.refs,base.refs)
+})
 
 test('mergeSearchRows merges identical tracks across kw/tx/kg preferring kw and keeping alts',()=>{
  const rows=[
@@ -30,6 +45,16 @@ test('canMergeTracks rejects version mismatches, artist mismatches and duration 
  assert.equal(canMergeTracks(base,{...base,source:'tx',artist:'林俊杰'}),false)
  assert.equal(canMergeTracks(base,{...base,source:'tx',duration:240}),false)
  assert.equal(canMergeTracks(base,{...base,source:'tx',duration:225}),true)
+})
+
+test('a collaboration or an intermediate duration cannot bridge different recordings',()=>{
+ const base={source:'kw',sourceId:'1',title:'测试',artist:'甲组',duration:180}
+ for(const [middle,last] of [[{artist:'甲组、乙组'},{artist:'乙组'}],[{duration:184},{duration:188}]]){
+  const merged=mergeSearchRows([base,{...base,source:'tx',...middle},{...base,source:'kg',...last}])
+  assert.equal(merged.length,2)
+  assert.deepEqual(merged[0].alts.map(a=>a.source),['tx'])
+  assert.equal(merged[1].source,'kg')
+ }
 })
 
 test('NetEase and Migu rank ahead of custom sources and reserved keys are discarded',()=>{

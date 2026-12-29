@@ -1,7 +1,7 @@
 import {createHistory,audioDetails,failure} from '../shared/diagnostics.js'
 import {scriptList,enabledScripts} from '../lx/lx-scripts.js'
 import {resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler} from './cloud-lx-wasm.js'
-import {stripParens,matchesFallbackTrack} from '../shared/track-match.js'
+import {stripParens,matchesFallbackTrack,storedFallbackTracks,versionSignature} from '../shared/track-match.js'
 import {searchAll} from './search.js'
 
 function isOggUrl(url,ct=''){
@@ -69,14 +69,19 @@ export function clearPlaybackCache(){
 export function playbackCacheStats(){
  return {memUrlCache:memUrlCache.size,failCache:failCache.size}
 }
+function recordingKey(row){
+ return [versionSignature(row.title),row.source,row.sourceId].join(':')
+}
 export function hasRecentFailure(row,now){
+ const suffix=':'+recordingKey(row)
  for(const [key,value] of failCache){
-  if(value?.until>now&&key.endsWith(':'+row.source+':'+row.sourceId))return true
+  if(value?.until>now&&key.endsWith(suffix))return true
  }
  return false
 }
 function cacheKeyFor(cfg,row){
- return [cfg.updatedAt||'fast',cfg.quality||'auto',row.source,row.sourceId].join(':')
+ // Older entries may hold a fallback URL from a different recording.
+ return ['v2',cfg.updatedAt||'fast',cfg.quality||'auto',recordingKey(row)].join(':')
 }
 export async function evictTrackUrl(db,row){
  const cfg=await getActiveScript(db)
@@ -173,8 +178,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
     return {url:primary.url,src:'lx-wasm'}
    }
    // If kw missed and merged search already attached alternate platforms, try them before giving up.
-   const alts=Array.isArray(row.alts)?row.alts:[]
-   for(const alt of alts.slice(0,2)){
+   for(const alt of storedFallbackTracks(row).slice(0,2)){
     const fb=await tryOne(alt)
     if(fb?.url&&!fb.ogg&&!fb.expired){
      await saveCache(fb.url,fb.quality)
@@ -194,10 +198,10 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
    return Promise.reject()
   })
   const pKuwo=(async()=>{
-   const mergedKw=(Array.isArray(row.alts)?row.alts:[]).find(a=>a?.source==='kw')
+   const mergedKw=storedFallbackTracks(row).find(a=>a.source==='kw')
    const candidate=mergedKw||await (async()=>{
     const q=((stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist||'')).trim()
-    return (await searchAll(q,['kw'])).filter(c=>matchesFallbackTrack(row,c))[0]
+    return (await searchAll(q,['kw'])).find(c=>matchesFallbackTrack(row,c))
    })()
    if(!candidate)return Promise.reject()
    const fb=await tryOne(candidate)

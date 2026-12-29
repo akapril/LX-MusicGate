@@ -1,4 +1,4 @@
-import {stripParens,matchesFallbackTrack} from '../shared/track-match.js'
+import {stripParens,matchesFallbackTrack,storedFallbackTracks} from '../shared/track-match.js'
 import {toDirectHttpsUrl} from '../shared/playback-url.js'
 import {sourceRank as rank,validPlatform} from '../shared/lx-platforms.js'
 import {createHistory,probeTrack,audioDetails,failure} from '../shared/diagnostics.js'
@@ -40,13 +40,10 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
  }
 
  async function findFallbackRows(row){
-  const preMerged=Array.isArray(row?.alts)&&row.alts.length?row.alts:(Array.isArray(row?.refs?._alts)?row.refs._alts:[])
-  if(preMerged.length){
-   const items=preMerged.filter(x=>validPlatform(x?.source)&&x?.sourceId&&x.source!==row.source)
-   if(items.length){
-    items.sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9))
-    return items.slice(0,2)
-   }
+  const items=storedFallbackTracks(row)
+  if(items.length){
+   items.sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9))
+   return items.slice(0,2)
   }
   if(!fallbackSearch||!row?.title)return []
   try{
@@ -57,7 +54,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
    const q=(stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist||'')
    const list=await fallbackSearch(q.trim(),others)
    if(!Array.isArray(list))return []
-   const matches=list.filter(item=>validPlatform(item?.source)&&matchesFallbackTrack(row,item))
+   const matches=list.filter(item=>validPlatform(item?.source)&&item.sourceId&&matchesFallbackTrack(row,item))
    // Prefer kw first because it resolves fastest and most reliably.
    matches.sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9))
    return matches.slice(0,2)

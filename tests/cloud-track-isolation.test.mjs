@@ -107,6 +107,19 @@ test('warm shared hits reuse the current public row until a personal copy is sav
  assert.equal((await lookup('guest')).title,next.title)
 })
 
+test('saving a public song for one account preserves only matching alternate versions',async t=>{
+ const {DB}=database(t)
+ clearTrackCache()
+ t.after(clearTrackCache)
+ const base={id:'lx-alt',source:'kw',sourceId:'10',title:'测试曲目',artist:'甲组',refs:{rid:'10'}}
+ const same={source:'tx',sourceId:'11',title:base.title,artist:base.artist}
+ const wrong={...same,sourceId:'12',title:'测试曲目 (Live)'}
+ await saveTrackIfNeeded(DB,'guest',{...base,alts:[wrong,same]})
+ const saved=await findTrack(DB,'guest',base.id)
+ assert.deepEqual(saved.alts,[same])
+ assert.deepEqual(saved.refs,base.refs)
+})
+
 test('the track cache remains bounded when loading saved tracks from multiple accounts',async t=>{
  const {DB,save}=database(t)
  clearTrackCache()
