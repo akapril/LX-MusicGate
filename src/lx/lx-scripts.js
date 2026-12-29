@@ -11,8 +11,12 @@ export function enabledScripts(cfg,profile,source){
  return scriptList(cfg,profile).filter(s=>s.enabled!==false&&(source===undefined||validPlatform(source)&&(!s.profile?.sources||Object.hasOwn(s.profile.sources,source)&&s.profile.sources[source]?.length)))
 }
 
-export const metadata=list=>list.map(({id,name,version,enabled,priority,updatedAt,profile})=>
- ({id,name,version,enabled,priority,updatedAt,sources:Object.keys(profile?.sources||{}).filter(validPlatform).slice(0,16)}))
+export const metadata=(list,stats)=>list.map(item=>{
+ const {id,name,version,enabled,priority,updatedAt,profile}=item
+ const sources=Object.keys(profile?.sources||{}).filter(validPlatform).slice(0,16)
+ const qualities=Object.fromEntries(sources.map(key=>[key,profile.sources[key]]))
+ return {id,name,version,enabled,priority,updatedAt,sources,qualities,stats:stats?.(item)||null}
+})
 
 export const scriptActions=['addScript','saveScript','toggleScript','moveScript','deleteScript']
 
@@ -35,8 +39,8 @@ export function updateScripts(list,data,profile){
    if(typeof data.enabled!=='boolean')throw Error('无效的启用状态')
    next[i]={...next[i],enabled:data.enabled,updatedAt}
   }else if(data.action==='moveScript'){
-   const to=i+(data.direction==='up'?-1:data.direction==='down'?1:0)
-   if(to===i||!next[to])throw Error('无法移动脚本')
+   const to=data.position??i+(data.direction==='up'?-1:data.direction==='down'?1:0)
+   if(!Number.isInteger(to)||to===i||!next[to])throw Error('无法移动脚本')
    next.splice(to,0,...next.splice(i,1))
   }else throw Error('无效操作')
  }

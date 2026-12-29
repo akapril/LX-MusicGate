@@ -7,6 +7,16 @@ const keyOf=(source,entry)=>JSON.stringify([source,entry.id,entry.updatedAt])
 // Callers provide enabled scripts in manual priority order and one result per script attempt.
 export function createSourceHealth({now=Date.now}={}){
  const states=new Map()
+ // Independent of cooldown: a subsequent success should not erase failure rates.
+ const samples=new Map()
+ const scriptKey=entry=>JSON.stringify([entry.id,entry.updatedAt])
+ function summary(entry){
+  const rows=samples.get(scriptKey(entry))
+  if(!rows?.length)return null
+  return {total:rows.length,successes:rows.filter(r=>r.ok).length,
+   avgMs:Math.round(rows.reduce((sum,r)=>sum+r.ms,0)/rows.length),
+   lastFailure:rows.findLast(r=>!r.ok)?.reason||null}
+ }
  function current(key,time){
   const state=states.get(key)
   if(!state)return
@@ -17,8 +27,17 @@ export function createSourceHealth({now=Date.now}={}){
   }
   states.delete(key)
  }
- function record(source,entry,ok){
+ function record(source,entry,ok,{ms,reason}={}){
   if(!validPlatform(source)||typeof entry?.id!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(entry.id))return
+  if(Number.isFinite(ms)){
+   const id=scriptKey(entry)
+   const rows=samples.get(id)||[]
+   rows.push({ok,ms:Math.max(0,ms),reason:['timeout','expired','ogg'].includes(reason)?reason:'unavailable'})
+   if(rows.length>100)rows.shift()
+   samples.delete(id)
+   samples.set(id,rows)
+   if(samples.size>maxEntries)samples.delete(samples.keys().next().value)
+  }
   const key=keyOf(source,entry)
   if(ok){states.delete(key);return}
   const time=now()
@@ -52,5 +71,5 @@ export function createSourceHealth({now=Date.now}={}){
   }
   return rows
  }
- return {order,record,snapshot,reset:()=>states.clear()}
+ return {order,record,snapshot,summary,reset:()=>states.clear()}
 }

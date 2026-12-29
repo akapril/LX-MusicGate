@@ -201,7 +201,7 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
    failCache.set(key,Date.now()+failTtlMs)
    return null
   }
-  let activeEntry
+  let activeEntry,attemptStart
   const work=resolveWithinBudget(async signal=>{
    // Domestic fast path for Kuwo (~50-120ms, zero QuickJS worker overhead).
    if(row.source==='kw'&&open===openPublic){
@@ -217,17 +217,19 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
     }
    }
    const started=Date.now()
-   const onFailure=error=>{if(failure(error)==='timeout')info.reason='timeout'}
    let winner=null,ogg=null
    for(const entry of health.order(row.source,scripts)){
     const {script,profile}=entry
     const candidates=qualityCandidates(cfg,profile,row.source)
     activeEntry=entry
+    attemptStart=Date.now()
+    let reason
+    const onFailure=error=>{if(failure(error)==='timeout')info.reason=reason='timeout'}
     const hit=await resolveWithRace({...cfg,script,onFailure,signal,failedUrl},profile,row,candidates).catch(onFailure)
     activeEntry=null
     if(gen!==epoch||signal.aborted)return null
     // Count the script once, even when multiple qualities were tried.
-    if(!prewarm)health.record(row.source,entry,!!hit)
+    if(!prewarm)health.record(row.source,entry,!!hit,{ms:Date.now()-attemptStart,reason})
     if(!hit)continue
     if(isOggStream('',hit.url)){
      ogg??=hit
@@ -248,7 +250,7 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
    return winner.url
   },()=>{
    info.reason='timeout'
-   if(activeEntry&&!prewarm&&gen===epoch)health.record(row.source,activeEntry,false)
+   if(activeEntry&&!prewarm&&gen===epoch)health.record(row.source,activeEntry,false,{ms:Date.now()-attemptStart,reason:'timeout'})
    return miss()
   }).finally(()=>{
    warming.delete(work)

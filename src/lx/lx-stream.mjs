@@ -249,7 +249,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
  }
 
  return {
-  state,set,resolve,stream,test,warm,diagnostics,probe,clearCache:reset,
+  state,set,resolve,stream,test,warm,diagnostics,probe,clearCache:reset,scriptStats:health.summary,
   reset(){reset();health.reset()},
   resetHostCircuit(){resetHostCircuit();health.reset()},
   get enabled(){return available()&&enabled},

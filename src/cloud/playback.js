@@ -201,7 +201,6 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
  const work=resolveWithinBudget(async signal=>{
   const stopped=()=>signal.aborted||generation!==cacheGeneration
   let missing='unavailable'
-  const onTrace=trace=>{if(trace.err&&/timeout|abort/i.test(trace.err))missing='timeout'}
   const tryOne=async target=>{
    let oggHit=null,expiredHit=null
    const entries=enabledScripts(cfg,cfg.profile,target.source)
@@ -209,11 +208,14 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
     if(stopped())return null
     const declared=entry.profile?.sources?.[target.source]
     if(target.source==='wy'&&!declared?.length)continue
+    const start=Date.now()
+    let reason
+    const onTrace=trace=>{if(trace.err&&/timeout|abort/i.test(trace.err))missing=reason='timeout'}
     const qs=quality!=='auto'?[quality]:(Array.isArray(declared)&&declared.length?(declared.includes('128k')?['128k',...declared.filter(q=>q==='320k'||q==='flac')]:[declared[0]]):['128k'])
     for(let i=0;i<qs.length;i++){
      const q=qs[i]
      const started=Date.now()
-     activeEntries.set(target.source,entry)
+     activeEntries.set(target.source,{entry,start})
      const url=await resolveWasmLX(entry.script,target,{quality:q,maxRequests:20,timeoutMs:2500,onTrace,signal}).catch(()=>null)
      activeEntries.delete(target.source)
      if(stopped())return null
@@ -221,14 +223,15 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
      if(!url){if(quality==='auto'&&i===0)break;continue}
      const expired=isKuwoUrlExpired(url)
      if(!expired&&!isOggUrl(url)){
-      if(!prewarm)sourceHealth.record(target.source,entry,true)
+      if(!prewarm)sourceHealth.record(target.source,entry,true,{ms:Date.now()-start})
       return {url,quality:q}
      }
-     history.record(target,started,{url,mode:'lx-wasm',ok:false,reason:expired?'expired':'ogg'})
+     reason=expired?'expired':'ogg'
+     history.record(target,started,{url,mode:'lx-wasm',ok:false,reason})
      if(expired){expiredHit={url,quality:q,expired:true};continue}
      if(!oggHit)oggHit={url,quality:q,ogg:true}
     }
-    if(!prewarm)sourceHealth.record(target.source,entry,false)
+    if(!prewarm)sourceHealth.record(target.source,entry,false,{ms:Date.now()-start,reason})
    }
    return oggHit||expiredHit
   }
@@ -284,7 +287,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
   return rememberFail(missing)
  },()=>{
   if(!prewarm&&generation===cacheGeneration){
-   for(const [source,entry] of activeEntries)sourceHealth.record(source,entry,false)
+   for(const [source,{entry,start}] of activeEntries)sourceHealth.record(source,entry,false,{ms:Date.now()-start,reason:'timeout'})
   }
   return rememberFail('timeout')
  }).finally(()=>{

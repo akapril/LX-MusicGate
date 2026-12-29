@@ -7,6 +7,7 @@ import {parseNeteaseInput} from '../providers/netease-core.js'
 import {importCloudPlaylist} from './netease-import.js'
 import {displaySettings,validDisplay} from '../settings/display-settings.js'
 import {probeTrack,failure} from '../shared/diagnostics.js'
+import {probeScript} from '../lx/script-probe.js'
 import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from '../lx/lx-scripts.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
 import {searchProvider,searchAll,clearSearchCache} from './search.js'
@@ -51,7 +52,7 @@ export async function handleApi(req,env,ctx){
   if(!admin)return Response.json({ok:true,user:u,admin,display,scripts:[]},{headers:privateHeaders})
   const cfg=await getActiveScript(db,true)
   const {results}=await db.prepare('SELECT id FROM charts').all()
-  return Response.json({ok:true,dashboard:true,pool:await poolStatus(db),user:u,admin,display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:metadata(scriptList(cfg)),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null},{headers:privateHeaders})
+  return Response.json({ok:true,dashboard:true,pool:await poolStatus(db),user:u,admin,display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:metadata(scriptList(cfg),sourceHealth.summary),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null},{headers:privateHeaders})
  }
  if(data.action==='importNetease'){
   const parsed=parseNeteaseInput(data.input,'playlist')
@@ -99,7 +100,13 @@ export async function handleApi(req,env,ctx){
  if(data.action==='refreshPool'){
   return Response.json(await refreshPool(db))
  }
- if(data.action==='listScripts')return Response.json({ok:true,scripts:metadata(scriptList(await getActiveScript(db,true)))})
+ if(data.action==='listScripts')return Response.json({ok:true,scripts:metadata(scriptList(await getActiveScript(db,true)),sourceHealth.summary)},{headers:privateHeaders})
+ if(data.action==='probeScript'){
+  const scripts=scriptList(await getActiveScript(db,true))
+  const result=await probeScript(scripts,data,searchAll,({script},row,quality,signal)=>
+   resolveWasmLX(script,row,{quality,signal,maxRequests:12,timeoutMs:2500}))
+  return Response.json(result,{status:result.ok?200:400,headers:privateHeaders})
+ }
  if(scriptActions.includes(data.action)){
   try{
    let detail
@@ -123,7 +130,7 @@ export async function handleApi(req,env,ctx){
    ])
    clearPlaybackCache()
    sourceHealth.reset()
-   return Response.json({ok:true,scripts:metadata(scripts),script:primary?.script||'',profile:primary?.profile||null,message:'脚本列表已保存到 D1。'})
+   return Response.json({ok:true,scripts:metadata(scripts,sourceHealth.summary),script:primary?.script||'',profile:primary?.profile||null,message:'脚本列表已保存到 D1。'})
   }catch{
    return Response.json({ok:false,message:'保存失败，请检查脚本、公开直链或列表状态。'},{status:400})
   }

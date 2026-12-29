@@ -13,7 +13,8 @@ import {recording,knownResults} from '../lx/lx-recordings.mjs'
 import {aggregateRedirect} from '../lx/lx-redirect.mjs'
 import {createLXAdapter} from '../lx/lx-adapter.mjs'
 import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from '../lx/lx-scripts.js'
-import {createLXStream,openPublic} from '../lx/lx-stream.mjs'
+import {createLXStream,createLXPort,openPublic} from '../lx/lx-stream.mjs'
+import {probeScript} from '../lx/script-probe.js'
 import {createLXExtras} from '../lx/lx-extras.mjs'
 import {createLXCharts} from '../providers/lx-charts.mjs'
 import {parseNeteaseInput,fetchNeteaseUserPlaylists,importNeteasePlaylist,readJson as readPlaylistJson} from '../providers/netease-import.mjs'
@@ -260,7 +261,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
  }
  function panelState(){
   const {scripts,...config}=current
-  return {config,profile,scripts:metadata(scriptList(current,profile)),...playbackState()}
+  return {config,profile,scripts:metadata(scriptList(current,profile),lxStream.scriptStats),...playbackState()}
  }
  const search=provider=>(query,sources)=>{
   const standard=sources.length===3&&defaults.providers.every(s=>sources.includes(s))
@@ -350,7 +351,15 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   if(data.action==='probeTrack')return send(await lxStream.probe(data.query))
   if(data.action==='diagnostics')return send({ok:true,...lxStream.diagnostics()})
   if(data.action==='poolStatus')return send({ok:true,...poolStatus()})
-  if(data.action==='listScripts')return send({ok:true,scripts:metadata(scriptList(current,profile))})
+  if(data.action==='listScripts')return send({ok:true,scripts:metadata(scriptList(current,profile),lxStream.scriptStats)})
+  if(data.action==='probeScript'){
+   const result=await probeScript(scriptList(current,profile),data,fallbackSearch,async(entry,row,quality,signal)=>{
+    const port=createLXPort(open,undefined,signal)
+    const key=await selectScript(entry.script,row,undefined,{quality,profile:entry.profile,port,maxRequests:12})
+    return !!port.lookup(key)
+   })
+   return send(result,result.ok?200:400)
+  }
   if(data.action==='resetCircuit')lxStream.resetHostCircuit()
   if(data.action==='clearCache'){lxStream.clearCache();lxExtras.clear()}
   if(['resetCircuit','clearCache'].includes(data.action))return send({ok:true,...lxStream.diagnostics()})
