@@ -136,3 +136,17 @@ test('legacy LX settings migrate on edit and preserve ordering, activation and s
  for(const url of ['http://127.0.0.1','http://100.64.0.1','https://a.ts.net','http://[::1]','file:///etc/passwd'])
   assert.equal((await api('addScript',{url})).ok,false)
 })
+
+test('diagnostic actions require authentication and share the stream state',async t=>{
+ const {send}=panelFixture(t)
+ for(const action of ['diagnostics','resetCircuit','clearCache','probeTrack']){
+  const invalid=await send(action,{password:'invalid'})
+  assert.equal(invalid.status,401)
+ }
+ const probe=await send('probeTrack',{query:''})
+ assert.equal(probe.body.ok,false)
+ assert.equal(probe.body.matchedCount,0)
+ assert.equal((await send('diagnostics')).body.logs[0].mode,'probe')
+ assert.deepEqual((await send('clearCache')).body.cache,{cache:0,failCache:0})
+ assert.deepEqual((await send('resetCircuit')).body.circuit,[])
+})

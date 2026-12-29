@@ -1,13 +1,14 @@
+import {createHistory,probeTrack,audioDetails,failure} from './diagnostics.js'
 import {scriptControls,scriptControlsJs} from './script-controls.js'
 import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from './lx-scripts.js'
 // Pure Cloudflare Workers Subsonic server backed by D1 + QuickJS WASM.
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
 import {Buffer} from 'node:buffer'
 import {createHash,timingSafeEqual} from 'node:crypto'
-import {settingsStyles,settingsHeader,settingsTabs,settingsNavigation} from './settings-page.js'
+import {settingsStyles,settingsHeader,settingsTabs,settingsNavigation,diagnosticsHtml,diagnosticsJs} from './settings-page.js'
 import {catalog,publicSong} from './catalog.js'
 import {mergeSearchRows} from './merge-tracks.js'
-import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler} from './cloud-lx-wasm.js'
+import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
 
 const platforms={kw:'酷我',tx:'QQ音乐',kg:'酷狗'}
 const privateHeaders={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}
@@ -303,7 +304,7 @@ async function ensureCircuitHydrated(db,ctx){
  })
  try{
   const now=Date.now()
-  const {results}=await db.prepare("SELECT key,expiresAt FROM track_cache WHERE key LIKE '__circuit__:%' AND expiresAt>?").bind(now).all()
+  const {results}=await db.prepare("SELECT key,expiresAt FROM track_cache WHERE key GLOB '__circuit__:*' AND expiresAt>?").bind(now).all()
   if(results?.length){
    hydrateHostCircuit(results.map(r=>({host:r.key.slice('__circuit__:'.length),skipUntil:r.expiresAt})))
   }
@@ -335,28 +336,49 @@ const reasonText={
  expired:'上游签名链接已过期，可换其他版本或平台',
  unavailable:'上游无可用播放地址，可换其他版本或平台'
 }
-async function resolveWithFallback(db,row,ctx,{prewarm=false}={}){
+const history=createHistory()
+let cacheGeneration=0
+async function resolveWithFallback(db,row,ctx,options={}){
+ const start=Date.now()
+ let result
+ try{
+  result=await resolveUrl(db,row,ctx,options)
+  return result
+ }catch(error){
+  result={reason:failure(error)}
+  throw error
+ }finally{
+  history.record(row,start,{url:result?.url,mode:result?.src||'lx-wasm',reason:result?.reason})
+ }
+}
+async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
+ const generation=cacheGeneration
  const [cfg]=await Promise.all([getActiveScript(db),ensureCircuitHydrated(db,ctx)])
  if(!cfg?.script)return {url:null,reason:'unavailable'}
  const quality=cfg?.quality||'auto'
  const cacheKey=[cfg.updatedAt||'fast',quality,row.source,row.sourceId].join(':')
- const memHit=memUrlCache.get(cacheKey)
+ const memHit=!bypassCache&&memUrlCache.get(cacheKey)
  if(memHit&&memHit.until>Date.now()&&!isKuwoUrlExpired(memHit.url)&&!isOggUrl(memHit.url))return {url:memHit.url,src:'lx-mem'}
- if(memHit)memUrlCache.delete(cacheKey)
- const cached=await db.prepare('SELECT url,expiresAt FROM track_cache WHERE key=?').bind(cacheKey).first()
+ if(memHit){
+  history.record(row,Date.now(),{url:memHit.url,mode:'lx-mem',ok:false,reason:isOggUrl(memHit.url)?'ogg':'expired'})
+  memUrlCache.delete(cacheKey)
+ }
+ const cached=!bypassCache&&await db.prepare('SELECT url,expiresAt FROM track_cache WHERE key=?').bind(cacheKey).first()
  if(cached&&cached.expiresAt>Date.now()&&!isKuwoUrlExpired(cached.url)&&!isOggUrl(cached.url)){
   memUrlCache.set(cacheKey,{url:cached.url,until:cached.expiresAt})
   if(memUrlCache.size>500)memUrlCache.delete(memUrlCache.keys().next().value)
   return {url:cached.url,src:'lx-cache'}
  }
- const failed=failCache.get(cacheKey)
- if(failed&&failed.until>Date.now())return {url:null,reason:failed.reason||'unavailable'}
+ if(cached&&!memHit)history.record(row,Date.now(),{url:cached.url,mode:'lx-cache',ok:false,reason:isOggUrl(cached.url)?'ogg':'expired'})
+ const failed=!bypassCache&&failCache.get(cacheKey)
+ if(failed&&failed.until>Date.now())return {url:null,src:'fail-cache',reason:failed.reason||'unavailable'}
  if(inflightResolve.has(cacheKey))return inflightResolve.get(cacheKey)
  // Never let background prewarm compete with an active user request or storm upstream APIs.
  if(prewarm&&inflightResolve.size>=1)return {url:null,reason:'skipped'}
 
  const saveCache=(url,q)=>{
-  if(isKuwoUrlExpired(url)||isOggUrl(url))return
+  if(generation!==cacheGeneration||isKuwoUrlExpired(url)||isOggUrl(url))return
+  failCache.delete(cacheKey)
   const exp=Date.now()+15*60*1000
   memUrlCache.set(cacheKey,{url,until:exp})
   if(memUrlCache.size>500)memUrlCache.delete(memUrlCache.keys().next().value)
@@ -365,7 +387,7 @@ async function resolveWithFallback(db,row,ctx,{prewarm=false}={}){
   else return p
  }
  const rememberFail=reason=>{
-  if(!(prewarm&&reason==='timeout')){
+  if(generation===cacheGeneration&&!(prewarm&&reason==='timeout')){
    const ttl=reason==='timeout'?10*1000:5*60*1000
    failCache.set(cacheKey,{until:Date.now()+ttl,reason})
    if(failCache.size>500)failCache.delete(failCache.keys().next().value)
@@ -374,6 +396,8 @@ async function resolveWithFallback(db,row,ctx,{prewarm=false}={}){
  }
 
  const innerWork=(async()=>{
+  let missing='unavailable'
+  const onTrace=trace=>{if(trace.err&&/timeout|abort/i.test(trace.err))missing='timeout'}
   const tryOne=async target=>{
    let oggHit=null,expiredHit=null
    for(const entry of enabledScripts(cfg,cfg.profile,target.source)){
@@ -381,10 +405,13 @@ async function resolveWithFallback(db,row,ctx,{prewarm=false}={}){
     const qs=quality!=='auto'?[quality]:(Array.isArray(declared)&&declared.length?(declared.includes('128k')?['128k',...declared.filter(q=>q==='320k'||q==='flac')]:[declared[0]]):['128k'])
     for(let i=0;i<qs.length;i++){
      const q=qs[i]
-     const url=await resolveWasmLX(entry.script,target,{quality:q,maxRequests:20,timeoutMs:2500}).catch(()=>null)
+     const started=Date.now()
+     const url=await resolveWasmLX(entry.script,target,{quality:q,maxRequests:20,timeoutMs:2500,onTrace}).catch(()=>null)
      if(!url){if(quality==='auto'&&i===0)break;continue}
-     if(isKuwoUrlExpired(url)){expiredHit={url,quality:q,expired:true};continue}
-     if(!isOggUrl(url))return {url,quality:q}
+     const expired=isKuwoUrlExpired(url)
+     if(!expired&&!isOggUrl(url))return {url,quality:q}
+     history.record(target,started,{url,mode:'lx-wasm',ok:false,reason:expired?'expired':'ogg'})
+     if(expired){expiredHit={url,quality:q,expired:true};continue}
      if(!oggHit)oggHit={url,quality:q,ogg:true}
     }
    }
@@ -407,7 +434,7 @@ async function resolveWithFallback(db,row,ctx,{prewarm=false}={}){
    }
    if(primary?.ogg)return rememberFail('ogg')
    if(primary?.expired)return rememberFail('expired')
-   return rememberFail('unavailable')
+   return rememberFail(missing)
   }
   // For tx/kg, race primary resolve against merged/searched Kuwo exact-match resolve in parallel.
   let sawOgg=false,sawExpired=false
@@ -437,14 +464,14 @@ async function resolveWithFallback(db,row,ctx,{prewarm=false}={}){
   }
   if(sawOgg)return rememberFail('ogg')
   if(sawExpired)return rememberFail('expired')
-  return rememberFail('unavailable')
+  return rememberFail(missing)
  })()
 
  let timer
  const work=Promise.race([
   innerWork,
   new Promise(resolve=>{timer=setTimeout(()=>resolve(rememberFail('timeout')),6500)})
- ]).finally(()=>{clearTimeout(timer);inflightResolve.delete(cacheKey)})
+ ]).finally(()=>{clearTimeout(timer);if(inflightResolve.get(cacheKey)===work)inflightResolve.delete(cacheKey)})
 
  inflightResolve.set(cacheKey,work)
  return work
@@ -573,11 +600,14 @@ ${settingsHeader}
    <pre class="result" role="status" id="chartMsg"></pre>
   </div>
  </section>
- <section class="card" role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
+ <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
+  ${diagnosticsHtml}
+  <div class="card">
   <h2>出口与 WASM 探测</h2>
   <p class="note">检查 Cloudflare 网络出口、平台搜索、榜单和 QuickJS WASM 解析。</p>
   <div class="tools"><button class="primary" id="probeBtn">开始探测</button></div>
   <pre class="result" role="status" id="statusMsg"></pre>
+  </div>
  </section>
 </div>
 </main>
@@ -586,6 +616,8 @@ ${settingsNavigation}
 let auth={u:'',p:''}
 const $=id=>document.getElementById(id)
 const call=(action,extra={})=>fetch('/api/sources',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,...auth,...extra})}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.message||'请求失败');return d})
+${diagnosticsJs}
+bindDiagnostics(call)
 $('logout').onclick=()=>location.reload()
 $('loginCard').onsubmit=async event=>{
  event.preventDefault()
@@ -641,6 +673,34 @@ $('wyBtn').onclick=async()=>{
 </script></body></html>`
 }
 
+async function checkAudio(db,row){
+ const result=await resolveWithFallback(db,row,null,{bypassCache:true})
+ if(!result.url)return {reason:result.reason}
+ let url=result.url
+ try{
+  const signal=AbortSignal.timeout(8000)
+  let res
+  for(let hop=0;hop<=3;hop++){
+   if(!isSafePublicHttpUrl(url))return {reason:'unavailable'}
+   res=await fetch(url,{headers:{Range:'bytes=0-2047'},redirect:'manual',signal})
+   if(![301,302,303,307,308].includes(res.status)||!res.headers.has('location')||hop===3)break
+   await res.body?.cancel()
+   url=new URL(res.headers.get('location'),url).href
+  }
+  const details=audioDetails(url,res.status,res.headers.get('content-type'))
+  const reader=res.body?.getReader()
+  try{
+   if([403,410].includes(res.status))return {...details,reason:'expired'}
+   if(![200,206].includes(res.status)||!reader||!details.contentType)return {...details,reason:'upstream'}
+   const {value}=await reader.read()
+   const prefix=new TextDecoder().decode(value?.subarray(0,128))
+   if(isOggUrl(url,details.contentType)||prefix.startsWith('OggS'))return {...details,reason:'ogg'}
+   const ok=!!value?.length&&!/^\s*[<{]/.test(prefix)
+   return {...details,ok,reason:ok?'':'upstream'}
+  }finally{await reader?.cancel().catch(()=>{})}
+ }catch(error){return {url,reason:failure(error)}}
+}
+
 async function handleApi(req,env){
  if(req.method!=='POST')return Response.json({ok:false,message:'Method not allowed'},{status:405})
  const users=parseUsers(env)
@@ -649,6 +709,22 @@ async function handleApi(req,env){
  const u=String(data?.u||''),p=String(data?.p||'')
  if(!users[u]||!safeEq(p,users[u]))return Response.json({ok:false,message:'账号或密码错误'},{status:401})
  const db=env.DB
+ if(data.action==='probeTrack')return Response.json(await probeTrack(data.query,searchAll,row=>checkAudio(db,row),history),{headers:privateHeaders})
+ if(['diagnostics','resetCircuit','clearCache'].includes(data.action)){
+  if(data.action==='resetCircuit'){
+   await db.prepare("DELETE FROM track_cache WHERE key GLOB '__circuit__:*'").run()
+   resetHostCircuit()
+  }else await ensureCircuitHydrated(db)
+  if(data.action==='clearCache'){
+   await db.prepare("DELETE FROM track_cache WHERE key NOT GLOB '__circuit__:*'").run()
+   cacheGeneration++
+   for(const map of [memUrlCache,failCache,memTracks,inflightResolve,searchCache,coverCache])map.clear()
+   chartsCache={val:null,until:0}
+   scriptCache={val:null,until:0}
+  }
+  const cache={memUrlCache:memUrlCache.size,failCache:failCache.size,memTracks:memTracks.size,chartsCache:!!chartsCache.val&&chartsCache.until>Date.now()}
+  return Response.json({ok:true,circuit:getHostCircuit(),logs:history.read(),cache},{headers:privateHeaders})
+ }
  if(data.action==='read'){
   const cfg=await getActiveScript(db,true)
   const cc=await db.prepare('SELECT COUNT(*) as n FROM charts').first()
@@ -674,8 +750,10 @@ async function handleApi(req,env){
    await db.batch([
     put('active',primary?.script||'',primary?.name,primary?.version,primary?.profile),
     put('scripts',JSON.stringify(scripts)),
-    db.prepare('DELETE FROM track_cache')
+    db.prepare("DELETE FROM track_cache WHERE key NOT GLOB '__circuit__:*'")
    ])
+   cacheGeneration++
+   inflightResolve.clear()
    scriptCache={val:null,until:0}
    memUrlCache.clear()
    failCache.clear()
@@ -700,19 +778,17 @@ async function handleApi(req,env){
    try{
     const prof=await describeWasmLX(cfg.script)
     wasmInit={ok:true,ms:Date.now()-t1,sources:prof.sources}
-   }catch(e){wasmInit={ok:false,ms:Date.now()-t1,error:e.message}}
-   if(kw[0]){
-    const trace1=[]
-    const t2=Date.now()
-    const url1=await resolveWasmLX(cfg.script,kw[0],{quality:'128k',maxRequests:20,timeoutMs:2500,onTrace:t=>trace1.push(t)})
-    firstResolve={ok:!!url1,ms:Date.now()-t2,host:url1?new URL(url1).hostname:null,trace:trace1}
+   }catch(e){wasmInit={ok:false,ms:Date.now()-t1,error:failure(e)}}
+   const testSong=async row=>{
+    if(!row)return null
+    const trace=[],start=Date.now()
+    const onTrace=({host,status,ms})=>trace.push({host,status,ms})
+    const url=await resolveWasmLX(cfg.script,row,{quality:'128k',maxRequests:20,timeoutMs:2500,onTrace}).catch(()=>null)
+    const {ok,ms,host}=history.record(row,start,{url,mode:'probe',reason:url?'':'unavailable'})
+    return {ok,ms,host,trace}
    }
-   if(kw[1]){
-    const trace2=[]
-    const t3=Date.now()
-    const url2=await resolveWasmLX(cfg.script,kw[1],{quality:'128k',maxRequests:20,timeoutMs:2500,onTrace:t=>trace2.push(t)})
-    secondResolve={ok:!!url2,ms:Date.now()-t3,host:url2?new URL(url2).hostname:null,trace:trace2}
-   }
+   firstResolve=await testSong(kw[0])
+   secondResolve=await testSong(kw[1])
   }
   return Response.json({ok:true,searchMs,searchCounts:{kw:kw.length,tx:tx.length,kg:kg.length},wasmInit,firstResolve,secondResolve})
  }
@@ -1135,6 +1211,7 @@ export default {
    // Only time out the initial upstream response headers; never abort an active audio body stream.
    let up,attemptUrl=resolved.url
    for(let attempt=0;attempt<2;attempt++){
+    const started=Date.now()
     const headerCtl=new AbortController()
     const headerTimer=setTimeout(()=>headerCtl.abort(),10000)
     try{
@@ -1142,6 +1219,7 @@ export default {
     }catch{up=null}
     finally{clearTimeout(headerTimer)}
     if(up&&(up.ok||up.status===206))break
+    history.record(tr,started,{url:attemptUrl,mode:'proxy',ok:false,reason:headerCtl.signal.aborted?'timeout':[403,410].includes(up?.status)?'expired':'upstream'})
     if(attempt===0){
      const cfg2=await getActiveScript(db)
      if(cfg2){

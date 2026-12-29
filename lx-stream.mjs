@@ -1,3 +1,4 @@
+import {circuitSnapshot,createHistory,probeTrack,audioDetails,failure} from './diagnostics.js'
 import {enabledScripts} from './lx-scripts.js'
 // Generic runtime bridge and SSRF-safe public HTTP/HTTPS proxy for user-saved
 // LX custom source scripts. Runs only in the authenticated private service.
@@ -270,6 +271,8 @@ function pickAudioContentType(rawType,url){
 }
 
 const hostCircuit=new Map()
+export function getHostCircuit(){return circuitSnapshot(hostCircuit)}
+export function resetHostCircuit(){hostCircuit.clear()}
 function circuitBlocked(host){
  const entry=hostCircuit.get(host)
  if(!entry)return false
@@ -349,7 +352,7 @@ async function resolveKuwoDirect(row,quality='auto',open=openPublic){
  return await Promise.any([p320,p128].map(p=>p.then(v=>v?v:Promise.reject()))).catch(()=>null)
 }
 
-export function createLXPort(open=openPublic){
+export function createLXPort(open=openPublic,onFailure){
  const tokens=new Map()
  return {
   lookup:id=>tokens.get(id)||null,
@@ -366,6 +369,7 @@ export function createLXPort(open=openPublic){
    try{
     res=await open(url,{method,headers,body:encoded?.data,timeoutMs})
    }catch(e){
+    onFailure?.(e)
     if(open===openPublic)recordHostOutcome(host,{soft:true})
     throw e
    }
@@ -525,7 +529,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   return ordered
  }
  async function resolveSingle(cfg,profile,row,quality){
-  const port=createLXPort(open)
+  const port=createLXPort(open,cfg.onFailure)
   const id=await selectScript(cfg.script,row,undefined,{quality,profile,port,maxRequests:32})
   if(id&&id.startsWith('lxurl-')){
    const url=port.lookup(id)
@@ -564,7 +568,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
     clearTimeout(deadlineTimer)
     done(value)
    }
-   deadlineTimer=setTimeout(()=>settle(fallbackWinner),9500)
+   deadlineTimer=setTimeout(()=>{cfg.onFailure(Error('timeout'));settle(fallbackWinner)},9500)
    const launch=q=>{
     if(finished||pending.has(q))return
     const task=resolveSingle(cfg,profile,row,q).then(res=>{
@@ -605,21 +609,41 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
    },hedgeDelayMs)
   })
  }
- async function resolve(row,{bypassCache=false,failedUrl}={}){
+ const history=createHistory()
+ function diagnostics(){
+  return {circuit:getHostCircuit(),logs:history.read(),cache:{cache:cache.size,failCache:failCache.size}}
+ }
+ async function resolve(row,options={}){
+  const start=Date.now(),info={mode:'resolve'}
+  let url
+  try{
+   url=await resolveUrl(row,options,info)
+   return url
+  }catch(error){
+   info.reason=failure(error)
+   throw error
+  }finally{
+   const reason=url?(isOggStream('',url)?'ogg':''):info.reason||'unavailable'
+   history.record(row,start,{url,mode:info.mode,reason})
+   if(options.details)options.details.reason=reason
+  }
+ }
+ async function resolveUrl(row,{bypassCache=false,failedUrl},info){
   if(!row||!available())return null
   const cfg=getConfig()
   const scripts=enabledScripts(cfg,getProfile?.(),row.source)
   if(!scripts.length&&!(row.source==='kw'&&open===openPublic&&enabledScripts(cfg).length>1))return null
   const key=cacheKey(row)
   const hit=cache.get(key)
+  if(hit&&hit.until<=Date.now())history.record(row,Date.now(),{url:hit.url,mode:'cache',ok:false,reason:'expired'})
   if(bypassCache&&failedUrl){
    // If another concurrent request already replaced the stale URL, reuse it.
-   if(hit&&hit.until>Date.now()&&hit.url!==failedUrl)return hit.url
+   if(hit&&hit.until>Date.now()&&hit.url!==failedUrl){info.mode='cache';return hit.url}
    if(hit&&hit.url===failedUrl)cache.delete(key)
   }else if(!bypassCache){
-   if(hit&&hit.until>Date.now())return hit.url
+   if(hit&&hit.until>Date.now()){info.mode='cache';return hit.url}
    const failedUntil=failCache.get(key)
-   if(failedUntil&&failedUntil>Date.now())return null
+   if(failedUntil&&failedUntil>Date.now()){info.mode='fail-cache';return null}
   }
   // Always coalesce concurrent callers (including stale-URL retries) onto one worker run.
   if(inflight.has(key))return inflight.get(key)
@@ -637,16 +661,22 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
      return fast.url
     }
    }
+   const started=Date.now()
+   const onFailure=error=>{if(failure(error)==='timeout')info.reason='timeout'}
    let winner=null,ogg=null
    for(const {script,profile} of scripts){
     const candidates=qualityCandidates(cfg,profile,row.source)
-    const hit=await resolveWithRace({...cfg,script},profile,row,candidates).catch(()=>null)
+    const hit=await resolveWithRace({...cfg,script,onFailure},profile,row,candidates).catch(onFailure)
     if(gen!==epoch)return null
     if(!hit)continue
-    if(isOggStream('',hit.url)){ogg??=hit;continue}
+    if(isOggStream('',hit.url)){
+     ogg??=hit
+     continue
+    }
     winner=hit
     break
    }
+   if(winner&&ogg)history.record(row,started,{url:ogg.url,mode:'resolve',reason:'ogg',ok:false})
    winner??=ogg
    if(gen!==epoch)return null
    if(!winner){
@@ -775,16 +805,20 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
    if(streamMode==='redirect'&&canRedirect&&directHttps){
     return new Response(null,{status:302,headers:{...privateHeaders,Location:directHttps,'Content-Length':'0','X-LX-Source':sourceLabel}})
    }
+   const started=Date.now()
    try{
     const result=await proxyOnce(req,targetUrl,{allowOgg,deferOgg})
     if(result instanceof Response){
      if(result.headers.get('X-LX-Source')!=='lx-stream-transcode')result.headers.set('X-LX-Source',sourceLabel)
      return result
     }
+    const reason=result?.isOgg||result?.deferredOgg?'ogg':[403,410].includes(result.status)?'expired':'upstream'
+    history.record(row,started,{url:targetUrl,mode:'proxy',ok:!!result?.deferredOgg,reason})
     if(result?.deferredOgg)return result
     if(result?.isOgg)return null
     if(!result.retryable)return null
-   }catch{
+   }catch(error){
+    history.record(row,started,{url:targetUrl,mode:'proxy',ok:false,reason:failure(error)})
     if(req.signal?.aborted)return new Response(null,{status:499,headers:privateHeaders})
    }
   }
@@ -913,13 +947,21 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   })
  }
 
- async function test(row){
+ async function probe(query){
+  return probeTrack(query,fallbackSearch,async row=>{
+   const details={reason:'unavailable'}
+   await test(row,details)
+   return details
+  },history)
+ }
+ async function test(row,details={}){
   if(!available())return {ok:false,message:'请先在「自定义 LX」中保存脚本。'}
   if(!row)return {ok:false,message:'没有可供测试的曲目记录。'}
   const start=Date.now()
   try{
-   const targetUrl=await resolve(row,{bypassCache:true})
+   const targetUrl=await resolve(row,{bypassCache:true,details})
    if(!targetUrl)return {ok:false,ready:false,message:'脚本未能解析《'+row.title+'》的播放地址。'}
+   details.url=targetUrl
    const {res,finalUrl}=await followPublic(targetUrl,{
     method:'GET',
     headers:{Range:'bytes=0-2047',Accept:'audio/*, application/ogg, application/octet-stream;q=0.9'},
@@ -928,6 +970,9 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
    try{
     const buf=await readLimited(res,2048)
     const ok=(res.statusCode===200||res.statusCode===206)&&isAudioMime(res.headers['content-type'])&&!isHtmlLike(buf)&&buf.length>0
+    const type=res.headers['content-type']
+    const reason=[403,410].includes(res.statusCode)?'expired':!ok?'upstream':isOggStream(type,finalUrl,buf)?'ogg':''
+    Object.assign(details,audioDetails(finalUrl,res.statusCode,type),{ok,reason})
     const ms=Date.now()-start
     const host=new URL(finalUrl).hostname
     const total=/\/(\d+)$/.exec(res.headers['content-range']||'')?.[1]||res.headers['content-length']||'未知'
@@ -936,13 +981,14 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
     if(!ok)return {ok:true,ready:false,message:'解析到地址（'+host+'），但音频校验未通过（状态 '+res.statusCode+'，耗时 '+ms+'ms）。'}
     return {ok:true,ready:true,message:'解析成功：《'+row.title+'》（'+mime+'，'+sizeText+'，'+host+'，耗时 '+ms+'ms）。'}
    }finally{res.destroy()}
-  }catch{
+  }catch(error){
+   details.reason=failure(error)
    return {ok:true,ready:false,message:'解析或音频验证超时/失败，请检查网络与脚本状态。'}
   }
  }
 
  return {
-  state,reset,set,resolve,stream,test,warm,
+  state,reset,set,resolve,stream,test,warm,diagnostics,probe,resetHostCircuit,clearCache:reset,
   get enabled(){return available()&&enabled},
   get mode(){return streamMode},
   supports:source=>{

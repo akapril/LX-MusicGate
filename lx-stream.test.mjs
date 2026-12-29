@@ -435,3 +435,34 @@ test('LX scripts respect priority, ignore disabled and unsupported entries, and 
  assert.equal(await stream.resolve(row),'https://media.example.com/win.mp3')
  assert.deepEqual(attempts,['/miss','/audio.ogg','/win.mp3'])
 })
+
+test('diagnostics cap history, omit credentials, probe audio and clear both caches',async()=>{
+ const row={source:'kw',sourceId:'12345',title:'Demo',artist:'Singer',duration:200,refs:{rid:'12345'}}
+ const url='https://cdn.example.org/audio.mp3?sig=hidden-value'
+ const open=async address=>{
+  if(address===url)return mockResponse(206,{'content-type':'audio/mpeg; extra=private'},'ID3demo')
+  if(address.includes('12345'))return mockResponse(200,{'content-type':'application/json'},JSON.stringify({url}))
+  throw Error('timeout '+url)
+ }
+ const cfg={mode:'lx',script:demoScript,quality:'128k',providers:['kw']}
+ const stream=createLXStream({getConfig:()=>cfg,open,fallbackSearch:async()=>[row,row]})
+ const probe=await stream.probe('Demo')
+ assert.equal(probe.ok,true)
+ assert.equal(probe.matchedCount,2)
+ assert.equal(probe.host,'cdn.example.org')
+ assert.equal(probe.status,206)
+ assert.equal(probe.ext,'mp3')
+ assert.doesNotMatch(JSON.stringify(probe),/https:|hidden-value|private|[?]/)
+ for(let i=0;i<55;i++)await stream.resolve({...row,title:i===54?url:'Demo'})
+ await stream.resolve({...row,sourceId:'987',refs:{rid:'987'}})
+ const data=stream.diagnostics()
+ assert.equal(data.logs.length,50)
+ assert.equal(data.logs[1].mode,'cache')
+ assert.equal(data.logs[0].reason,'timeout')
+ assert.doesNotMatch(JSON.stringify(data),/https:|hidden-value|[?]/)
+ assert.deepEqual(data.cache,{cache:1,failCache:1})
+ stream.clearCache()
+ stream.resetHostCircuit()
+ assert.deepEqual(stream.diagnostics().cache,{cache:0,failCache:0})
+ assert.deepEqual(stream.diagnostics().circuit,[])
+})

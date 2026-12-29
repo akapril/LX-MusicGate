@@ -1,5 +1,88 @@
 import {scriptControls,scriptControlsJs} from './script-controls.js'
+export const diagnosticsHtml=`
+<div class="card" id="health">
+ <h2>解析缓存与熔断</h2>
+ <p class="note" id="cacheStats"></p>
+ <div class="tools"><button type="button" id="refreshDiagnostics">刷新诊断</button><button type="button" id="clearCache">清空缓存</button><button type="button" id="resetCircuit">重置熔断</button></div>
+ <p role="status" id="healthStatus"></p>
+ <div class="diagTable" id="circuitTable"></div>
+</div>
+<div class="card">
+ <h2>单曲实测</h2>
+ <form id="probeForm"><label>歌曲名或歌手<input id="probeQuery" required maxlength="160" placeholder="搜索并验证第一条匹配结果"></label>
+ <div class="tools"><button class="primary" id="probeTrack" type="submit">开始实测</button></div></form>
+ <p class="result" role="status" id="probeResult" hidden></p>
+</div>
+<div class="card">
+ <h2>最近 50 条解析日志</h2>
+ <p class="note">仅显示当前服务实例的内存记录，最新记录在前。</p>
+ <div class="diagTable" id="resolveLogs"></div>
+</div>`
+
+export const diagnosticsJs=`
+function bindDiagnostics(api,session=()=>0){
+ const el=id=>document.getElementById(id)
+ const names={cache:'播放地址',memUrlCache:'播放地址',failCache:'失败',memTracks:'曲目',chartsCache:'榜单'}
+ const reasons={timeout:'超时',expired:'已过期',ogg:'Ogg',unavailable:'无法解析',upstream:'音频校验失败','no-match':'未找到歌曲',skipped:'已跳过'}
+ const outcome=r=>[r.ok?'成功':'失败',reasons[r.reason]||r.reason,r.mode].filter(Boolean).join(' · ')
+ function table(id,headers,rows,empty){
+  const box=el(id)
+  box.textContent=rows.length?'':empty
+  if(!rows.length)return
+  const grid=document.createElement('table')
+  for(const values of [headers,...rows]){
+   const tr=grid.insertRow()
+   for(const value of values){
+    const cell=document.createElement(values===headers?'th':'td')
+    cell.textContent=value||'—'
+    tr.append(cell)
+   }
+  }
+  box.append(grid)
+ }
+ let busy=false
+ async function run(action){
+  if(busy)return
+  busy=true
+  const current=session()
+  const status=el('healthStatus')
+  const buttons=['refreshDiagnostics','clearCache','resetCircuit','probeTrack'].map(el)
+  buttons.forEach(button=>button.disabled=true)
+  status.textContent=action==='probeTrack'?'正在搜索并读取音频片段…':'正在更新…'
+  try{
+   if(action==='probeTrack'){
+    const card=el('probeResult')
+    card.hidden=true
+    const r=await api(action,{query:el('probeQuery').value})
+    if(session()!==current)return
+    card.textContent=[r.title,r.artist,r.source,'匹配 '+r.matchedCount+' 首',outcome(r),r.ms+' ms',r.host,r.ext,r.contentType,r.status&&'HTTP '+r.status].filter(Boolean).join(' · ')
+    card.hidden=false
+   }
+   const d=await api(action==='probeTrack'?'diagnostics':action)
+   if(session()!==current)return
+   el('cacheStats').textContent=Object.entries(d.cache).map(([k,v])=>names[k]+' '+(typeof v==='boolean'?(v?'有效':'未缓存'):v)).join('　')
+   table('circuitTable',['域名','失败次数','剩余时间'],d.circuit.filter(c=>c.remainingMs>0).map(c=>[c.host,c.fails,Math.ceil(c.remainingMs/1000)+' 秒']),'当前无熔断域名')
+   table('resolveLogs',['时间','歌名','平台','结果 / 原因','耗时','主机'],d.logs.map(r=>[new Date(r.at).toLocaleTimeString('zh-CN'),r.title,r.source,outcome(r),r.ms+' ms',r.host]),'暂无解析记录')
+   status.textContent=action==='clearCache'?'缓存已清空':action==='resetCircuit'?'熔断已重置':''
+  }catch{if(session()===current)status.textContent='诊断请求失败，请检查连接后重试。'}
+  finally{busy=false;buttons.forEach(button=>button.disabled=false)}
+ }
+ el('refreshDiagnostics').onclick=()=>run('diagnostics')
+ for(const id of ['clearCache','resetCircuit'])el(id).onclick=()=>run(id)
+ el('probeForm').onsubmit=event=>{event.preventDefault();run('probeTrack')}
+ el('tab-diagnostics').addEventListener('showdiagnostics',()=>run('diagnostics'))
+}
+`
+
 export const settingsStyles=`
+#diagnostics,#diagnostics .card{min-width:0}
+.diagTable{overflow:auto;max-height:55vh;margin-top:16px;font-size:14px;color:var(--muted)}
+.diagTable table{width:100%;border-collapse:collapse;text-align:left}
+.diagTable th,.diagTable td{padding:10px 8px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere;min-width:6em}
+.diagTable th{position:sticky;top:0;background:var(--entry);color:var(--ink)}
+.diagTable td:last-child{min-width:10em}
+#healthStatus{color:var(--brand);font-size:14px}
+
 :root{color-scheme:light;--paper:#f2f5f4;--panel:#fff;--ink:#182c2d;--muted:#54686c;--rule:#dce6e3;--brand:#006a58;--tint:#e9f6f0;--danger:#a03231;--alert:#fff0ed;--entry:#f7f9f9;--lift:0 3px 16px #18353305;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--paper);font-size:16px;-webkit-text-size-adjust:100%}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -156,6 +239,7 @@ function selectTab(tab){
   item.tabIndex=active?0:-1
   document.getElementById(item.getAttribute('aria-controls')).hidden=!active
  }
+ if(tab.id==='tab-diagnostics')tab.dispatchEvent(new Event('showdiagnostics'))
  window.scrollTo(0,0)
 }
 tabs.forEach((tab,index)=>{
@@ -228,6 +312,7 @@ ${settingsHeader}
     <div class="card"><h2>公开榜单</h2><p class="note">服务启动时若已开启自定义源在线点播，榜单会自动刷新，默认每 30 分钟更新一次。</p></div>
   </section>
   <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
+    ${diagnosticsHtml}
     <div class="card">
       <h2>音源测试</h2>
       <p class="note">测试「音源」中的当前设置，不会保存更改。自定义 LX 仅检查脚本初始化。</p>
@@ -441,6 +526,9 @@ function clear(secretMessage){
  byId('neteaseInput').value=''
  notice('neteaseList','')
  notice('neteaseMessage','')
+ byId('probeQuery').value=''
+ for(const id of ['cacheStats','healthStatus','resolveLogs','circuitTable','probeResult'])byId(id).textContent=''
+ byId('probeResult').hidden=true
  byId('diagnosis').textContent=''
  version++
  pending?.abort()
@@ -485,7 +573,7 @@ async function request(path,body){
   if(res.status===401||res.status===403)fail(injected?'连接凭证已失效，请刷新页面重新连接。':'请检查服务密码后重试。')
   let v
   try{v=await res.json()}catch{fail('服务未返回有效设置，请稍后重试。')}
-  if(!res.ok||v?.ok!==true)fail(typeof v?.message==='string'?v.message.slice(0,300):'操作未完成，请稍后重试。')
+  if(!res.ok||(v?.ok!==true&&body.action!=='probeTrack'))fail(typeof v?.message==='string'?v.message.slice(0,300):'操作未完成，请稍后重试。')
   return v
  }finally{
   clearTimeout(timer)
@@ -495,6 +583,8 @@ async function request(path,body){
 function send(action,fields={}){
  return request(origin+'/api/sources',{password:key,action,...fields})
 }
+${diagnosticsJs}
+bindDiagnostics(send,()=>version)
 const scriptEditor=code
 ${scriptControlsJs}
 function changeScript(action,fields){

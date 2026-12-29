@@ -1,3 +1,4 @@
+import {circuitSnapshot} from './diagnostics.js'
 // QuickJS WASM runtime for Cloudflare Workers (workerd).
 // Uses RELEASE_SYNC with a statically bundled .wasm module (no eval/new Function/worker_threads).
 import {newQuickJSWASMModule,RELEASE_SYNC,newVariant} from 'quickjs-emscripten'
@@ -141,6 +142,7 @@ function unwrap(res){
 }
 
 const hostCircuit=new Map()
+export function getHostCircuit(){return circuitSnapshot(hostCircuit)}
 let onCircuitTrip=null
 export function setCircuitTripHandler(fn){onCircuitTrip=typeof fn==='function'?fn:null}
 export function hydrateHostCircuit(entries){

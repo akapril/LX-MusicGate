@@ -44,10 +44,12 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
  sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('active',?,'old')").run(old)
  assert.equal((await api('read')).config.script,old)
  const stale='https://a.kuwo.cn/'+'a'.repeat(32)+'/65000000/song.mp3'
- const good='https://example.org/song.mp3'
+ const good='https://example.org/song.mp3?sig=hidden-value'
  assert.equal((await api('addScript',{script:script(stale)})).ok,true)
  const calls=[]
  t.mock.method(globalThis,'fetch',async(url,options)=>{
+  if(url===good)return new Response('ID3demo',{status:206,headers:{'content-type':'audio/mpeg; extra=private'}})
+  if(String(url).includes('search.kuwo.cn'))return Response.json({abslist:[{MUSICRID:'MUSIC_123',SONGNAME:'Demo',ARTIST:'A',DURATION:180}]})
   calls.push([url,options.redirect])
   return new Response(script(good))
  })
@@ -60,9 +62,83 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
  assert.equal(items.length,3)
  assert.ok(items.every(s=>!('script' in s)))
  const resolve=()=>resolveWithFallback(DB,{source:'kw',sourceId:'123',title:'Demo',artist:'A',duration:180})
+ assert.equal((await api('diagnostics',{p:'wrong'})).ok,false)
+ sql.prepare("INSERT INTO track_cache VALUES(?,?,?,?)").run('__circuit__:cdn.example.org','1','hard',Date.now()+60000)
  assert.equal((await resolve()).url,good)
+ const result=await api('probeTrack',{query:'Demo'})
+ assert.equal(result.ok,true)
+ assert.equal(result.status,206)
+ assert.equal(result.host,'example.org')
+ assert.equal(result.ext,'mp3')
+ assert.equal(result.contentType,'audio/mpeg')
+ assert.doesNotMatch(JSON.stringify(result),/https:|hidden-value|private|[?]/)
+ for(let i=0;i<55;i++)await resolve()
+ const diag=await api('diagnostics')
+ assert.equal(diag.logs.length,50)
+ assert.equal(diag.logs[0].mode,'lx-mem')
+ assert.doesNotMatch(JSON.stringify(diag),/https:|hidden-value|[?]/)
+ assert.equal(diag.cache.memUrlCache,1)
+ assert.equal(diag.circuit[0].host,'cdn.example.org')
+ assert.ok(diag.circuit[0].remainingMs>0)
+ const cleared=await api('clearCache')
+ assert.equal(cleared.cache.memUrlCache,0)
+ assert.equal(cleared.circuit.length,1)
+ const keys=()=>sql.prepare('SELECT key FROM track_cache').all().map(r=>r.key)
+ assert.deepEqual(keys(),['__circuit__:cdn.example.org'])
+ await resolve()
+ assert.deepEqual((await api('resetCircuit')).circuit,[])
+ assert.equal(keys().length,1)
+ assert.ok(!keys()[0].startsWith('__circuit__:'))
  await api('toggleScript',{id:items[2].id,enabled:false})
  assert.equal((await resolve()).reason,'ogg')
  await api('deleteScript',{id:'active'})
  assert.equal((await resolve()).reason,'expired')
+ const failed=await api('diagnostics')
+ assert.ok(failed.logs.some(r=>r.reason==='ogg'))
+ assert.ok(failed.logs.some(r=>r.reason==='expired'))
+ assert.equal(failed.cache.failCache,1)
+ assert.equal((await api('clearCache')).cache.failCache,0)
+})
+
+test('diagnostics on mobile and desktop render plain text and handle a failed track probe',async t=>{
+ let chromium
+ try{({chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright'))}
+ catch(error){
+  if(process.env.PLAYWRIGHT_MODULE||error.code!=='ERR_MODULE_NOT_FOUND')throw error
+  return t.skip('Provide a local Playwright installation for this browser test')
+ }
+ const {settingsPage}=await import('./settings-page.js')
+ const browser=await chromium.launch({channel:'chrome',headless:true})
+ t.after(()=>browser.close())
+ const page=await browser.newPage()
+ page.setDefaultTimeout(5000)
+ const mock=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-test'; script-src 'nonce-test'">
+ <script nonce="test">
+ window.SETTINGS_BASE='https://test.demo.ts.net:10443'
+ window.SETTINGS_AUTH={p:'mock-session'}
+ window.fetch=async(_,opts)=>{
+  const {action}=JSON.parse(opts.body)
+  if(action==='read')return Response.json({ok:true,config:{providers:['kw'],mode:'lx',quality:'128k',script:'saved'}})
+  if(action==='probeTrack')return Response.json({ok:false,matchedCount:0,mode:'probe',reason:'no-match',ms:5})
+  const circuit=action==='resetCircuit'?[]:[{host:'cdn.example.org',fails:3,remainingMs:5000}]
+  return Response.json({ok:true,circuit,cache:{cache:action==='clearCache'?0:2,failCache:1},
+   logs:[{at:1,title:'<b>Demo</b>',source:'kw',ok:true,mode:'cache',ms:20,host:'cdn.example.org'}]})
+ }
+ </script>`
+ const html=settingsPage('test').replace('<head>','<head>'+mock)
+ for(const width of [375,1280]){
+  await page.setViewportSize({width,height:800})
+  await page.goto('data:text/html;base64,'+Buffer.from(html).toString('base64'))
+  await page.click('#tab-diagnostics')
+  await page.waitForSelector('#resolveLogs td')
+  assert.match(await page.innerText('#resolveLogs'),/<b>Demo<\/b>/)
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+  await page.click('#clearCache')
+  await page.getByText('播放地址 0',{exact:false}).waitFor()
+  await page.click('#resetCircuit')
+  await page.getByText('当前无熔断域名').waitFor()
+  await page.fill('#probeQuery','Demo')
+  await page.click('#probeTrack')
+  await page.getByText('未找到歌曲',{exact:false}).waitFor()
+ }
 })

@@ -196,6 +196,10 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
   let data
   try{data=await request.json()}catch{return fail('请求格式错误')}
   if(!check(data?.password))return fail('登录已过期或密码错误，请刷新页面重试',401)
+  if(data.action==='probeTrack')return send(await lxStream.probe(data.query))
+  if(data.action==='resetCircuit')lxStream.resetHostCircuit()
+  if(data.action==='clearCache')lxStream.clearCache()
+  if(['diagnostics','resetCircuit','clearCache'].includes(data.action))return send({ok:true,...lxStream.diagnostics()})
   if(data.action==='read')return send({ok:true,...panelState(),library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
   if(data.action==='listScripts')return send({ok:true,scripts:metadata(scriptList(current,profile))})
   if(scriptActions.includes(data.action)){
