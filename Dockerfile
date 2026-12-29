@@ -5,9 +5,12 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run check:build
 
-FROM node:22-slim
+# Cover extraction needs FFmpeg's seekable fd: input and attached-picture selection.
+FROM node:22-trixie-slim
 WORKDIR /app
-RUN apt-get update \
+ARG DEBIAN_MIRROR=deb.debian.org
+RUN sed -i "s|http://deb.debian.org/|http://${DEBIAN_MIRROR}/|" /etc/apt/sources.list.d/debian.sources \
+  && apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /app/package.json /app/package-lock.json ./

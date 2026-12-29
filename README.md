@@ -37,6 +37,8 @@ docker compose up -d --build
 - 接口地址：`http://<host>:18726`
 - 持久化目录：`./data`
 
+构建默认使用 `deb.debian.org`。如需切换 Debian 下载源，可在 `docker compose build` 后加 `--build-arg DEBIAN_MIRROR=mirrors.ustc.edu.cn`。镜像站需同时提供 `debian` 和 `debian-security`。
+
 Node.js 和 Docker 版的设置页使用与 Subsonic 客户端相同的用户名和密码。主账号 `lx` 使用 `MUSIC_PASS` 登录，可管理用户和显示设置。其他账号使用各自的密码登录，导入的歌单保存到当前账号。
 
 设置接口 `POST /api/sources` 的 JSON 请求需要同时提供 `u`（用户名）和 `p`（密码）。如果使用 `cloud-entry.js` 配对入口，请与本地服务同步升级并刷新页面。新版配对凭证绑定用户名，额外账号也需在本地服务中启用。
@@ -53,7 +55,7 @@ Node.js 和 Docker 版的设置页使用与 Subsonic 客户端相同的用户名
 
 ### Node.js（Node 22+）
 
-本地曲库扫描、封面提取、Ogg 转码及相关测试需要 FFmpeg。请将 `ffmpeg` 和 `ffprobe` 加入 `PATH`。Docker 镜像已包含这两个工具。
+本地曲库扫描、封面提取、Ogg 转码及相关测试需要 FFmpeg。建议使用 7.1 或更高版本，并将 `ffmpeg` 和 `ffprobe` 加入 `PATH`。旧版 FFmpeg 5.1 缺少封面提取所需的 `fd:` 输入协议。Docker 镜像已包含这两个工具。
 
 从旧版升级时，请将单文件 `esbuild` 命令替换为 `npm run build`。部署时将 `dist/private.mjs` 和 `dist/lx-runtime.mjs` 放在同一目录，后者用于独立执行 LX 脚本。
 
