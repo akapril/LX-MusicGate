@@ -2,6 +2,7 @@ import {subscriptionActions,subscriptionRequest,subscribed} from '../providers/s
 import {cloudSubscriptions} from './subscriptions.js'
 import {accountBackup,backupActions} from '../shared/account-backup.js'
 import {cloudBackup} from './account-backup.js'
+import {cloudDashboard} from './admin-dashboard.js'
 import {parseNeteaseInput} from '../providers/netease-core.js'
 import {importCloudPlaylist} from './netease-import.js'
 import {displaySettings,validDisplay} from '../settings/display-settings.js'
@@ -45,7 +46,7 @@ export async function handleApi(req,env){
   if(!admin)return Response.json({ok:true,user:u,admin,display,scripts:[]},{headers:privateHeaders})
   const cfg=await getActiveScript(db,true)
   const {results}=await db.prepare('SELECT id FROM charts').all()
-  return Response.json({ok:true,pool:await poolStatus(db),user:u,admin,display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:metadata(scriptList(cfg)),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null},{headers:privateHeaders})
+  return Response.json({ok:true,dashboard:true,pool:await poolStatus(db),user:u,admin,display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:metadata(scriptList(cfg)),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null},{headers:privateHeaders})
  }
  if(data.action==='importNetease'){
   const parsed=parseNeteaseInput(data.input,'playlist')
@@ -58,6 +59,10 @@ export async function handleApi(req,env){
   }catch{return Response.json({ok:false,message:'导入网易云歌单失败，请确认歌单已公开并重新导入。'},{status:502})}
  }
  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
+ if(data.action==='dashboard'){
+  const dashboard=await cloudDashboard(db,Object.keys(users))
+  return Response.json({ok:true,dashboard},{headers:privateHeaders})
+ }
  if(data.action==='listUsers'){
   const {results}=await db.prepare('SELECT username,COUNT(*) AS n FROM user_playlists GROUP BY username').all()
   const counts=new Map(results.map(r=>[r.username,r.n]))

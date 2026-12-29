@@ -1,3 +1,11 @@
+CREATE TABLE IF NOT EXISTS admin_plays (
+  username TEXT NOT NULL,
+  hour INTEGER NOT NULL,
+  day INTEGER NOT NULL,
+  hits INTEGER NOT NULL,
+  PRIMARY KEY (username, hour)
+);
+
 CREATE TABLE IF NOT EXISTS user_stars (
   username TEXT NOT NULL,
   id TEXT NOT NULL,

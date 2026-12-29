@@ -1,6 +1,7 @@
 import {subscriptionActions,subscriptionRequest,runDueSubscriptions,subscribed} from '../providers/subscriptions.js'
 import {accountBackup,backupActions} from '../shared/account-backup.js'
 import {lyricScorer} from '../shared/lyrics.js'
+import {dashboard,nodeTotals} from '../shared/admin-dashboard.js'
 import {validPlatform,platforms} from '../shared/lx-platforms.js'
 import {fetchPool,mergePool} from '../providers/discovery-pool.js'
 import {displaySettings,validDisplay} from './display-settings.js'
@@ -322,7 +323,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   }
   if(data.action==='read'){
    if(!admin)return send({ok:true,user:data.u,admin,display,scripts:[]})
-   return send({ok:true,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
+   return send({ok:true,dashboard:true,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
   }
   if(data.action==='listNeteasePlaylists'){
    const parsed=parseNeteaseInput(data.input,'uid')
@@ -353,6 +354,11 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    }catch{return fail('导入网易云歌单失败，请确认链接有效且歌单已设为公开。',502)}
   }
   if(!admin)return fail('需要管理员权限',403)
+  if(data.action==='dashboard'){
+   const names=Object.keys(users)
+   const {counts,hours}=nodeTotals(names,accountCollection)
+   return send({ok:true,dashboard:dashboard('Node.js',names.length,counts,hours,scriptList(current,profile),poolStatus(),lxStream.diagnostics())})
+  }
   if(['listUsers','addUser','deleteUser','resetUserPassword','setDisplaySettings'].includes(data.action)){
    if(pathname!=='/api/sources')return fail('需要管理员权限',403)
    if(data.action==='listUsers')return send({ok:true,users:listUsers()})

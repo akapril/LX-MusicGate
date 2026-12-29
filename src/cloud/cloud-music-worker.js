@@ -2,6 +2,7 @@
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
 import {dailyId} from '../shared/recommendations.js'
 import {cloudDaily} from './daily.js'
+import {savePlay} from './admin-dashboard.js'
 import {Buffer} from 'node:buffer'
 import {stripParens} from '../shared/track-match.js'
 import {toDirectHttpsUrl} from '../shared/playback-url.js'
@@ -359,13 +360,15 @@ export default {
    return reply({})
   }
   if(action==='scrobble'){
+   if(req.method==='HEAD')return reply({error:{code:10,message:'Invalid method'}})
    const id=get('id'),nowMs=Date.now()
    const tr=await findTrack(db,currentUser,id);if(tr)await saveTrackIfNeeded(db,currentUser,tr)
    if(get('submission')==='false'||get('submission')==='0'){
     await db.prepare('INSERT OR REPLACE INTO user_now(username,id,atMs,client) VALUES(?,?,?,?)').bind(currentUser,id,nowMs,clean(get('c'))||'Subsonic').run()
    }else if(id){
-    await db.prepare(`INSERT INTO user_stats(username,id,plays,lastMs,rating) VALUES(?,?,1,?,0)
-     ON CONFLICT(username,id) DO UPDATE SET plays=plays+1,lastMs=MAX(COALESCE(lastMs,0),excluded.lastMs)`).bind(currentUser,id,nowMs).run()
+    const stats=db.prepare(`INSERT INTO user_stats(username,id,plays,lastMs,rating) VALUES(?,?,1,?,0)
+     ON CONFLICT(username,id) DO UPDATE SET plays=plays+1,lastMs=MAX(COALESCE(lastMs,0),excluded.lastMs)`).bind(currentUser,id,nowMs)
+    await savePlay(db,currentUser,stats,nowMs)
    }
    return reply({})
   }

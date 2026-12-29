@@ -453,5 +453,12 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   }
   const backup=collectionBackup(db,atomic,()=>transient.clear())
   const subscriptions=collectionSubscriptions(db,username,atomic,trackId)
-  return {backup,subscriptions,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
+  function dashboardCounts(day){
+    const totals=db.prepare(`SELECT (SELECT COUNT(*) FROM playlists) AS playlists,
+      (SELECT COUNT(*) FROM lx_tracks) AS tracks,
+      (SELECT COUNT(*) FROM playlist_subscriptions WHERE username=?) AS subscriptions`).get(username)
+    const hours=db.prepare('SELECT hour,hits FROM admin_plays WHERE username=? AND day=?').all(username,day)
+    return {...totals,hours}
+  }
+  return {backup,subscriptions,dashboardCounts,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
 }
