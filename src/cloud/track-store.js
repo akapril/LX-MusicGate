@@ -113,6 +113,61 @@ async function loadTrack(db,username,id,shared,current){
  return null
 }
 
+// Fetch one set per page instead of issuing D1 requests for every queue entry.
+// Always load personal metadata first, even if a public version is in memory.
+// Rebuild order and duplicates from the caller's original IDs.
+export async function findTracks(db,username,ids){
+ const found=new Map()
+ const unique=[...new Set(ids)]
+ const pageSize=256
+ let charts
+ for(let i=0;i<unique.length;i+=pageSize){
+  const page=unique.slice(i,i+pageSize)
+  const owned=await db.prepare('SELECT * FROM user_tracks WHERE username=? AND id IN (SELECT value FROM json_each(?))')
+   .bind(username,JSON.stringify(page)).all()
+  for(const row of owned.results)found.set(row.id,readTrack(row))
+  const unresolved=[]
+  for(const id of page){
+   if(found.has(id))continue
+   const cached=memTracks.get(trackKey('',id))
+   if(cached&&(!cached.db||cached.db===db))found.set(id,cached.row)
+   else unresolved.push(id)
+  }
+  if(!unresolved.length)continue
+  const shared=await db.prepare('SELECT * FROM meta_tracks WHERE id IN (SELECT value FROM json_each(?))')
+   .bind(JSON.stringify(unresolved)).all()
+  for(const row of shared.results)found.set(row.id,readTrack(row))
+  for(const id of unresolved){
+   if(found.has(id))continue
+   charts??=new Map((await loadCharts(db)).flatMap(c=>c.tracks.map(row=>[row.id,row])))
+   if(charts.has(id))found.set(id,charts.get(id))
+  }
+ }
+ return found
+}
+
+// Store public snapshots and the referencing queue in one D1 batch. Each
+// page uses a single JSON binding to avoid one SQL parameter per column.
+export async function persistTracks(db,username,tracks,statement){
+ const rows=[]
+ for(const row of tracks.values()){
+  if(row.username)continue
+  rows.push([row.id,row.source,row.sourceId,row.title,row.artist,row.album||'',row.duration||0,
+   JSON.stringify(refsForStorage(row)),row.coverUrl||null])
+ }
+ if(!rows.length)return statement.run()
+ const insert=db.prepare(`INSERT OR IGNORE INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added)
+  SELECT ?,json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),
+   json_extract(value,'$[3]'),json_extract(value,'$[4]'),json_extract(value,'$[5]'),
+   json_extract(value,'$[6]'),json_extract(value,'$[7]'),json_extract(value,'$[8]'),?
+  FROM json_each(?)`)
+ const batch=[],added=new Date().toISOString()
+ for(let i=0;i<rows.length;i+=128)batch.push(insert.bind(username,added,JSON.stringify(rows.slice(i,i+128))))
+ const results=await db.batch([...batch,statement])
+ for(const [id] of rows)evictUserTrack(username,id)
+ return results.at(-1)
+}
+
 export async function saveTrackIfNeeded(db,username,row){
  if(!row?.id||row.username)return
  await db.prepare(`INSERT OR IGNORE INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)

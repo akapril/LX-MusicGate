@@ -15,7 +15,8 @@ import {clean,formatSong} from './track.js'
 import {isSafePublicHttpUrl} from './cloud-lx-wasm.js'
 import {privateHeaders,md5Hex,safeEq,parseUsers} from './auth.js'
 import {handleApi} from './settings-api.js'
-import {findTrack,findTrackByMeta,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
+import {queueSelection,restoreQueue} from '../shared/play-queue.js'
+import {findTracks,persistTracks,findTrack,findTrackByMeta,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
 import {searchAll} from './search.js'
 import {fetchCoverUrl,fetchCoverImage,fetchLyrics,parseStructured} from './extras.js'
 import {preferences,loadPool,refreshPool,refreshChartsInD1,loadCharts,cachedCharts} from './discovery.js'
@@ -332,19 +333,22 @@ export default {
   }
   if(action==='savePlayQueue'||action==='savePlayQueueByIndex'){
    const ids=multi('id')
-   for(const tid of ids.slice(0,50)){const tr=await findTrack(db,currentUser,tid);if(tr)await saveTrackIfNeeded(db,currentUser,tr)}
-   const idx=action.endsWith('ByIndex')?(Number(get('currentIndex'))||0):Math.max(0,ids.indexOf(get('current')))
-   await db.prepare('INSERT OR REPLACE INTO user_queue(username,ids,idx,position,changed,changedBy) VALUES(?,?,?,?,?,?)')
-    .bind(currentUser,JSON.stringify(ids),idx,Number(get('position'))||0,new Date().toISOString(),clean(get('c'))||'Subsonic').run()
+   const selected=queueSelection(ids,action.endsWith('ByIndex'),get)
+   if(!selected||req.method==='HEAD')return reply({error:{code:10,message:'Invalid or missing parameter'}})
+   const tracks=await findTracks(db,currentUser,ids)
+   if(ids.some(id=>!tracks.has(id)))return reply(missing)
+   const save=db.prepare('INSERT OR REPLACE INTO user_queue(username,ids,idx,position,changed,changedBy) VALUES(?,?,?,?,?,?)')
+    .bind(currentUser,JSON.stringify(ids),selected.idx,selected.position,new Date().toISOString(),clean(get('c')).slice(0,64)||'Subsonic')
+   await persistTracks(db,currentUser,tracks,save)
    return reply({})
   }
   if(action==='getPlayQueue'||action==='getPlayQueueByIndex'){
    const state=await db.prepare('SELECT * FROM user_queue WHERE username=?').bind(currentUser).first()
-   const entry=[]
-   if(state)for(const tid of JSON.parse(state.ids||'[]')){const tr=await findTrack(db,currentUser,tid);if(tr)entry.push(publicSong(toSong(tr)))}
-   const idx=state?.idx||0
-   const body={username:currentUser,position:state?.position||0,entry,...(state?{changed:state.changed,changedBy:state.changedBy}:{}),...(entry.length?(action.endsWith('ByIndex')?{currentIndex:Math.min(idx,entry.length-1)}:{current:entry[Math.min(idx,entry.length-1)].id}):{})}
-   return reply({[action.endsWith('ByIndex')?'playQueueByIndex':'playQueue']:body})
+   const ids=JSON.parse(state?.ids||'[]')
+   const tracks=await findTracks(db,currentUser,ids)
+   const indexed=action.endsWith('ByIndex')
+   const body=restoreQueue(currentUser,state,ids,indexed,id=>tracks.has(id)&&publicSong(toSong(tracks.get(id))))
+   return reply({[indexed?'playQueueByIndex':'playQueue']:body})
   }
   if(action==='getCoverArt'){
    const rawId=get('id'),cleanId=rawId.replace(/^(?:al|ar|so)-/,'')

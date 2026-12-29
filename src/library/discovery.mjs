@@ -1,5 +1,6 @@
 // Single-user Subsonic discovery and playback state. Only existing catalog ids
 // are stored. No third-party listening history, biographies or charts are used.
+import {queueSelection,restoreQueue} from '../shared/play-queue.js'
 import {publicSong} from '../shared/catalog.js'
 
 const writes=new Set(['scrobble','setRating','savePlayQueue','savePlayQueueByIndex','createBookmark','deleteBookmark'])
@@ -250,39 +251,15 @@ export function discovery(db,username='lx'){
    }
    case 'savePlayQueue':case 'savePlayQueueByIndex':{
     const ids=all('id')
-    check(ids.length<=50000)
+    const {idx,position}=check(queueSelection(ids,indexed,get))
     ids.forEach(track)
-    const position=integer(get('position'),0)
-    let idx=0
-    if(ids.length){
-     idx=indexed?integer(get('currentIndex')):ids.indexOf(get('current'))
-     check(idx>=0&&idx<ids.length)
-    }
-    save.run(JSON.stringify(ids),idx,ids.length?position:0,iso(time),client)
+    save.run(JSON.stringify(ids),idx,position,iso(time),client)
     return {}
    }
    case 'getPlayQueue':case 'getPlayQueueByIndex':{
     const state=queue.get()
-    const entry=[]
-    const value={username,position:0,entry}
-    if(state){
-     value.changed=state.changed
-     value.changedBy=state.changedBy
-     JSON.parse(state.ids).forEach((k,i)=>{
-      const s=rows.get(k)
-      if(!s)return
-      if(i===state.idx){
-       if(indexed)value.currentIndex=entry.length
-       else value.current=k
-       value.position=state.position
-      }
-      entry.push(publicSong(s))
-     })
-     if(entry.length&&value.current===undefined&&value.currentIndex===undefined){
-      if(indexed)value.currentIndex=0
-      else value.current=entry[0].id
-     }
-    }
+    const ids=state?JSON.parse(state.ids):[]
+    const value=restoreQueue(username,state,ids,indexed,id=>rows.has(id)&&publicSong(rows.get(id)))
     return {[indexed?'playQueueByIndex':'playQueue']:value}
    }
    case 'createBookmark':{
