@@ -1,5 +1,6 @@
 // Public song metadata only. Neither credentials nor caller URLs are forwarded.
 import {parseRows} from './lx-import.mjs'
+import {mergeSearchRows} from './merge-tracks.js'
 
 const endpoints={
  kw:'https://search.kuwo.cn/r.s?ft=music&itemset=web_2013&client=kt&pn=0&rn=20&encoding=utf8&rformat=json&vipver=1&show_copyright_off=1&correct=1&nodjc=1&all=',
@@ -145,6 +146,6 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=3000}
    const item=rows[i]
    if(item)tracks.push({...item,refs:{...item.refs}})
   }
-  return tracks
+  return selected.length>1?mergeSearchRows(tracks):tracks
  }
 }

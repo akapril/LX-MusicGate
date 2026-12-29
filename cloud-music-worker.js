@@ -3,6 +3,7 @@
 import {Buffer} from 'node:buffer'
 import {createHash,timingSafeEqual} from 'node:crypto'
 import {catalog,publicSong} from './catalog.js'
+import {mergeSearchRows} from './merge-tracks.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler} from './cloud-lx-wasm.js'
 
 const platforms={kw:'酷我',tx:'QQ音乐',kg:'酷狗'}
@@ -66,7 +67,7 @@ function parseKuwoJson(text){
  return JSON.parse(json)
 }
 const htmlEntities={amp:'&',lt:'<',gt:'>',nbsp:' ',quot:'"',apos:"'"}
-const decodeHtml=s=>String(s||'').replace(/<\/?em>/gi,'').replace(/&(amp|lt|gt|nbsp|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi,(_,n)=>{
+const decodeHtml=s=>String(s||'').replace(/\\u0026/gi,'&').replace(/<\/?em>/gi,'').replace(/&(amp|lt|gt|nbsp|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi,(_,n)=>{
  const k=n.toLowerCase()
  if(k[0]!=='#')return htmlEntities[k]
  const c=k.startsWith('#x')?parseInt(k.slice(2),16):Number(k.slice(1))
@@ -139,7 +140,7 @@ async function searchAll(query,sources=['kw','tx','kg']){
  const groups=await Promise.all(sources.map(s=>searchProvider(s,q)))
  const out=[]
  for(let i=0;i<20;i++)for(const g of groups)if(g[i])out.push(g[i])
- return out
+ return sources.length>1?mergeSearchRows(out):out
 }
 
 const chartDefs=[
@@ -215,19 +216,24 @@ async function rememberTracks(rows,db){
   const nowMs=Date.now()
   const stmt=db.prepare(`INSERT OR REPLACE INTO meta_tracks(id,source,sourceId,title,artist,album,duration,refs,coverUrl,updatedAt) VALUES(?,?,?,?,?,?,?,?,?,?)`)
   try{
-   await db.batch(valid.slice(0,40).map(r=>stmt.bind(
-    String(r.id),String(r.source||''),String(r.sourceId||''),String(r.title||''),String(r.artist||''),
-    String(r.album||''),Number(r.duration)||0,JSON.stringify(r.refs||{}),r.coverUrl||null,nowMs
-   )))
+   await db.batch(valid.slice(0,40).map(r=>{
+    const storeRefs=r.alts?.length?{...(r.refs||{}),_alts:r.alts}:(r.refs||{})
+    return stmt.bind(
+     String(r.id),String(r.source||''),String(r.sourceId||''),String(r.title||''),String(r.artist||''),
+     String(r.album||''),Number(r.duration)||0,JSON.stringify(storeRefs),r.coverUrl||null,nowMs
+    )
+   }))
   }catch{}
  }
 }
 
+let cloudTitleSuffix=false
 function toSong(row,added){
  const label=[platforms[row.source],'LX 点播'].filter(Boolean).join(' · ')
+ const title=cloudTitleSuffix&&label?row.title+' 〔'+label+'〕':row.title
  const artistId='lxr-'+digest32(row.artist),albumId='lxa-'+digest32([row.artist,row.album||''])
  return {
-  id:row.id,source:row.source,title:row.title+' 〔'+label+'〕',artist:row.artist,artistId,
+  id:row.id,source:row.source,title,artist:row.artist,artistId,
   album:row.album||'在线曲库',albumId,parent:albumId,type:'music',isDir:false,isVideo:false,
   duration:row.duration||0,coverArt:row.id,suffix:'mp3',contentType:'audio/mpeg',
   ...(added||row.added?{created:added||row.added}:{}),onlinePlayable:true
@@ -375,11 +381,20 @@ async function resolveWithFallback(db,row,ctx,{prewarm=false}={}){
     await saveCache(primary.url,primary.quality)
     return {url:primary.url,src:'lx-wasm'}
    }
+   // If kw missed and merged search already attached alternate platforms, try them before giving up.
+   const alts=Array.isArray(row.alts)?row.alts:[]
+   for(const alt of alts.slice(0,2)){
+    const fb=await tryOne(alt)
+    if(fb?.url&&!fb.ogg&&!fb.expired){
+     await saveCache(fb.url,fb.quality)
+     return {url:fb.url,src:'lx-wasm-'+alt.source}
+    }
+   }
    if(primary?.ogg)return rememberFail('ogg')
    if(primary?.expired)return rememberFail('expired')
    return rememberFail('unavailable')
   }
-  // For tx/kg, race primary resolve against Kuwo exact-match resolve in parallel.
+  // For tx/kg, race primary resolve against merged/searched Kuwo exact-match resolve in parallel.
   let sawOgg=false,sawExpired=false
   const pPrimary=tryOne(row).then(r=>{
    if(r?.url&&!r.ogg&&!r.expired)return {url:r.url,quality:r.quality,src:'lx-wasm'}
@@ -388,10 +403,13 @@ async function resolveWithFallback(db,row,ctx,{prewarm=false}={}){
    return Promise.reject()
   })
   const pKuwo=(async()=>{
-   const q=((stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist||'')).trim()
-   const kwCandidates=(await searchAll(q,['kw'])).filter(c=>sameSong(row,c))
-   if(!kwCandidates[0])return Promise.reject()
-   const fb=await tryOne(kwCandidates[0])
+   const mergedKw=(Array.isArray(row.alts)?row.alts:[]).find(a=>a?.source==='kw')
+   const candidate=mergedKw||await (async()=>{
+    const q=((stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist||'')).trim()
+    return (await searchAll(q,['kw'])).filter(c=>sameSong(row,c))[0]
+   })()
+   if(!candidate)return Promise.reject()
+   const fb=await tryOne(candidate)
    if(fb?.url&&!fb.ogg&&!fb.expired)return {url:fb.url,quality:fb.quality,src:'lx-wasm-kw'}
    if(fb?.ogg)sawOgg=true
    if(fb?.expired)sawExpired=true
@@ -711,7 +729,9 @@ async function findTrack(db,username,id){
  }
  const meta=await db.prepare('SELECT * FROM meta_tracks WHERE id=?').bind(id).first().catch(()=>null)
  if(meta){
-  const row={...meta,refs:JSON.parse(meta.refs||'{}')}
+  const parsed=JSON.parse(meta.refs||'{}')
+  const {_alts,...refs}=parsed
+  const row={...meta,refs,...(Array.isArray(_alts)&&_alts.length?{alts:_alts}:{})}
   memTracks.set(id,row)
   return row
  }
@@ -734,6 +754,7 @@ export default {
   if(env?.DB)ctx.waitUntil(refreshChartsInD1(env.DB))
  },
  async fetch(req,env,ctx){
+  cloudTitleSuffix=env?.LX_TITLE_SUFFIX==='1'
   const u=new URL(req.url.replace(/^([^:]+:\/\/[^/]+)\/{2,}/,'$1/'))
   const p=u.searchParams
   if(req.method==='POST'&&req.headers.get('content-type')?.includes('application/x-www-form-urlencoded')){

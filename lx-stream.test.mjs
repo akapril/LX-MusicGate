@@ -203,7 +203,7 @@ test('panel and worker integrate LX stream toggle, playable search and cover met
  const res=await api('search3',{query:'可播放 恋人'})
  const song=res.searchResult3.song[0]
  assert(song)
- assert.match(song.title,/LX 点播/)
+ assert.equal(song.title,'恋人')
  assert.equal(song.coverArt,song.id)
 
  const disabled=await callSettings('setLXStream',{enabled:false})

@@ -446,6 +446,15 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   return true
  }
  async function findFallbackRows(row){
+  const preMerged=Array.isArray(row?.alts)&&row.alts.length?row.alts:(Array.isArray(row?.refs?._alts)?row.refs._alts:[])
+  const rank={kw:0,tx:1,kg:2}
+  if(preMerged.length){
+   const items=preMerged.filter(x=>x?.source&&x?.sourceId&&x.source!==row.source)
+   if(items.length){
+    items.sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9))
+    return items.slice(0,2)
+   }
+  }
   if(!fallbackSearch||!row?.title)return []
   try{
    const others=['kw','tx','kg'].filter(s=>s!==row.source)
@@ -454,7 +463,6 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
    if(!Array.isArray(list))return []
    const matches=list.filter(item=>sameSong(row,item))
    // Prefer kw first because it resolves fastest and most reliably.
-   const rank={kw:0,tx:1,kg:2}
    matches.sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9))
    return matches.slice(0,2)
   }catch{return []}

@@ -57,7 +57,7 @@ send(EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:['musicUrl'],qualitys
  assert.equal(check.profile.version,'3.5')
  await settings('save',{config:cfg})
  const song=(await rest('search3',{query:'Test'})).searchResult3.song[0]
- assert.match(song.title,/LX 点播/)
+ assert.equal(song.title,'Test')
  const params={id:song.id}
  assert.equal((await rest('stream',params)).error.code,70)
  assert.deepEqual(calls,[])

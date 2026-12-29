@@ -23,9 +23,12 @@ function nameOf(name){
   valid(text && text.length<=256)
   return text
 }
+const showTitleSuffix=()=>process.env.LX_TITLE_SUFFIX==='1'
 function readTrack(row){
   if(!row)return null
-  return {...row,refs:row.extra?JSON.parse(row.extra):{}}
+  const parsed=row.extra?JSON.parse(row.extra):{}
+  const {_alts,...refs}=parsed
+  return {...row,refs,...(Array.isArray(_alts)&&_alts.length?{alts:_alts}:{})}
 }
 function lxSong(row,index,viaScript=false){
   const local=index(row)
@@ -33,9 +36,10 @@ function lxSong(row,index,viaScript=false){
   const source=platforms[row.source]
   const kind=linked?.id?.startsWith('svc-')?'授权曲库':linked?.pending?'LX 点播':linked?.id?.startsWith('live')?'在线公版':'本地'
   const label=[source,linked?kind:'仅记录'].filter(Boolean).join(' · ')
+  const title=showTitleSuffix()&&label?row.title+' 〔'+label+'〕':row.title
   const artistId='lxr-'+digest(row.artist),albumId='lxa-'+digest([row.artist,row.album])
   return {
-    id:row.id,source:row.source,title:row.title+(label?' 〔'+label+'〕':''),artist:row.artist,artistId,
+    id:row.id,source:row.source,title,artist:row.artist,artistId,
     album:row.album||'洛雪导入',albumId,parent:albumId,type:'music',isDir:false,
     ...(row.added?{created:row.added}:{}),
     duration:linked?.duration||row.duration||0,
