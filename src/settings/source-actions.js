@@ -144,7 +144,11 @@ byId('listNetease').onclick=async()=>{
     btn.type='button'
     btn.textContent='导入'
     btn.onclick=()=>importNeteaseByInput(pl.id)
-    row.append(label,btn)
+    const sub=document.createElement('button')
+    sub.type='button'
+    sub.textContent='订阅'
+    sub.onclick=()=>subscriptions.subscribe(pl.id)
+    row.append(label,btn,sub)
     box.append(row)
    }
    box.hidden=false

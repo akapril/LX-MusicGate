@@ -1,3 +1,4 @@
+import {subscriptionJs,subscribeButton,subscriptionPanel} from '../settings/subscription-ui.js'
 import {playlistBatchesJs} from '../settings/source-actions.js'
 import {backupCard,backupJs} from '../settings/backup-ui.js'
 import {scriptControls,scriptControlsJs} from '../settings/script-controls.js'
@@ -20,7 +21,7 @@ ${settingsHeader}
 <div id="main" hidden>
  ${settingsTabs}
  <section role="tabpanel" id="overview" aria-labelledby="tab-overview" hidden>
-  <p class="card note" id="guestNote" hidden>当前账号可导入个人歌单。管理音源和系统设置需使用主账号 lx。</p>
+  <p class="card note" id="guestNote" hidden>当前账号可导入和订阅个人歌单。管理音源和系统设置需使用主账号 lx。</p>
   <div class="card" id="sourceOverview">
    <h2>服务状态</h2>
    <p id="account"></p>
@@ -46,11 +47,14 @@ ${settingsHeader}
  <section role="tabpanel" id="playlists" aria-labelledby="tab-playlists" hidden>
   ${displayCard}
   <div class="card">
-   <h2><label for="wyInput">导入网易云公开歌单</label></h2>
-   <p class="note">每批保存到当前账号的「我的歌单」。再次导入只重试未完成的曲目。</p>
+   <h2><label for="wyInput">网易云公开歌单</label></h2>
+   <p class="note">导入时分批保存到「我的歌单」，再次导入只补齐缺失曲目。</p>
+   <fieldset id="subscriptionControls" disabled>
    <div class="tools"><input type="text" id="wyInput" placeholder="粘贴歌单链接 / 歌单 ID"></div>
-   <button class="primary" id="wyBtn">导入歌单</button>
+   <div class="tools"><button class="primary" id="wyBtn">导入歌单</button>${subscribeButton}</div>
    <pre class="result" role="status" id="wyMsg" hidden></pre>
+   </fieldset>
+   ${subscriptionPanel}
   </div>
   <div class="card" id="chartCard">
    <h2>公开榜单</h2>
@@ -80,11 +84,13 @@ ${managementJs}
 const management=bindManagement(call,true)
 ${backupJs}
 const backupSession=bindBackup(call)
+${subscriptionJs}
+const subscriptions=bindSubscriptions(call,'wyInput')
 ${poolJs}
 const renderPool=bindPool(call)
 ${diagnosticsJs}
 bindDiagnostics(call)
-$('logout').onclick=()=>{backupSession();location.reload()}
+$('logout').onclick=()=>{backupSession();subscriptions.reset();location.reload()}
 $('loginCard').onsubmit=async event=>{
  event.preventDefault()
  $('loginBtn').disabled=true
@@ -94,6 +100,7 @@ $('loginCard').onsubmit=async event=>{
   management(d)
   const isAdmin=d.admin===true
   backupSession(auth.u,isAdmin)
+  subscriptions.reset(true)
   configureTabs(isAdmin)
   $('chartCard').hidden=!isAdmin
   if(isAdmin){
@@ -149,12 +156,12 @@ $('probeBtn').onclick=async()=>{
 ${playlistBatchesJs}
 $('wyBtn').onclick=async()=>{
  const input=$('wyInput').value.trim()
- $('wyBtn').disabled=$('wyInput').disabled=true
+ subscriptions.lock(true)
  $('wyMsg').hidden=false;$('wyMsg').textContent='正在读取网易云歌单并匹配曲目…'
  try{
   await importBatches(next=>call('importNetease',{input,next}),message=>{$('wyMsg').textContent=message},()=>true)
  }catch(e){$('wyMsg').textContent=e.message}
- finally{$('wyBtn').disabled=$('wyInput').disabled=false}
+ finally{subscriptions.lock(false)}
 }
 </script></body></html>`
 }

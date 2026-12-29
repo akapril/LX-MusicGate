@@ -1,4 +1,22 @@
 export const settingsStyles=`
+#neteaseList .line{margin:8px 0;gap:6px}
+#neteaseList span{flex:1;min-width:0}
+#neteaseList button{flex:none;padding:8px 12px;font-size:14px}
+#subscriptionMessage{margin-top:10px}
+#subscriptionBackground{margin-top:8px}
+#subscriptionMessage[data-kind=err]{background:var(--alert);color:var(--danger)}
+#mySubscriptions{position:relative;margin-top:14px;border-top:1px solid var(--rule)}
+#mySubscriptions summary{padding:13px 90px 10px 0;font-size:15px}
+#reloadSubscriptions{position:absolute;right:0;top:3px;font-size:14px}
+#subscriptionList article{padding:14px;border-radius:12px;background:var(--entry)}
+#subscriptionList article+article{margin-top:10px}
+#subscriptionList .line span{white-space:nowrap;font-size:13px;color:var(--brand)}
+#subscriptionList small{margin-top:5px;font-size:13px}
+#subscriptionList .syncDates{display:grid;gap:2px 16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr))}
+#subscriptionList time{white-space:nowrap;font-variant-numeric:tabular-nums}
+#subscriptionList p,#subscriptionList [data-status=error] .line span,#subscriptionList [data-status=conflict] .line span{color:var(--danger)}
+#subscriptionList .tools{margin:10px 0 0}
+@media(min-width:600px){#subscriptionList .tools>*{flex:none}}
 #backupPreview{margin-top:16px;padding-top:14px;border-top:1px solid var(--rule)}
 #backupCounts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;font-size:14px;color:var(--muted)}
 #backupCounts dd{margin:0;color:var(--ink);font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}

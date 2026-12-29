@@ -1,3 +1,4 @@
+import {subscribeButton,subscriptionPanel} from './subscription-ui.js'
 import {platforms as platformNames} from '../shared/lx-platforms.js'
 import {settingsStyles,settingsHeader,settingsTabs,userCard,displayCard,poolCard,diagnosticsHtml} from './settings-components.js'
 import {scriptControls} from './script-controls.js'
@@ -42,7 +43,7 @@ ${settingsHeader}
 <section id="panel" hidden aria-label="管理音源">
   ${settingsTabs}
   <section role="tabpanel" id="overview" aria-labelledby="tab-overview" hidden>
-    <p class="card note" id="guestNote" hidden>当前账号可导入个人歌单。管理音源和系统设置需使用主账号 lx。</p>
+    <p class="card note" id="guestNote" hidden>当前账号可导入和订阅个人歌单。管理音源和系统设置需使用主账号 lx。</p>
     <div class="card" id="sourceOverview">
       <h2>当前音源</h2>
       <p id="sourceSummary"></p>
@@ -55,17 +56,21 @@ ${settingsHeader}
     ${poolCard}
     <fieldset id="playlistEditing">
     <details class="card" id="neteasePanel" open>
-      <summary>导入网易云公开歌单<span id="neteaseStatus">粘贴歌单链接 / ID 或用户 UID，免登录导入</span></summary>
-      <p class="note">仅读取公开歌单，自动匹配酷我、QQ 和酷狗曲目。每批保存到当前账号的「我的歌单」。再次导入只重试未完成的曲目。</p>
+      <summary>网易云公开歌单<span id="neteaseStatus">粘贴歌单链接 / ID 或用户 UID，免登录导入</span></summary>
+      <p class="note">仅读取公开歌单，自动匹配酷我、QQ 和酷狗曲目。导入时分批保存到「我的歌单」，再次导入只补齐缺失曲目。</p>
+      <fieldset id="subscriptionControls" disabled>
       <div class="linkbox">
         <input type="text" id="neteaseInput" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="粘贴网易云歌单链接、歌单 ID 或用户 UID" aria-label="网易云歌单链接、歌单 ID 或用户 UID">
       </div>
       <div class="tools">
         <button type="button" class="primary" id="importNetease">导入歌单</button>
+        ${subscribeButton}
         <button type="button" id="listNetease">读取公开歌单</button>
       </div>
       <div id="neteaseList" hidden></div>
       <div id="neteaseMessage" role="status" aria-live="polite" hidden></div>
+      </fieldset>
+      ${subscriptionPanel}
     </details>
     </fieldset>
     ${backupCard}
