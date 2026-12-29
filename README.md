@@ -4,7 +4,7 @@
 
 ## 客户端兼容性
 
-**不限于「音流（StreamMusic）」**——任何支持 **Subsonic / OpenSubsonic** 协议的客户端都可以直接连接（填写服务器地址时**不要**追加 `/rest`）：
+任何支持 **Subsonic / OpenSubsonic** 协议的客户端都可以直接连接（填写服务器地址时**不要**追加 `/rest`）：
 
 - **已支持音源**：用户自备 LX 自定义源脚本（`.js`）、本地/WebDAV 音乐库、标准授权适配接口、网易云公开歌单导入
 - **跨平台**：**音流（StreamMusic / Musiver）**、**Substreamer**
