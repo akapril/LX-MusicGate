@@ -1,6 +1,7 @@
 import {platforms as platformNames} from '../shared/lx-platforms.js'
 import {settingsStyles,settingsHeader,settingsTabs,userCard,displayCard,poolCard,diagnosticsHtml} from './settings-components.js'
 import {scriptControls} from './script-controls.js'
+import {backupCard} from './backup-ui.js'
 import {settingsClientJs} from './settings-client.js'
 
 export * from './settings-components.js'
@@ -67,6 +68,7 @@ ${settingsHeader}
       <div id="neteaseMessage" role="status" aria-live="polite" hidden></div>
     </details>
     </fieldset>
+    ${backupCard}
   </section>
   <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
     ${diagnosticsHtml}

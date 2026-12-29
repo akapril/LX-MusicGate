@@ -1,4 +1,8 @@
 export const settingsStyles=`
+#backupPreview{margin-top:16px;padding-top:14px;border-top:1px solid var(--rule)}
+#backupCounts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;font-size:14px;color:var(--muted)}
+#backupCounts dd{margin:0;color:var(--ink);font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
+#backupMessage[data-kind=err]{background:var(--alert);color:var(--danger)}
 #diagnostics,#diagnostics .card{min-width:0}
 #playbackStats{margin-top:14px;font-size:14px;color:var(--muted)}
 #playbackStats dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 8px;margin:0}

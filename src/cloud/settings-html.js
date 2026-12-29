@@ -1,4 +1,5 @@
 import {playlistBatchesJs} from '../settings/source-actions.js'
+import {backupCard,backupJs} from '../settings/backup-ui.js'
 import {scriptControls,scriptControlsJs} from '../settings/script-controls.js'
 import {poolCard,poolJs,userCard,displayCard,managementJs,settingsStyles,settingsHeader,settingsTabs,settingsNavigation,diagnosticsHtml,diagnosticsJs} from '../settings/settings-components.js'
 
@@ -57,6 +58,7 @@ ${settingsHeader}
    <pre class="result" role="status" id="chartMsg"></pre>
   </div>
   ${poolCard}
+  ${backupCard}
  </section>
  <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
   ${diagnosticsHtml}
@@ -76,11 +78,13 @@ const $=id=>document.getElementById(id)
 const call=(action,extra={})=>fetch('/api/sources',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,...auth,...extra})}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.message||'请求失败');return d})
 ${managementJs}
 const management=bindManagement(call,true)
+${backupJs}
+const backupSession=bindBackup(call)
 ${poolJs}
 const renderPool=bindPool(call)
 ${diagnosticsJs}
 bindDiagnostics(call)
-$('logout').onclick=()=>location.reload()
+$('logout').onclick=()=>{backupSession();location.reload()}
 $('loginCard').onsubmit=async event=>{
  event.preventDefault()
  $('loginBtn').disabled=true
@@ -89,6 +93,7 @@ $('loginCard').onsubmit=async event=>{
   const d=await call('read')
   management(d)
   const isAdmin=d.admin===true
+  backupSession(auth.u,isAdmin)
   configureTabs(isAdmin)
   $('chartCard').hidden=!isAdmin
   if(isAdmin){

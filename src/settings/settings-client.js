@@ -1,5 +1,6 @@
 import {platforms as platformNames} from '../shared/lx-platforms.js'
 import {settingsNavigation,managementJs,poolJs,diagnosticsJs} from './settings-components.js'
+import {backupJs} from './backup-ui.js'
 import {scriptControlsJs} from './script-controls.js'
 import {sourceActionsJs} from './source-actions.js'
 
@@ -77,6 +78,7 @@ function clear(secretMessage){
  busy(false)
  for(const id of [...platforms,...modes])byId(id).checked=false
  management()
+ backupSession()
  panel.hidden=logout.hidden=true
  login.hidden=false
  byId('session').removeAttribute('data-on')
@@ -123,6 +125,8 @@ function send(action,fields={}){
 }
 ${managementJs}
 const management=bindManagement(send)
+${backupJs}
+const backupSession=bindBackup(send)
 ${poolJs}
 const renderPool=bindPool(send)
 ${diagnosticsJs}
@@ -185,6 +189,7 @@ async function signin(u,p){
   if(id!==version)return
   management(response)
   const isAdmin=response.admin===true||(response.admin===undefined&&u==='lx')
+  backupSession(u,isAdmin)
   configureTabs(isAdmin)
   if(isAdmin){
    renderPool(response.pool)

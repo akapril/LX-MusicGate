@@ -1,3 +1,5 @@
+import {accountBackup,backupActions} from '../shared/account-backup.js'
+import {cloudBackup} from './account-backup.js'
 import {parseNeteaseInput} from '../providers/netease-core.js'
 import {importCloudPlaylist} from './netease-import.js'
 import {displaySettings,validDisplay} from '../settings/display-settings.js'
@@ -27,6 +29,10 @@ export async function handleApi(req,env){
  if(typeof u!=='string'||typeof p!=='string'||!users[u]||!safeEq(p,users[u]))return Response.json({ok:false,message:'账号或密码错误'},{status:401})
  const db=env.DB
  const admin=u==='lx'
+ if(backupActions.includes(data.action)){
+  const {body,status}=await accountBackup(data,u,cloudBackup(env,u))
+  return Response.json(body,{status,headers:privateHeaders})
+ }
  if(data.action==='read'){
   const display=await preferences(env)
   if(!admin)return Response.json({ok:true,user:u,admin,display,scripts:[]},{headers:privateHeaders})

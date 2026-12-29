@@ -254,6 +254,8 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   resetHostCircuit(){resetHostCircuit();health.reset()},
   get enabled(){return available()&&enabled},
   get mode(){return streamMode},
+  restoreMode(next){streamMode=next;reset()},
+  get configured(){return enabled},
   supports:source=>{
    if(!available()||!enabled)return false
    return source==='wy'||enabledScripts(getConfig(),getProfile?.(),source).length>0

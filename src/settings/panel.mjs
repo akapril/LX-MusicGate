@@ -1,3 +1,4 @@
+import {accountBackup,backupActions} from '../shared/account-backup.js'
 import {lyricScorer} from '../shared/lyrics.js'
 import {validPlatform,platforms} from '../shared/lx-platforms.js'
 import {fetchPool,mergePool} from '../providers/discovery-pool.js'
@@ -222,6 +223,43 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   profile=nextProfile
   reset()
  }
+ function backupFor(username){
+  const data=accountCollection(username)?.backup
+  if(!data)return null
+  return {
+   read:data.read,
+   settings:()=>({display,quality:current.quality||'auto',streamMode:lxStream.mode}),
+   merge(records,options){
+    if(!options)return data.merge(records)
+    const next={...current,quality:options.quality}
+    const files=[
+     [target,{...next,...(profile?{profile}:{})}],
+     [lxStreamFile,{enabled:lxStream.configured,mode:options.streamMode}],
+     [displayFile,options.display]
+    ]
+    // Stage file changes after the last SQL write. Restore the previous files
+    // if a filesystem error or the SQLite commit interrupts this operation.
+    const undo=[]
+    try{
+     data.merge(records,()=>{
+      if(!testing)for(const [file,value] of files){
+       let previous
+       try{previous=JSON.parse(readFileSync(file,'utf8'))}catch(e){if(e.code!=='ENOENT')throw e}
+       atomic(file,value)
+       undo.push(()=>previous===undefined?rmSync(file,{force:true}):atomic(file,previous))
+      }
+     })
+    }catch(error){
+     for(const restore of undo.reverse())restore()
+     throw error
+    }
+    current=next
+    display=options.display
+    lxStream.restoreMode(options.streamMode)
+    reset()
+   }
+  }
+ }
  function panelState(){
   const {scripts,...config}=current
   return {config,profile,scripts:metadata(scriptList(current,profile)),...playbackState()}
@@ -253,6 +291,12 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   try{data=await request.json()}catch{return fail('请求格式错误')}
   if(!check(data?.u,data?.p))return fail('用户名或密码错误，或登录已过期',401)
   const admin=data.u==='lx'
+  if(backupActions.includes(data.action)){
+   const store=backupFor(data.u)
+   if(!store)return fail('账号数据暂不可用。',503)
+   const {body,status}=await accountBackup(data,data.u,store)
+   return send(body,status)
+  }
   if(data.action==='read'){
    if(!admin)return send({ok:true,user:data.u,admin,display,scripts:[]})
    return send({ok:true,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})

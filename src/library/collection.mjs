@@ -1,3 +1,4 @@
+import {collectionBackup} from './account-backup.mjs'
 import {validPlatform} from '../shared/lx-platforms.js'
 import {refsForStorage,storedFallbackTracks} from '../shared/track-match.js'
 import {discovery,daily} from './discovery.mjs'
@@ -431,5 +432,6 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     }
     return null
   }
-  return {playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
+  const backup=collectionBackup(db,atomic,()=>transient.clear())
+  return {backup,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
 }
