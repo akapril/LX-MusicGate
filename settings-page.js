@@ -116,20 +116,20 @@ function bindManagement(api,cloud=false){
   const msg=el('displayMessage')
   el('saveDisplay').disabled=true
   try{await api('setDisplaySettings',{display});msg.textContent='设置已保存'}
-  catch{msg.textContent='保存失败，请重试。'}
+  catch(e){msg.textContent=e.publicMessage||'保存失败，请重试。'}
   finally{el('saveDisplay').disabled=false}
  }
  return ({admin,display}={})=>{
   generation++
   el('userList').replaceChildren()
-  el('userCard').hidden=!display||(!cloud&&!admin)
+  el('userCard').hidden=!display||!admin
   el('displayCard').hidden=!display||!admin
   el('displayMessage').textContent=''
   if(!cloud)reset('')
   if(!display)return
   for(const key of ['includeChartsInPlaylists','titleSuffix'])el(key).checked=display[key]
   for(const id of charts)el(id).checked=display.enabledCharts.includes(id)
-  if(cloud||admin)users()
+  if(admin)users()
  }
 }
 `
@@ -293,7 +293,13 @@ input:checked + .dot{border-color:var(--brand)}
 input:checked + .dot:before{content:"";display:block;width:11px;height:11px;border-radius:50%;background:var(--brand)}
 strong{font-weight:600}
 #redirectChoice,#lxRedirectChoice,#lxMatchChoice{margin-top:12px;border-top:1px solid var(--rule);padding-top:13px}
-#custom{border-top:1px solid var(--rule);margin-top:18px;padding-top:17px}
+#legacyPanel{padding:16px 20px}
+#legacyPanel>summary{font-size:15px;color:var(--muted)}
+#legacyPanel[open]>summary{margin-bottom:12px}
+#legacyPanel .card{box-shadow:none;background:var(--entry);padding:16px}
+#legacyPanel .modes{margin-bottom:12px}
+#lxStreamPanel{margin-bottom:4px}
+#custom{border-top:1px solid var(--rule);margin-top:14px;padding-top:14px}
 #custom .note{margin-top:6px}
 .tools{margin:14px 0 10px;gap:9px;flex-wrap:wrap}
 .tools>*{flex:auto;font-size:14px;padding:9px 12px}
@@ -457,104 +463,17 @@ ${settingsHeader}
       <div id="neteaseMessage" role="status" aria-live="polite" hidden></div>
     </details>
     </fieldset>
-    <div class="card"><h2>公开榜单</h2><p class="note">服务启动时若已开启自定义源在线点播，榜单会自动刷新，默认每 30 分钟更新一次。</p></div>
   </section>
   <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
     ${diagnosticsHtml}
-    <div class="card">
-      <h2>音源测试</h2>
-      <p class="note">测试「音源」中的当前设置，不会保存更改。自定义 LX 仅检查脚本初始化。</p>
-      <div class="tools"><button id="diagnose" type="button" class="primary">运行测试</button></div>
-      <p class="result" id="diagnosis" role="status"></p>
-    </div>
   </section>
   <section role="tabpanel" id="sources" aria-labelledby="tab-sources">
+  <p class="card note" id="guestNote" hidden>当前账号仅可管理个人歌单，音源与系统设置需主账号 lx 操作。</p>
   <fieldset id="editing">
-    <details class="card" id="adapterPanel">
-      <summary>洛雪音源适配器<span id="adapterStatus">未启用 · 将已保存的洛雪曲目接入客户端</span></summary>
-      <p>用下方「自定义 LX」的脚本和音质，为已保存的洛雪曲目匹配 本机文件、已连接的 WebDAV 文件或受支持的公版录音。</p>
-      <p class="note">适配器通过 v1 接口提供可播放的曲目和音频。启用后在客户端搜索「授权曲库」，无需填写服务地址和令牌。</p>
-      <label class="choice">
-        <span><strong>脚本解析失败时使用 本机文件</strong><small>仅限能唯一匹配的曲目</small></span>
-        <input type="checkbox" role="switch" id="adapterFallback"><span class="switch"></span>
-      </label>
-      <div class="tools">
-        <button type="button" id="testAdapter">测试适配</button>
-        <button type="button" class="primary" id="connectAdapter">启用适配器</button>
-        <button type="button" id="disconnectAdapter" hidden>断开适配器</button>
-      </div>
-      <p class="note">测试不会保存。没有匹配到曲目时保留现有适配器。适配器操作不改变原音源设置。</p>
-      <div id="adapterMessage" role="status" aria-live="polite" hidden></div>
-    </details>
-    <details class="card" id="servicePanel">
-      <summary>自定义授权音乐服务<span id="serviceStatus">未连接 · 展开添加自己的曲库</span></summary>
-      <div id="serviceActive" hidden>
-        <p id="serviceInfo"></p>
-        <small>在客户端搜索「授权曲库」或「授权 歌名」。</small>
-        <div class="tools">
-          <button type="button" id="refreshService">刷新曲库</button>
-          <button type="button" id="disconnectService">断开连接</button>
-        </div>
-      </div>
-      <p class="note">仅连接自有或已授权的曲库。连接后立即保存并启用，独立于下方播放设置。</p>
-      <form id="serviceForm" autocomplete="off" novalidate>
-        <label>服务根地址<input id="serviceRoot" type="url" required inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="serviceRootTip" placeholder="https://music.example.com"></label>
-        <small id="serviceRootTip">公开 HTTPS 地址，限 443 端口。无需添加 /v1/tracks，请勿带账号、查询参数或片段。</small>
-        <label>Bearer 令牌<input id="serviceToken" type="password" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="仅粘贴令牌，不含 Bearer 前缀"></label>
-        <div class="tools">
-          <button type="button" id="testService">测试连接</button>
-          <button type="submit" class="primary" id="connectService">连接并启用</button>
-        </div>
-      </form>
-      <div id="serviceMessage" role="status" aria-live="polite" hidden></div>
-      <details id="serviceHelp">
-        <summary>查看接口约定与示例</summary>
-        <pre id="serviceExample">两个接口均需请求头
-Authorization: Bearer &lt;token&gt;
-
-GET /v1/tracks
-{"tracks":[{"id":"demo","title":"示例","artist":"歌手","duration":120,"format":"mp3","size":1920000}]}
-
-GET /v1/tracks/demo/stream
-HEAD /v1/tracks/demo/stream
-GET 返回授权文件音频流，HEAD 仅返回响应头。
-支持 Range 请求，分段响应为 206 Partial Content。</pre>
-        <div class="line"><small id="serviceCopyStatus" role="status"></small><button type="button" class="quiet" id="copyServiceExample">复制示例</button></div>
-      </details>
-    </details>
     <div class="card">
-      <fieldset>
-        <legend>播放来源</legend>
-        <div class="modes">
-          <label class="option"><input type="radio" name="mode" value="library" id="library"><span class="dot"></span><span><strong>本机曲库优先</strong><small>优先播放 服务端的匹配文件</small></span></label>
-          <label class="option"><input type="radio" name="mode" value="public" id="public"><span class="dot"></span><span><strong>公版在线优先</strong><small>匹配到公版录音时在线播放，其他曲目使用本机文件</small></span></label>
-          <label class="option"><input type="radio" name="mode" value="lx" id="lx"><span class="dot"></span><span><strong>自定义 LX</strong><small>导入洛雪脚本，选择播放音质</small></span></label>
-        </div>
-      </fieldset>
-      <label id="redirectChoice" class="choice">
-        <span><strong>公版录音 302 直连</strong><small>切换后立即保存。客户端直接从 Wikimedia 播放已核验的公版录音。</small></span>
-        <input type="checkbox" role="switch" id="publicRedirect" aria-describedby="redirectHint"><span class="switch"></span>
-      </label>
-      <p class="note" id="redirectHint">测试无需开启。在客户端搜索「302」，点《友谊地久天长》〔302 直连〕。下载、POST 请求、本机文件和需登录的曲库保持原方式。</p>
-      <div id="redirectMessage" role="status" aria-live="polite" hidden></div>
-      <section id="lxRedirectPanel" aria-label="洛雪直连设置" hidden>
-        <label id="lxRedirectChoice" class="choice">
-          <span><strong>洛雪 302 直连</strong><small>使用已保存的自定义 LX 脚本，仅对已核验的公版录音生效。切换后立即保存。</small></span>
-          <input type="checkbox" role="switch" id="lxRedirect" aria-describedby="lxRedirectHint"><span class="switch"></span>
-        </label>
-        <p class="note" id="lxRedirectHint">只检测原脚本能否取得酷我《友谊地久天长》的 128k 地址。检测会核对文件头，不下载音频，也不使用自动匹配。</p>
-        <button type="button" id="testLXRedirect" aria-describedby="lxRedirectHint">检测洛雪直连</button>
-        <div id="lxRedirectMessage" role="status" aria-live="polite" hidden></div>
-        <label id="lxMatchChoice" class="choice">
-          <span><strong>自动匹配可播版本</strong><small>独立于洛雪直连，切换后立即保存。</small></span>
-          <input type="checkbox" role="switch" id="lxMatch" aria-describedby="lxMatchHint"><span class="switch"></span>
-        </label>
-        <p class="note" id="lxMatchHint">洛雪曲目没有可核验的直连地址时，使用相符的已核验公版录音或唯一匹配的本机文件。「仅记录」表示没有可播音频。在客户端直连模式下搜「可播放 友谊地久天长」试播。</p>
-        <div id="lxMatchMessage" role="status" aria-live="polite" hidden></div>
-      </section>
       <section id="lxStreamPanel" aria-label="自定义源在线点播" hidden>
         <label id="lxStreamChoice" class="choice">
-          <span><strong>自定义源在线点播</strong><small>在客户端搜索与歌单中直接调用已保存的 LX 脚本获取播放地址，切换立即保存。</small></span>
+          <span><strong>自定义源在线点播</strong><small>搜索与歌单直接调用已保存脚本取链，切换立即保存。</small></span>
           <input type="checkbox" role="switch" id="lxStream" aria-describedby="lxStreamHint"><span class="switch"></span>
         </label>
         <label class="line quality"><strong>播放方式</strong>
@@ -563,7 +482,7 @@ GET 返回授权文件音频流，HEAD 仅返回响应头。
             <option value="redirect">HTTPS 302 直连</option>
           </select>
         </label>
-        <p class="note" id="lxStreamHint">启用后会自动提供在线封面与 LRC 歌词（若本机无同名文件）。支持 Range 拖动进度与失败重试。</p>
+        <p class="note" id="lxStreamHint">自动补充在线封面与 LRC 歌词，支持 Range 拖动进度与失败重试。</p>
         <button type="button" id="testLXStream" aria-describedby="lxStreamHint">测试在线解析</button>
         <div id="lxStreamMessage" role="status" aria-live="polite" hidden></div>
       </section>
@@ -574,12 +493,10 @@ GET 返回授权文件音频流，HEAD 仅返回响应头。
           <input type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" id="url" placeholder="粘贴 HTTP(S) 脚本地址" aria-label="粘贴 HTTP(S) 脚本地址" aria-describedby="urlTip" enterkeyhint="go">
           <button type="button" class="primary" id="import">预览</button>
         </div>
-        <small id="urlTip">填入公开 HTTP(S) 直链后可预览或从 URL 新增。仅限默认端口和 256 KiB 以内，不跟随重定向。</small>
+        <small id="urlTip">支持公开 HTTP(S) 直链（256 KiB 以内，不跟随重定向）。</small>
         <div id="profile" aria-live="polite" hidden></div>
         <div class="tools">
           <label class="pick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>选择 .js 文件<input id="file" type="file" accept=".js,application/javascript,text/javascript"></label>
-          <button type="button" id="localExample">本机曲库示例</button>
-          <button type="button" id="example">维基取链示例</button>
         </div>
         <textarea id="code" rows="6" aria-labelledby="scriptTitle" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="在此粘贴洛雪音源源码，或从上方导入"></textarea>
         <div class="aux">
@@ -596,7 +513,52 @@ GET 返回授权文件音频流，HEAD 仅返回响应头。
             <option value="flac24bit">FLAC 24-bit</option>
           </select>
         </label>
-        <p class="note">支持已连接曲库的临时播放链接和已核验的维基共享资源录音。无法代取平台 VIP 音频。</p>
+      </section>
+    </div>
+    <div class="card">
+      <h2 id="scopetitle">搜索范围</h2>
+      <p class="note search-note" id="scopenote">开启的平台会收到搜索词。导入脚本不会更改这里的选择。</p>
+      <div class="choices" role="group" aria-labelledby="scopetitle" aria-describedby="scopenote">
+        ${Object.entries(platformNames).map(([id,name])=>`<label class="choice"><span class="source"><span class="symbol ${id==='tx'?'qq':id}" aria-hidden="true">${id==='tx'?'Q':id==='kg'?'K':name[0]}</span>${name}</span><input type="checkbox" value="${id}" id="${id}" role="switch"><span class="switch"></span></label>`).join('')}
+        <div id="extraProviders"></div>
+      </div>
+    </div>
+    <details class="card" id="legacyPanel">
+      <summary>旧版与高级选项（模式切换、直连探测、适配器、WebDAV）</summary>
+      <div class="card">
+        <fieldset>
+          <legend>播放来源</legend>
+          <div class="modes">
+            <label class="option"><input type="radio" name="mode" value="library" id="library"><span class="dot"></span><span><strong>本机曲库优先</strong><small>优先播放服务端的匹配文件</small></span></label>
+            <label class="option"><input type="radio" name="mode" value="public" id="public"><span class="dot"></span><span><strong>公版在线优先</strong><small>匹配到公版录音时在线播放，其他曲目使用本机文件</small></span></label>
+            <label class="option"><input type="radio" name="mode" value="lx" id="lx"><span class="dot"></span><span><strong>自定义 LX</strong><small>导入洛雪脚本，选择播放音质</small></span></label>
+          </div>
+        </fieldset>
+        <label id="redirectChoice" class="choice">
+          <span><strong>公版录音 302 直连</strong><small>切换后立即保存。客户端直接从 Wikimedia 播放已核验的公版录音。</small></span>
+          <input type="checkbox" role="switch" id="publicRedirect" aria-describedby="redirectHint"><span class="switch"></span>
+        </label>
+        <p class="note" id="redirectHint">测试无需开启。在客户端搜索「302」，点《友谊地久天长》〔302 直连〕。下载、POST 请求、本机文件和需登录的曲库保持原方式。</p>
+        <div id="redirectMessage" role="status" aria-live="polite" hidden></div>
+        <section id="lxRedirectPanel" aria-label="洛雪直连设置" hidden>
+          <label id="lxRedirectChoice" class="choice">
+            <span><strong>洛雪 302 直连</strong><small>使用已保存的自定义 LX 脚本，仅对已核验的公版录音生效。切换后立即保存。</small></span>
+            <input type="checkbox" role="switch" id="lxRedirect" aria-describedby="lxRedirectHint"><span class="switch"></span>
+          </label>
+          <p class="note" id="lxRedirectHint">只检测原脚本能否取得酷我《友谊地久天长》的 128k 地址。检测会核对文件头，不下载音频，也不使用自动匹配。</p>
+          <button type="button" id="testLXRedirect" aria-describedby="lxRedirectHint">检测洛雪直连</button>
+          <div id="lxRedirectMessage" role="status" aria-live="polite" hidden></div>
+          <label id="lxMatchChoice" class="choice">
+            <span><strong>自动匹配可播版本</strong><small>独立于洛雪直连，切换后立即保存。</small></span>
+            <input type="checkbox" role="switch" id="lxMatch" aria-describedby="lxMatchHint"><span class="switch"></span>
+          </label>
+          <p class="note" id="lxMatchHint">洛雪曲目没有可核验的直连地址时，使用相符的已核验公版录音或唯一匹配的本机文件。「仅记录」表示没有可播音频。在客户端直连模式下搜「可播放 友谊地久天长」试播。</p>
+          <div id="lxMatchMessage" role="status" aria-live="polite" hidden></div>
+        </section>
+        <div class="tools">
+          <button type="button" id="localExample">本机曲库示例</button>
+          <button type="button" id="example">维基取链示例</button>
+        </div>
         <details id="webdav">
           <summary>连接自己的 WebDAV 文件库（可选）</summary>
           <p class="note">脚本可读取连接目录里的 JSON 索引。文件库返回的临时 HTTPS 播放地址由服务自动跟随。</p>
@@ -611,18 +573,62 @@ GET 返回授权文件音频流，HEAD 仅返回响应头。
             </div>
           </form>
         </details>
-      </section>
-    </div>
-    <div class="card">
-      <h2 id="scopetitle">搜索范围</h2>
-      <p class="note search-note" id="scopenote">开启的平台会收到搜索词。导入脚本不会更改这里的选择。</p>
-      <div class="choices" role="group" aria-labelledby="scopetitle" aria-describedby="scopenote">
-        ${Object.entries(platformNames).map(([id,name])=>`<label class="choice"><span class="source"><span class="symbol ${id==='tx'?'qq':id}" aria-hidden="true">${id==='tx'?'Q':id==='kg'?'K':name[0]}</span>${name}</span><input type="checkbox" value="${id}" id="${id}" role="switch"><span class="switch"></span></label>`).join('')}
-        <div id="extraProviders"></div>
       </div>
-    </div>
+      <details class="card" id="adapterPanel">
+        <summary>洛雪音源适配器<span id="adapterStatus">未启用 · 将已保存的洛雪曲目接入客户端</span></summary>
+        <p>用下方「自定义 LX」的脚本和音质，为已保存的洛雪曲目匹配 本机文件、已连接的 WebDAV 文件或受支持的公版录音。</p>
+        <p class="note">适配器通过 v1 接口提供可播放的曲目和音频。启用后在客户端搜索「授权曲库」，无需填写服务地址和令牌。</p>
+        <label class="choice">
+          <span><strong>脚本解析失败时使用 本机文件</strong><small>仅限能唯一匹配的曲目</small></span>
+          <input type="checkbox" role="switch" id="adapterFallback"><span class="switch"></span>
+        </label>
+        <div class="tools">
+          <button type="button" id="testAdapter">测试适配</button>
+          <button type="button" class="primary" id="connectAdapter">启用适配器</button>
+          <button type="button" id="disconnectAdapter" hidden>断开适配器</button>
+        </div>
+        <p class="note">测试不会保存。没有匹配到曲目时保留现有适配器。适配器操作不改变原音源设置。</p>
+        <div id="adapterMessage" role="status" aria-live="polite" hidden></div>
+      </details>
+      <details class="card" id="servicePanel">
+        <summary>自定义授权音乐服务<span id="serviceStatus">未连接 · 展开添加自己的曲库</span></summary>
+        <div id="serviceActive" hidden>
+          <p id="serviceInfo"></p>
+          <small>在客户端搜索「授权曲库」或「授权 歌名」。</small>
+          <div class="tools">
+            <button type="button" id="refreshService">刷新曲库</button>
+            <button type="button" id="disconnectService">断开连接</button>
+          </div>
+        </div>
+        <p class="note">仅连接自有或已授权的曲库。连接后立即保存并启用，独立于下方播放设置。</p>
+        <form id="serviceForm" autocomplete="off" novalidate>
+          <label>服务根地址<input id="serviceRoot" type="url" required inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="serviceRootTip" placeholder="https://music.example.com"></label>
+          <small id="serviceRootTip">公开 HTTPS 地址，限 443 端口。无需添加 /v1/tracks，请勿带账号、查询参数或片段。</small>
+          <label>Bearer 令牌<input id="serviceToken" type="password" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="仅粘贴令牌，不含 Bearer 前缀"></label>
+          <div class="tools">
+            <button type="button" id="testService">测试连接</button>
+            <button type="submit" class="primary" id="connectService">连接并启用</button>
+          </div>
+        </form>
+        <div id="serviceMessage" role="status" aria-live="polite" hidden></div>
+        <details id="serviceHelp">
+          <summary>查看接口约定与示例</summary>
+          <pre id="serviceExample">两个接口均需请求头
+Authorization: Bearer &lt;token&gt;
+
+GET /v1/tracks
+{"tracks":[{"id":"demo","title":"示例","artist":"歌手","duration":120,"format":"mp3","size":1920000}]}
+
+GET /v1/tracks/demo/stream
+HEAD /v1/tracks/demo/stream
+GET 返回授权文件音频流，HEAD 仅返回响应头。
+支持 Range 请求，分段响应为 206 Partial Content。</pre>
+          <div class="line"><small id="serviceCopyStatus" role="status"></small><button type="button" class="quiet" id="copyServiceExample">复制示例</button></div>
+        </details>
+      </details>
+    </details>
   </fieldset>
-  <div class="console">
+  <div class="console" id="saveConsole">
     <div id="status" role="status" aria-live="polite" hidden></div>
     <div class="line testlabel"><span id="testHint">测试不会保存设置</span><span id="dirty"></span></div>
     <div class="actions">
@@ -630,7 +636,6 @@ GET 返回授权文件音频流，HEAD 仅返回响应头。
       <button class="primary" id="save" type="button">保存设置</button>
     </div>
   </div>
-  <footer>脚本与设置保存在服务端，保存后立即生效。</footer>
   </section>
 </section>
 </main>
@@ -683,7 +688,7 @@ function reveal(show){
  btn.setAttribute('aria-pressed',String(show))
 }
 function busy(active){
- byId('playlistEditing').disabled=byId('diagnose').disabled=byId('editing').disabled=active
+ byId('playlistEditing').disabled=byId('editing').disabled=active
  byId('test').disabled=byId('save').disabled=active
  byId('credentials').disabled=injected||active
  byId('connect').disabled=active
@@ -697,7 +702,10 @@ function clear(secretMessage){
  byId('probeQuery').value=''
  for(const id of ['cacheStats','healthStatus','resolveLogs','circuitTable','probeResult'])byId(id).textContent=''
  byId('probeResult').hidden=true
- byId('diagnosis').textContent=''
+ byId('guestNote').hidden=true
+ byId('editing').hidden=byId('saveConsole').hidden=false
+ byId('refreshPool').hidden=byId('clearCache').hidden=byId('resetCircuit').hidden=false
+ byId('legacyPanel').open=false
  version++
  pending?.abort()
  showScripts()
@@ -788,7 +796,6 @@ function refresh(){
  const mode=byId(c.mode).closest('label').querySelector('strong').textContent
  byId('sourceSummary').textContent=mode+' · '+state
  byId('searchSummary').textContent='搜索范围 · '+(c.providers.map(id=>names[id]||id).join('、')||'未开启')
- byId('diagnosis').textContent=''
  notice('adapterMessage','')
  notice('status','')
 }
@@ -817,6 +824,10 @@ async function signin(u,p){
   const response=await send('read')
   if(id!==version)return
   management(response)
+  const isAdmin=response.admin!==false
+  byId('guestNote').hidden=isAdmin
+  byId('editing').hidden=byId('saveConsole').hidden=!isAdmin
+  byId('refreshPool').hidden=byId('clearCache').hidden=byId('resetCircuit').hidden=!isAdmin
   renderPool(response.pool)
   showScripts(response.scripts);renderProviders(response.scripts,response.config.providers);render(response.config)
   publicRedirect.checked=response.publicRedirect===true
@@ -1280,9 +1291,9 @@ byId('disconnectLibrary').onclick=()=>run('正在断开连接…',()=>send('disc
  renderLibrary(response.library)
  notice('status',response.message||'已断开 WebDAV 文件库。')
 })
-for(const button of ['test','save','diagnose']){
- const action=button==='diagnose'?'test':button
- const output=button==='diagnose'?'diagnosis':'status'
+for(const button of ['test','save']){
+ const action=button
+ const output='status'
  const saving=action==='save'
  byId(button).onclick=()=>run(saving?'正在保存…':'正在测试音源…',()=>{
   const c=config()

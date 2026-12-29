@@ -213,6 +213,9 @@ export default {async fetch(req,env){
    }else if(lxRow){
     const online=await env.panel.lxLyrics?.(action,lxRow)
     if(online)return reply(online)
+   }else if(action==='getLyrics'){
+    const online=await env.panel.lxLyricsByMeta?.(get('artist'),get('title'),currentUser)
+    if(online)return reply(online)
    }
   }
   if(action==='getLyrics')return reply({lyrics:{}})
@@ -250,6 +253,7 @@ export default {async fetch(req,env){
   const linked=userCollections?.resolve(get('id'),songs)
   const backup=env.panel?.fallback?.(row,linked)
   if(env.panel?.lxStreamEnabled){
+   if(row)env.panel.recordPlayed?.(currentUser,row)
    const warmCharts=await env.panel.lxCharts?.()||charts
    prewarmNextLocal(env,currentUser,row?.id||get('id'),warmCharts)
    const streamed=await env.panel.lxStreamPlay?.(req,row,{canRedirect})

@@ -610,6 +610,26 @@ async function fetchCoverUrl(row){
  return found
 }
 
+function normalizeLrc(text){
+ const lines=String(text||'').replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').split('\n')
+ let offset=0
+ const timed=[]
+ for(const raw of lines){
+  const line=raw.trim()
+  const off=/^\[offset:([+-]?\d{1,6})\]$/i.exec(line)
+  if(off){offset=Number(off[1]);continue}
+  const m=/^\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\](.*)$/.exec(line)
+  if(!m)continue
+  const ms=Number((m[3]||'0').padEnd(3,'0'))
+  const tMs=Math.max(0,(Number(m[1])*60+Number(m[2]))*1000+ms-offset)
+  const cs=Math.round(tMs/10)
+  const sec=Math.floor(cs/100)
+  timed.push({t:cs,line:`[${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}.${String(cs%100).padStart(2,'0')}]${m[4].trim()}`})
+ }
+ if(!timed.length)return lines.map(l=>l.trim()).filter(Boolean).join('\n')
+ return timed.sort((a,b)=>a.t-b.t).map(x=>x.line).join('\n')
+}
+
 async function fetchLyrics(row){
  try{
   if(row.source==='wy')return await readNeteaseLyrics(row,async url=>{
@@ -674,24 +694,29 @@ ${settingsHeader}
 </form>
 <div id="main" hidden>
  ${settingsTabs}
- <section class="card" role="tabpanel" id="overview" aria-labelledby="tab-overview" hidden>
-  <h2>服务状态</h2>
-  <p id="account"></p>
-  <small id="activeScript"></small>
-  <small id="chartCount"></small>
+ <section role="tabpanel" id="overview" aria-labelledby="tab-overview" hidden>
+  <div class="card">
+   <h2>服务状态</h2>
+   <p id="account"></p>
+   <small id="activeScript"></small>
+   <small id="chartCount"></small>
+  </div>
   ${userCard(true)}
  </section>
- <section class="card" role="tabpanel" id="sources" aria-labelledby="tab-sources">
-  <h2><label for="script">洛雪音源脚本</label></h2>
-  <p class="note">使用 QuickJS WASM 识别脚本，保存后所有用户共享此音源。</p>
-  ${scriptControls()}
-  <div class="tools">
-   <label>播放音质<select id="quality"><option value="auto">自动</option><option value="128k">128k</option><option value="320k">320k</option><option value="flac">FLAC</option><option value="flac24bit">FLAC 24-bit</option></select></label>
-   <label>播放方式<select id="streamMode"><option value="redirect">302 直连（推荐）</option><option value="proxy">Worker 流式代理</option></select></label>
+ <section role="tabpanel" id="sources" aria-labelledby="tab-sources">
+  <p class="card note" id="guestNote" hidden>当前账号仅可管理个人歌单，音源与系统设置需主账号 lx 操作。</p>
+  <div class="card" id="sourceCard">
+   <h2><label for="script">洛雪音源脚本</label></h2>
+   <p class="note">所有用户共享此音源。</p>
+   ${scriptControls()}
+   <div class="tools">
+    <label>播放音质<select id="quality"><option value="auto">自动</option><option value="128k">128k</option><option value="320k">320k</option><option value="flac">FLAC</option><option value="flac24bit">FLAC 24-bit</option></select></label>
+    <label>播放方式<select id="streamMode"><option value="redirect">302 直连（推荐）</option><option value="proxy">Worker 流式代理</option></select></label>
+   </div>
+   <textarea id="script" rows="8" spellcheck="false" placeholder="在此粘贴 LX 自定义源 .js 脚本"></textarea>
+   <div class="tools"><button class="primary" id="saveScript">保存脚本</button></div>
+   <pre class="result" role="status" id="saveMsg"></pre>
   </div>
-  <textarea id="script" rows="8" spellcheck="false" placeholder="在此粘贴 LX 自定义源 .js 脚本"></textarea>
-  <div class="tools"><button class="primary" id="saveScript">识别并保存到 D1</button></div>
-  <pre class="result" role="status" id="saveMsg"></pre>
  </section>
  <section role="tabpanel" id="playlists" aria-labelledby="tab-playlists" hidden>
   ${displayCard}
@@ -702,7 +727,7 @@ ${settingsHeader}
    <button class="primary" id="wyBtn">导入歌单</button>
    <pre class="result" role="status" id="wyMsg" hidden></pre>
   </div>
-  <div class="card">
+  <div class="card" id="chartCard">
    <h2>公开榜单</h2>
    <div class="tools"><button id="refreshCharts">立即刷新已启用榜单</button></div>
    <pre class="result" role="status" id="chartMsg"></pre>
@@ -711,9 +736,9 @@ ${settingsHeader}
  </section>
  <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
   ${diagnosticsHtml}
-  <div class="card">
+  <div class="card" id="probeCard">
   <h2>出口与 WASM 探测</h2>
-  <p class="note">检查 Cloudflare 网络出口、平台搜索、榜单和 QuickJS WASM 解析。</p>
+  <p class="note">检查 Cloudflare 网络出口、平台搜索与 QuickJS WASM 解析。</p>
   <div class="tools"><button class="primary" id="probeBtn">开始探测</button></div>
   <pre class="result" role="status" id="statusMsg"></pre>
   </div>
@@ -740,6 +765,12 @@ $('loginCard').onsubmit=async event=>{
   const d=await call('read')
   management(d)
   renderPool(d.pool)
+  const isAdmin=d.admin===true
+  $('guestNote').hidden=isAdmin
+  $('sourceCard').hidden=!isAdmin
+  $('chartCard').hidden=!isAdmin
+  $('refreshPool').hidden=!isAdmin
+  $('clearCache').hidden=$('resetCircuit').hidden=$('probeCard').hidden=!isAdmin
   $('loginCard').hidden=true;$('main').hidden=false
   $('quality').value=d.config?.quality||'auto'
   $('streamMode').value=d.config?.streamMode||'redirect'
@@ -747,9 +778,9 @@ $('loginCard').onsubmit=async event=>{
   $('script').value=d.config?.script||''
   $('p').value=''
   $('logout').hidden=false
-  $('session').textContent='服务已连接'
+  $('session').textContent='已登录 · '+d.user
   $('session').dataset.on='yes'
-  $('account').textContent='当前用户 · '+d.user
+  $('account').textContent='当前用户 · '+d.user+(isAdmin?'（主账号）':'')
   $('chartCount').textContent='公开榜单 · '+d.chartCount+' 张'
   $('activeScript').textContent='音源脚本 · '+(d.config?.name||'未配置')
  }catch(e){$('loginMsg').hidden=false;$('loginMsg').textContent=e.message}
@@ -774,12 +805,18 @@ $('refreshCharts').onclick=async()=>{
  try{
   const d=await call('refreshCharts')
   $('chartMsg').textContent=d.message
-  $('chartCount').textContent='本次刷新 · '+d.count+' 张'
+  $('chartCount').textContent='公开榜单 · '+d.count+' 张'
  }catch(e){$('chartMsg').textContent=e.message}
 }
 $('probeBtn').onclick=async()=>{
- $('statusMsg').textContent='正在实测 CF 出口搜索、榜单与 QuickJS WASM 解析…'
- try{const d=await call('probe');$('statusMsg').textContent=JSON.stringify(d,null,2)}catch(e){$('statusMsg').textContent=e.message}
+ $('statusMsg').textContent='正在实测 CF 出口搜索与 QuickJS WASM 解析…'
+ try{
+  const d=await call('probe')
+  const sc=d.searchCounts||{}
+  const w=typeof d.wasmInit==='string'?d.wasmInit:d.wasmInit?.ok?'初始化 '+d.wasmInit.ms+' ms（'+(d.wasmInit.sources||[]).join('/')+'）':'失败'
+  const fmt=r=>r?(r.ok?'成功':'失败')+' '+r.ms+' ms'+(r.host?' · '+r.host:''):'无'
+  $('statusMsg').textContent=['搜索 '+d.searchMs+' ms（酷我 '+sc.kw+' / QQ '+sc.tx+' / 酷狗 '+sc.kg+'）','WASM · '+w,'试解 1 · '+fmt(d.firstResolve),'试解 2 · '+fmt(d.secondResolve)].join('\\n')
+ }catch(e){$('statusMsg').textContent=e.message}
 }
 $('wyBtn').onclick=async()=>{
  $('wyMsg').hidden=false;$('wyMsg').textContent='正在读取网易云歌单并匹配曲目…'
@@ -824,13 +861,15 @@ async function handleApi(req,env){
  const u=String(data?.u||''),p=String(data?.p||'')
  if(!users[u]||!safeEq(p,users[u]))return Response.json({ok:false,message:'账号或密码错误'},{status:401})
  const db=env.DB
+ const admin=u==='lx'
  if(data.action==='listUsers'){
+  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
   const {results}=await db.prepare('SELECT username,COUNT(*) AS n FROM user_playlists GROUP BY username').all()
   const counts=new Map(results.map(r=>[r.username,r.n]))
   return Response.json({ok:true,users:Object.keys(users).map(username=>({username,primary:username==='lx',playlists:counts.get(username)||0}))},{headers:privateHeaders})
  }
  if(data.action==='setDisplaySettings'){
-  if(u!=='lx')return Response.json({ok:false,message:'需要管理员权限'},{status:403})
+  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
   if(!validDisplay(data.display))return Response.json({ok:false,message:'显示设置无效'},{status:400})
   const display=displaySettings(data.display)
   await db.prepare("INSERT OR REPLACE INTO lx_scripts(id,script,updatedAt) VALUES('preferences',?,?)")
@@ -839,6 +878,7 @@ async function handleApi(req,env){
  }
  if(data.action==='probeTrack')return Response.json(await probeTrack(data.query,searchAll,row=>checkAudio(db,row),history),{headers:privateHeaders})
  if(['diagnostics','resetCircuit','clearCache'].includes(data.action)){
+  if(!admin&&data.action!=='diagnostics')return Response.json({ok:false,message:'需要管理员权限'},{status:403})
   if(data.action==='resetCircuit'){
    await db.prepare("DELETE FROM track_cache WHERE key GLOB '__circuit__:*'").run()
    resetHostCircuit()
@@ -854,15 +894,19 @@ async function handleApi(req,env){
   return Response.json({ok:true,circuit:getHostCircuit(),logs:history.read(),cache},{headers:privateHeaders})
  }
  if(data.action==='poolStatus')return Response.json({ok:true,...await poolStatus(db)})
- if(data.action==='refreshPool')return Response.json(await refreshPool(db))
+ if(data.action==='refreshPool'){
+  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
+  return Response.json(await refreshPool(db))
+ }
  if(data.action==='read'){
   const cfg=await getActiveScript(db,true)
   const display=await preferences(env)
   const {results}=await db.prepare('SELECT id FROM charts').all()
-  return Response.json({ok:true,pool:await poolStatus(db),user:u,admin:u==='lx',display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:metadata(scriptList(cfg)),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null})
+  return Response.json({ok:true,pool:await poolStatus(db),user:u,admin,display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:admin?metadata(scriptList(cfg)):[],config:cfg?(admin?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode}):null})
  }
  if(data.action==='listScripts')return Response.json({ok:true,scripts:metadata(scriptList(await getActiveScript(db,true)))})
  if(scriptActions.includes(data.action)){
+  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
   try{
    let detail
    if(['addScript','saveScript'].includes(data.action)){
@@ -894,11 +938,13 @@ async function handleApi(req,env){
   }
  }
  if(data.action==='refreshCharts'){
+  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
   const n=await refreshChartsInD1(env)
   chartsCache={val:null,until:0}
   return Response.json({ok:true,count:n,message:'已刷新 '+n+' 张榜单写入 D1。'})
  }
  if(data.action==='probe'){
+  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
   const t0=Date.now()
   const [kw,tx,kg]=await Promise.all(['kw','tx','kg'].map(s=>searchProvider(s,'恋人')))
   const searchMs=Date.now()-t0
@@ -1025,6 +1071,43 @@ async function saveTrackIfNeeded(db,username,row){
  if(!row?.id)return
  await db.prepare(`INSERT OR IGNORE INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
   .bind(username,row.id,row.source,row.sourceId,row.title,row.artist,row.album||'',row.duration||0,JSON.stringify(row.refs||{}),row.coverUrl||null,new Date().toISOString()).run()
+}
+
+const lastPlayedByUser=new Map()
+async function findTrackByMeta(rawArtist,rawTitle,username=''){
+ const artist=String(rawArtist||'').trim(),title=String(rawTitle||'').trim()
+ if(!title)return null
+ const normMeta=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[\s()（）【】\[\]·・\-_,.，。!！?？'"“”‘’|｜《》]/gu,'')
+ const stripMeta=s=>String(s||'').replace(/[（(][^()（）]{0,48}[)）]/gu,' ').replace(/[|｜].*$/u,' ').replace(/\s+/gu,' ').trim()
+ const nt=normMeta(stripMeta(title))||normMeta(title),na=normMeta(stripMeta(artist))||normMeta(artist)
+ const score=r=>{
+  if(!r?.title)return -1
+  const rt=normMeta(stripMeta(r.title))||normMeta(r.title),ra=normMeta(stripMeta(r.artist))||normMeta(r.artist)
+  const titleHit=rt===nt?2:(rt.startsWith(nt)||nt.startsWith(rt)?1:0)
+  if(!titleHit)return -1
+  const artistHit=!na?1:(ra===na?3:(ra.includes(na)||na.includes(ra)?2:0))
+   const exactBonus=normMeta(r.title)===normMeta(title)?1:0
+   return artistHit*10+titleHit*2+exactBonus
+ }
+ const pick=rows=>{
+  let best=null,bestScore=-1
+  for(const r of rows){const s=score(r);if(s>bestScore){bestScore=s;best=r}}
+  return bestScore>=12?best:(bestScore>=10&&!na?best:null)
+ }
+ const recent=username?lastPlayedByUser.get(username):null
+ if(recent&&Date.now()-recent.at<180000&&score(recent.row)>=12)return recent.row
+ let match=pick(memTracks.values())
+ if(!match&&chartsCache.val?.length){
+  for(const c of chartsCache.val){match=pick(c.tracks||[]);if(match)break}
+ }
+ if(!match){
+  const q=(stripMeta(title)+' '+stripMeta(artist)).trim()
+  if(q){
+   const found=await searchAll(q,['kw','tx','kg']).catch(()=>[])
+   match=pick(found)
+  }
+ }
+ return match
 }
 
 export default {
@@ -1318,14 +1401,17 @@ export default {
    }catch{return reply(missing)}
   }
   if(action==='getLyrics'||action==='getLyricsBySongId'){
-   const tr=await findTrack(db,currentUser,get('id'))
+   const reqArtist=get('artist').trim(),reqTitle=get('title').trim()
+   const tr=await findTrack(db,currentUser,get('id'))||(action==='getLyrics'?await findTrackByMeta(reqArtist,reqTitle,currentUser):null)
    const lrc=tr&&await fetchLyrics(tr)
    if(action==='getLyricsBySongId')return reply(lrc?parseStructured(lrc,tr.artist,tr.title)||{lyricsList:{structuredLyrics:[]}}:{lyricsList:{structuredLyrics:[]}})
-   return reply(lrc?{lyrics:{artist:tr.artist,title:tr.title,value:lrc}}:{lyrics:{}})
+   return reply(lrc?{lyrics:{artist:reqArtist||tr.artist,title:reqTitle||tr.title,value:normalizeLrc(lrc)}}:{lyrics:{}})
   }
   if(action==='stream'||action==='download'){
    const [tr,cfg]=await Promise.all([findTrack(db,currentUser,get('id')),getActiveScript(db)])
    if(!tr)return reply(missing,{'X-LX-Reason':'not-found'},404)
+   lastPlayedByUser.set(currentUser,{row:tr,at:Date.now()})
+   if(lastPlayedByUser.size>64)lastPlayedByUser.delete(lastPlayedByUser.keys().next().value)
    const resolved=await resolveWithFallback(db,tr,ctx)
    if(!resolved?.url){
     const reason=resolved?.reason||'unavailable'

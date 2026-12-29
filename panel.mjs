@@ -277,13 +277,42 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    return send({ok:true})
   }
   if(data.action==='probeTrack')return send(await lxStream.probe(data.query))
-  if(data.action==='resetCircuit')lxStream.resetHostCircuit()
-  if(data.action==='clearCache')lxStream.clearCache()
-  if(['diagnostics','resetCircuit','clearCache'].includes(data.action))return send({ok:true,...lxStream.diagnostics()})
+  if(data.action==='diagnostics')return send({ok:true,...lxStream.diagnostics()})
   if(data.action==='poolStatus')return send({ok:true,...poolStatus()})
-  if(data.action==='refreshPool')return send(await refreshPool())
   if(data.action==='read')return send({ok:true,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
   if(data.action==='listScripts')return send({ok:true,scripts:metadata(scriptList(current,profile))})
+  if(data.action==='listNeteasePlaylists'){
+   const parsed=parseNeteaseInput(data.input,'uid')
+   if(!parsed||parsed.type!=='uid')return fail('请输入有效的网易云用户 UID 或个人主页链接。')
+   try{
+    const playlists=await fetchNeteaseUserPlaylists(parsed.id,{open})
+    return send({ok:true,playlists,message:playlists.length?'找到 '+playlists.length+' 张公开歌单。':'未找到公开歌单（私密歌单无法免登录读取）。'})
+   }catch{return fail('读取网易云公开歌单失败，请确认 UID 正确且歌单已设为公开。',502)}
+  }
+  if(data.action==='importNeteasePlaylist'){
+   const parsed=parseNeteaseInput(data.input,'playlist')
+   if(!parsed||parsed.type!=='playlist')return fail('请输入有效的网易云歌单链接或歌单 ID。')
+   if(!fallbackSearch)return fail('当前未开启在线搜索，无法匹配歌单曲目。')
+   try{
+    const pl=await fetchNeteasePlaylist(parsed.id,{open,maxTracks:200})
+    if(!pl.tracks.length)return fail('该歌单为空或设为私密，无法导入。')
+    const {matched,unmatched}=await matchNeteaseTracks(pl.tracks,fallbackSearch)
+    if(!matched.length)return fail('未在酷我/QQ/酷狗中匹配到可播曲目，未创建歌单。')
+    for(const item of matched)if(item.coverUrl)lxExtras.primeCover(item.track,item.coverUrl)
+    const target=collectionsFor?.(data.u)||(admin?collections:null)
+    if(!target)return fail('当前账号的歌单库不可用。',503)
+    const stats=target.importLists([{name:pl.name,tracks:matched.map(m=>m.track)}])
+    const skippedMsg=unmatched>0?'，未匹配 '+unmatched+' 首':''
+    const createdMsg=stats.skipped?'（歌单已存在，跳过重复创建）':'（已保存到「我的歌单」，回客户端下拉刷新即可查看）'
+    return send({ok:true,name:pl.name,total:pl.tracks.length,matched:matched.length,unmatched,stats,
+     message:'歌单《'+pl.name+'》共 '+pl.tracks.length+' 首，已匹配 '+matched.length+' 首'+skippedMsg+createdMsg})
+   }catch{return fail('导入网易云歌单失败，请确认链接有效且歌单已设为公开。',502)}
+  }
+  if(!admin)return fail('需要管理员权限',403)
+  if(data.action==='resetCircuit')lxStream.resetHostCircuit()
+  if(data.action==='clearCache')lxStream.clearCache()
+  if(['resetCircuit','clearCache'].includes(data.action))return send({ok:true,...lxStream.diagnostics()})
+  if(data.action==='refreshPool')return send(await refreshPool())
   if(scriptActions.includes(data.action)){
    try{
     let detail
@@ -317,33 +346,6 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    const target=data.track&&typeof data.track==='object'?data.track:collections?.adapterTracks?.()?.[0]||sample(localLibrary)[0]
    const result=await lxStream.test(target)
    return send(result,result.ok?200:400)
-  }
-  if(data.action==='listNeteasePlaylists'){
-   const parsed=parseNeteaseInput(data.input,'uid')
-   if(!parsed||parsed.type!=='uid')return fail('请输入有效的网易云用户 UID 或个人主页链接。')
-   try{
-    const playlists=await fetchNeteaseUserPlaylists(parsed.id,{open})
-    return send({ok:true,playlists,message:playlists.length?'找到 '+playlists.length+' 张公开歌单。':'未找到公开歌单（私密歌单无法免登录读取）。'})
-   }catch{return fail('读取网易云公开歌单失败，请确认 UID 正确且歌单已设为公开。',502)}
-  }
-  if(data.action==='importNeteasePlaylist'){
-   const parsed=parseNeteaseInput(data.input,'playlist')
-   if(!parsed||parsed.type!=='playlist')return fail('请输入有效的网易云歌单链接或歌单 ID。')
-   if(!fallbackSearch)return fail('当前未开启在线搜索，无法匹配歌单曲目。')
-   try{
-    const pl=await fetchNeteasePlaylist(parsed.id,{open,maxTracks:200})
-    if(!pl.tracks.length)return fail('该歌单为空或设为私密，无法导入。')
-    const {matched,unmatched}=await matchNeteaseTracks(pl.tracks,fallbackSearch)
-    if(!matched.length)return fail('未在酷我/QQ/酷狗中匹配到可播曲目，未创建歌单。')
-    for(const item of matched)if(item.coverUrl)lxExtras.primeCover(item.track,item.coverUrl)
-    const target=collectionsFor?.(data.u)||(admin?collections:null)
-    if(!target)return fail('当前账号的歌单库不可用。',503)
-    const stats=target.importLists([{name:pl.name,tracks:matched.map(m=>m.track)}])
-    const skippedMsg=unmatched>0?'，未匹配 '+unmatched+' 首':''
-    const createdMsg=stats.skipped?'（歌单已存在，跳过重复创建）':'（已保存到「我的歌单」，回音流下拉刷新即可查看）'
-    return send({ok:true,name:pl.name,total:pl.tracks.length,matched:matched.length,unmatched,stats,
-     message:'歌单《'+pl.name+'》共 '+pl.tracks.length+' 首，已匹配 '+matched.length+' 首'+skippedMsg+createdMsg})
-   }catch{return fail('导入网易云歌单失败，请确认链接有效且歌单已设为公开。',502)}
   }
   if(data.action==='setLXRedirect'){
    try{
@@ -407,7 +409,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    try{
     const detail=await describeScript(script)
     return send({ok:true,profile:detail,...(data.action==='import'?{script}:{})})
-   }catch{return fail('脚本初始化失败。请检查脚本是否注册 musicUrl 并声明酷我、QQ 音乐或酷狗。')}
+   }catch{return fail('脚本初始化失败。请检查脚本是否注册 musicUrl、在 150ms 内完成 inited 声明（不含联网请求），并至少声明一个支持音质的平台。')}
   }
   const next=config(data.config)
   if(!next||!['save','test'].includes(data.action))return fail('请检查平台、播放模式、音质和脚本大小')
@@ -489,6 +491,45 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    return normalized
   }catch{return []}
  }
+ const lastPlayedByUser=new Map()
+ const recordPlayed=(username,row)=>{
+  if(username&&row?.id){
+   lastPlayedByUser.set(username,{row,at:Date.now()})
+   if(lastPlayedByUser.size>64)lastPlayedByUser.delete(lastPlayedByUser.keys().next().value)
+  }
+ }
+ const lxLyricsByMeta=async(rawArtist,rawTitle,username='')=>{
+  if(!lxStream.enabled)return null
+  const artist=String(rawArtist||'').trim(),title=String(rawTitle||'').trim()
+  if(!title)return null
+  const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[\s()（）【】\[\]·・\-_,.，。!！?？'"“”‘’|｜《》]/gu,'')
+  const strip=s=>String(s||'').replace(/[（(][^()（）]{0,48}[)）]/gu,' ').replace(/[|｜].*$/u,' ').replace(/\s+/gu,' ').trim()
+  const nt=norm(strip(title))||norm(title),na=norm(strip(artist))||norm(artist)
+  const score=r=>{
+   if(!r?.title)return -1
+   const rt=norm(strip(r.title))||norm(r.title),ra=norm(strip(r.artist))||norm(r.artist)
+   const titleHit=rt===nt?2:(rt.startsWith(nt)||nt.startsWith(rt)?1:0)
+   if(!titleHit)return -1
+   const artistHit=!na?1:(ra===na?3:(ra.includes(na)||na.includes(ra)?2:0))
+   const exactBonus=norm(r.title)===norm(title)?1:0
+   return artistHit*10+titleHit*2+exactBonus
+  }
+  const pick=rows=>{
+   let best=null,bestScore=-1
+   for(const r of rows){const s=score(r);if(s>bestScore){bestScore=s;best=r}}
+   return bestScore>=12?best:(bestScore>=10&&!na?best:null)
+  }
+  const recent=username?lastPlayedByUser.get(username):null
+  let match=(recent&&Date.now()-recent.at<180000&&score(recent.row)>=12)?recent.row:null
+  if(!match)match=pick(poolIndex.values())||pick(collections?.adapterTracks?.()||[])
+  if(!match&&fallbackSearch){
+   const q=(strip(title)+' '+strip(artist)).trim()
+   if(q)match=pick(await fallbackSearch(q,['kw','tx','kg']).catch(()=>[]))
+  }
+  if(!match)return null
+  const res=await lxExtras.getLyrics('getLyrics',match)
+  return res?.lyrics?.value?{lyrics:{artist:artist||res.lyrics.artist,title:title||res.lyrics.title,value:res.lyrics.value}}:null
+ }
  return {users,get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:row=>lxStream.enabled?lxExtras.getCover(row):null,
@@ -500,6 +541,8 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   lxFindTrack:id=>lxCharts.findTrack(id),
   lxSearchArtist,
   lxLyrics:(action,row)=>lxStream.enabled?lxExtras.getLyrics(action,row):null,
+  lxLyricsByMeta,
+  recordPlayed,
   serviceTracks:()=>service.tracks().concat(adapter.tracks()),matchService,
   streamService:(request,id)=>adapter.stream(request,id)??service.stream(request,id),adapterRequest:adapter.request,
   stream:(request,id)=>library.stream(request,id)}

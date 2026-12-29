@@ -61,6 +61,14 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
  sql.exec("INSERT INTO user_playlists(id,username,name,created,changed,entries) VALUES('pl-1','guest','demo','','','[]')")
  const list=await handleApi(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'lx',p:'test',action:'listUsers'})}),env)
  assert.deepEqual((await list.json()).users,[{username:'lx',primary:true,playlists:0},{username:'guest',primary:false,playlists:1}])
+ for(const action of ['listUsers','saveScript','addScript','refreshCharts','refreshPool','clearCache','resetCircuit','probe']){
+  const denied=await handleApi(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'guest',p:'guest-secret',action})}),env)
+  assert.equal(denied.status,403,action)
+ }
+ const guestRead=await (await handleApi(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'guest',p:'guest-secret',action:'read'})}),env)).json()
+ assert.equal(guestRead.admin,false)
+ assert.equal(guestRead.config?.script,undefined)
+ assert.deepEqual(guestRead.scripts,[])
  for(const id of ['chart-kw-new','chart-kw-hot']){
   sql.prepare("INSERT INTO charts(id,name,comment,source,updated,tracks,refreshedAt) VALUES(?,?,'','kw','',?,'')").run(id,id,JSON.stringify([{id:'lx-demo',source:'kw',sourceId:'1',title:'Demo',artist:'A'}]))
  }

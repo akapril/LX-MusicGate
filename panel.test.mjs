@@ -215,6 +215,7 @@ test('admin manages live accounts and persists private display preferences',asyn
  assert.equal((await send('read',{u:username,p:pass})).status,401)
  assert.equal((await send('read',{u:'lx',p:newPassword})).status,401)
  await manage('listUsers',{u:username,p:newPassword},403)
+ for(const action of ['refreshPool','clearCache','resetCircuit','save','addScript'])await manage(action,{u:username,p:newPassword},403)
  assert.deepEqual((await manage('listUsers')).users.find(u=>u.username===username),{username,primary:false,playlists:0})
  await manage('resetUserPassword',{username,newPassword:next})
  assert.equal(panel.users[username],next)

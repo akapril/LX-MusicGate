@@ -1,8 +1,8 @@
 export const scriptControls=(preview=false)=>`
- <p class="note">按顺序尝试已启用的脚本。下方编辑器显示首个启用脚本，保存会更新它。列表操作立即生效。</p>
+ <p class="note">按顺序尝试已启用脚本，编辑器对应首个启用脚本。</p>
  <div id="scriptList" aria-live="polite"></div>
  <div class="tools">
-  <button type="button" id="appendScript">将编辑器内容新增为脚本</button>
+  <button type="button" id="appendScript">存为新脚本</button>
   ${preview?'':`<input type="url" id="scriptAddress" aria-label="新增脚本直链" placeholder="公开 HTTP(S) 直链 · 256 KiB">`}
   <button type="button" id="appendUrl">从 URL 新增</button>
  </div>`

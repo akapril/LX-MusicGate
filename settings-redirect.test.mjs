@@ -4,7 +4,7 @@ import {settingsPage} from './settings-page.js'
 
 test('the public recording switch identifies the independent 302 test track',()=>{
  const html=settingsPage('test')
- const area=html.slice(html.indexOf('<legend>播放来源'),html.indexOf('<section id="custom"'))
+ const area=html.slice(html.indexOf('<legend>播放来源'),html.indexOf('<section id="lxRedirectPanel"'))
  assert.match(area,/公版录音 302 直连/)
  assert.match(area,/type="checkbox" role="switch" id="publicRedirect"/)
  assert.match(area,/友谊地久天长.*302 直连/)
