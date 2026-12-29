@@ -1,4 +1,3 @@
-import {resolve as resolvePath} from 'node:path'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
@@ -30,11 +29,17 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
   batch:statements=>Promise.all(statements.map(s=>s.run()))
  }
  // Load the Worker with the same precompiled WASM binding as workerd.
- const bundle=await build({stdin:{contents:readFileSync('src/cloud/cloud-music-worker.js','utf8')+'\nexport {resolveWithFallback,handleApi,cloudSettingsHtml,describeWasmLX,searchProvider}',resolveDir:resolvePath('src/cloud')},
+ const entry=`
+  export {default} from './cloud-music-worker.js'
+  export {resolveWithFallback} from './src/cloud/playback.js'
+  export {describeWasmLX} from './src/cloud/cloud-lx-wasm.js'
+  export {searchProvider} from './src/cloud/search.js'
+ `
+ const bundle=await build({stdin:{contents:entry,resolveDir:process.cwd()},
   define:{'import.meta.url':JSON.stringify(import.meta.url)},platform:'node',target:'node22',format:'esm',bundle:true,write:false,plugins:[{name:'wasm',setup(builder){
    builder.onLoad({filter:/\.wasm$/},({path})=>({contents:'export default new WebAssembly.Module(Buffer.from("'+readFileSync(path).toString('base64')+'","base64"))'}))
   }}]})
- const {default:worker,resolveWithFallback,handleApi,cloudSettingsHtml,describeWasmLX,searchProvider}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+ const {default:worker,resolveWithFallback,describeWasmLX,searchProvider}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
  const profile=await describeWasmLX(`lx.on('request',()=>{});const a={actions:['musicUrl'],qualitys:['flac','invalid']};
  lx.send('inited',{sources:{wy:a,mg:a,custom_src:a,['__proto__']:a,constructor:a,prototype:a}})`)
  assert.deepEqual(profile.sources,{wy:['flac'],mg:['flac'],custom_src:['flac']})
@@ -45,10 +50,10 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
   assert.deepEqual((await searchProvider('wy','测试'))[0].refs,{wyId:'45'})
   assert.deepEqual((await searchProvider('mg','测试'))[0].refs,{copyrightId:'M1',contentId:'C2'})
  }finally{globalThis.fetch=originalFetch}
- const html=cloudSettingsHtml()
+ const html=await (await worker.fetch(new Request('https://example.org/settings'),{})).text()
  assert.match(html,/id="scriptList"/)
  new Function(html.match(/<script>([^]*?)<\/script>/)[1])
- const api=async(action,fields={})=>(await handleApi(new Request('https://example.org/api/sources',{method:'POST',
+ const api=async(action,fields={})=>(await worker.fetch(new Request('https://example.org/api/sources',{method:'POST',
   body:JSON.stringify({u:'lx',p:'test',action,...fields})}),{DB,MUSIC_PASS:'test'})).json()
  const script=url=>'lx.on("request",async()=>'+JSON.stringify(url)+');lx.send("inited",{status:true,sources:{kw:{actions:["musicUrl"],qualitys:["128k"]}}})'
  const old=script('https://example.org/a.ogg')
@@ -60,13 +65,13 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
  assert.deepEqual((await api('read')).display,display)
  const env={DB,MUSIC_PASS:'test',USERS_JSON:JSON.stringify({lx:'ignored',guest:'guest-secret'})}
  sql.exec("INSERT INTO user_playlists(id,username,name,created,changed,entries) VALUES('pl-1','guest','demo','','','[]')")
- const list=await handleApi(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'lx',p:'test',action:'listUsers'})}),env)
+ const list=await worker.fetch(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'lx',p:'test',action:'listUsers'})}),env)
  assert.deepEqual((await list.json()).users,[{username:'lx',primary:true,playlists:0},{username:'guest',primary:false,playlists:1}])
  for(const action of ['listUsers','saveScript','addScript','refreshCharts','refreshPool','clearCache','resetCircuit','probe']){
-  const denied=await handleApi(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'guest',p:'guest-secret',action})}),env)
+  const denied=await worker.fetch(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'guest',p:'guest-secret',action})}),env)
   assert.equal(denied.status,403,action)
  }
- const guestRead=await (await handleApi(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'guest',p:'guest-secret',action:'read'})}),env)).json()
+ const guestRead=await (await worker.fetch(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'guest',p:'guest-secret',action:'read'})}),env)).json()
  assert.equal(guestRead.admin,false)
  assert.equal(guestRead.config?.script,undefined)
  assert.deepEqual(guestRead.scripts,[])
@@ -118,10 +123,15 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
  assert.equal(diag.logs[0].mode,'lx-mem')
  assert.doesNotMatch(JSON.stringify(diag),/https:|hidden-value|[?]/)
  assert.equal(diag.cache.memUrlCache,1)
+ assert.equal(diag.cache.memTracks,1)
+ assert.equal(diag.cache.chartsCache,true)
  assert.equal(diag.circuit[0].host,'cdn.example.org')
  assert.ok(diag.circuit[0].remainingMs>0)
  const cleared=await api('clearCache')
  assert.equal(cleared.cache.memUrlCache,0)
+ assert.equal(cleared.cache.memTracks,0)
+ assert.equal(cleared.cache.chartsCache,false)
+ assert.equal((await rest('getSong','lx-demo')).song.title,'Demo')
  assert.equal(cleared.circuit.length,1)
  const keys=()=>sql.prepare('SELECT key FROM track_cache').all().map(r=>r.key)
  assert.deepEqual(keys(),['__circuit__:cdn.example.org'])

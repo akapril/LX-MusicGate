@@ -1,31 +1,23 @@
 // Pure Cloudflare Workers Subsonic server backed by D1 + QuickJS WASM.
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
 import {Buffer} from 'node:buffer'
-import {createHash,timingSafeEqual} from 'node:crypto'
-import {stripParens,matchesFallbackTrack} from '../shared/track-match.js'
+import {stripParens} from '../shared/track-match.js'
 import {toDirectHttpsUrl} from '../shared/playback-url.js'
 import {normalizeLrc} from '../shared/lyrics.js'
 import {catalog,publicSong} from '../shared/catalog.js'
 import {poolActions} from '../providers/discovery-pool.js'
-import {displaySettings,validDisplay} from '../settings/display-settings.js'
-import {probeTrack,failure} from '../shared/diagnostics.js'
-import {scriptList,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from '../lx/lx-scripts.js'
-import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
 import {searchPrefix} from '../providers/search-routing.js'
 import {cloudSettingsHtml} from './settings-html.js'
 import {clean,formatSong} from './track.js'
-import {searchProvider,searchAll,clearSearchCache} from './search.js'
-import {fetchCoverUrl,clearCoverCache,fetchLyrics,parseStructured} from './extras.js'
-import {preferences,poolStatus,loadPool,refreshPool,refreshChartsInD1,loadCharts,cachedCharts,hasFreshCharts,clearChartCache} from './discovery.js'
-import {history,getActiveScript,ensureCircuitHydrated,resolveWithFallback,checkAudio,clearPlaybackCache,playbackCacheStats,hasRecentFailure,evictTrackUrl} from './playback.js'
+import {isSafePublicHttpUrl} from './cloud-lx-wasm.js'
+import {privateHeaders,md5Hex,safeEq,parseUsers} from './auth.js'
+import {handleApi} from './settings-api.js'
+import {findTrack,findTrackByMeta,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
+import {searchAll} from './search.js'
+import {fetchCoverUrl,fetchLyrics,parseStructured} from './extras.js'
+import {preferences,loadPool,refreshPool,refreshChartsInD1,loadCharts,cachedCharts} from './discovery.js'
+import {history,getActiveScript,resolveWithFallback,hasRecentFailure,evictTrackUrl} from './playback.js'
 
-const privateHeaders={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}
-const md5Hex=value=>createHash('md5').update(value).digest('hex')
-const safeEq=(a,b)=>{
- const ha=createHash('sha256').update(String(a)).digest()
- const hb=createHash('sha256').update(String(b)).digest()
- return timingSafeEqual(ha,hb)
-}
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 
 function toXml(k,v){
@@ -44,50 +36,6 @@ function toXml(k,v){
  return '<'+k+a+'>'+b+'</'+k+'>'
 }
 
-function parseUsers(env){
- const users=Object.create(null)
- if(env?.MUSIC_PASS)users.lx=String(env.MUSIC_PASS)
- if(typeof env?.USERS_JSON==='string'&&env.USERS_JSON.trim()){
-  try{
-   const extra=JSON.parse(env.USERS_JSON)
-   if(extra&&typeof extra==='object'){
-    for(const [k,v] of Object.entries(extra)){
-     if(/^[a-zA-Z0-9_-]{1,32}$/.test(k)&&k!=='lx'&&typeof v==='string'&&v.length>=4)users[k]=v
-    }
-   }
-  }catch{}
- }
- return users
-}
-
-const memTracks=new Map()
-async function rememberTracks(rows,db){
- const valid=[]
- for(const r of rows){
-  if(!r?.id)continue
-  memTracks.delete(r.id)
-  memTracks.set(r.id,r)
-  if(memTracks.size>1000)memTracks.delete(memTracks.keys().next().value)
-  valid.push(r)
- }
- if(db&&valid.length){
-  const nowMs=Date.now()
-  const stmt=db.prepare(`INSERT INTO meta_tracks(id,source,sourceId,title,artist,album,duration,refs,coverUrl,updatedAt) VALUES(?,?,?,?,?,?,?,?,?,?)
-   ON CONFLICT(id) DO UPDATE SET refs=json_patch(meta_tracks.refs,excluded.refs),coverUrl=coalesce(excluded.coverUrl,meta_tracks.coverUrl),
-   title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration,
-   updatedAt=excluded.updatedAt`)
-  try{
-   await db.batch(valid.slice(0,40).map(r=>{
-    const storeRefs=r.alts?.length?{...(r.refs||{}),_alts:r.alts}:(r.refs||{})
-    return stmt.bind(
-     String(r.id),String(r.source||''),String(r.sourceId||''),String(r.title||''),String(r.artist||''),
-     String(r.album||''),Number(r.duration)||0,JSON.stringify(storeRefs),r.coverUrl||null,nowMs
-    )
-   }))
-  }catch{}
- }
-}
-
 function isFlacUrl(url){
  try{return new URL(url).pathname.toLowerCase().endsWith('.flac')}catch{return false}
 }
@@ -97,156 +45,6 @@ const reasonText={
  ogg:'上游仅返回 Ogg 格式，云端直连暂不支持（可用 Mac 本机转码播放）',
  expired:'上游签名链接已过期，可换其他版本或平台',
  unavailable:'上游无可用播放地址，可换其他版本或平台'
-}
-
-async function importCloudScript(value){
- if(!isSafePublicHttpUrl(value))throw Error('无效地址')
- const response=await fetch(importAddress(value),{redirect:'manual',signal:AbortSignal.timeout(10000)})
- try{return await readSource(response.body,response.status,response.headers.get('content-length'))}
- finally{if(response.body&&!response.body.locked)await response.body.cancel().catch(()=>{})}
-}
-
-async function handleApi(req,env){
- if(req.method!=='POST')return Response.json({ok:false,message:'Method not allowed'},{status:405})
- const users=parseUsers(env)
- let data
- try{data=await req.json()}catch{return Response.json({ok:false,message:'Invalid JSON'},{status:400})}
- const u=String(data?.u||''),p=String(data?.p||'')
- if(!users[u]||!safeEq(p,users[u]))return Response.json({ok:false,message:'账号或密码错误'},{status:401})
- const db=env.DB
- const admin=u==='lx'
- if(data.action==='listUsers'){
-  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
-  const {results}=await db.prepare('SELECT username,COUNT(*) AS n FROM user_playlists GROUP BY username').all()
-  const counts=new Map(results.map(r=>[r.username,r.n]))
-  return Response.json({ok:true,users:Object.keys(users).map(username=>({username,primary:username==='lx',playlists:counts.get(username)||0}))},{headers:privateHeaders})
- }
- if(data.action==='setDisplaySettings'){
-  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
-  if(!validDisplay(data.display))return Response.json({ok:false,message:'显示设置无效'},{status:400})
-  const display=displaySettings(data.display)
-  await db.prepare("INSERT OR REPLACE INTO lx_scripts(id,script,updatedAt) VALUES('preferences',?,?)")
-   .bind(JSON.stringify(display),new Date().toISOString()).run()
-  return Response.json({ok:true,display})
- }
- if(data.action==='probeTrack')return Response.json(await probeTrack(data.query,searchAll,row=>checkAudio(db,row),history),{headers:privateHeaders})
- if(['diagnostics','resetCircuit','clearCache'].includes(data.action)){
-  if(!admin&&data.action!=='diagnostics')return Response.json({ok:false,message:'需要管理员权限'},{status:403})
-  if(data.action==='resetCircuit'){
-   await db.prepare("DELETE FROM track_cache WHERE key GLOB '__circuit__:*'").run()
-   resetHostCircuit()
-  }else await ensureCircuitHydrated(db)
-  if(data.action==='clearCache'){
-   await db.prepare("DELETE FROM track_cache WHERE key NOT GLOB '__circuit__:*'").run()
-   clearPlaybackCache()
-   memTracks.clear()
-   clearSearchCache()
-   clearCoverCache()
-   clearChartCache()
-  }
-  const cache={...playbackCacheStats(),memTracks:memTracks.size,chartsCache:hasFreshCharts()}
-  return Response.json({ok:true,circuit:getHostCircuit(),logs:history.read(),cache},{headers:privateHeaders})
- }
- if(data.action==='poolStatus')return Response.json({ok:true,...await poolStatus(db)})
- if(data.action==='refreshPool'){
-  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
-  return Response.json(await refreshPool(db))
- }
- if(data.action==='read'){
-  const cfg=await getActiveScript(db,true)
-  const display=await preferences(env)
-  const {results}=await db.prepare('SELECT id FROM charts').all()
-  return Response.json({ok:true,pool:await poolStatus(db),user:u,admin,display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:admin?metadata(scriptList(cfg)):[],config:cfg?(admin?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode}):null})
- }
- if(data.action==='listScripts')return Response.json({ok:true,scripts:metadata(scriptList(await getActiveScript(db,true)))})
- if(scriptActions.includes(data.action)){
-  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
-  try{
-   let detail
-   if(['addScript','saveScript'].includes(data.action)){
-    if(data.url)data.script=await importCloudScript(data.url)
-    detail=await describeWasmLX(checkSource(data.script))
-   }
-   const cfg=await getActiveScript(db,true)
-   const scripts=updateScripts(scriptList(cfg),data,detail)
-   const primary=scripts.find(s=>s.enabled)
-   const quality=['auto','128k','320k','flac','flac24bit'].includes(data.quality)?data.quality:cfg?.quality||'auto'
-   const streamMode=['proxy','redirect'].includes(data.streamMode)?data.streamMode:cfg?.streamMode||'redirect'
-   const updatedAt=new Date().toISOString()
-   const put=(id,script,name='',version='',profile=null)=>db.prepare(
-    "INSERT OR REPLACE INTO lx_scripts(id,name,version,mode,quality,streamMode,script,profile,updatedAt) VALUES(?,?,?,'lx',?,?,?,?,?)")
-    .bind(id,name,version,quality,streamMode,script,JSON.stringify(profile),updatedAt)
-   await db.batch([
-    put('active',primary?.script||'',primary?.name,primary?.version,primary?.profile),
-    put('scripts',JSON.stringify(scripts)),
-    db.prepare("DELETE FROM track_cache WHERE key NOT GLOB '__circuit__:*'")
-   ])
-   clearPlaybackCache()
-   return Response.json({ok:true,scripts:metadata(scripts),script:primary?.script||'',profile:primary?.profile||null,message:'脚本列表已保存到 D1。'})
-  }catch{
-   return Response.json({ok:false,message:'保存失败，请检查脚本、公开直链或列表状态。'},{status:400})
-  }
- }
- if(data.action==='refreshCharts'){
-  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
-  const n=await refreshChartsInD1(env)
-  clearChartCache()
-  return Response.json({ok:true,count:n,message:'已刷新 '+n+' 张榜单写入 D1。'})
- }
- if(data.action==='probe'){
-  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
-  const t0=Date.now()
-  const [kw,tx,kg]=await Promise.all(['kw','tx','kg'].map(s=>searchProvider(s,'恋人')))
-  const searchMs=Date.now()-t0
-  let wasmInit='no-script',firstResolve=null,secondResolve=null
-  const cfg=await getActiveScript(db)
-  if(cfg?.script){
-   const t1=Date.now()
-   try{
-    const prof=await describeWasmLX(cfg.script)
-    wasmInit={ok:true,ms:Date.now()-t1,sources:prof.sources}
-   }catch(e){wasmInit={ok:false,ms:Date.now()-t1,error:failure(e)}}
-   const testSong=async row=>{
-    if(!row)return null
-    const trace=[],start=Date.now()
-    const onTrace=({host,status,ms})=>trace.push({host,status,ms})
-    const url=await resolveWasmLX(cfg.script,row,{quality:'128k',maxRequests:20,timeoutMs:2500,onTrace}).catch(()=>null)
-    const {ok,ms,host}=history.record(row,start,{url,mode:'probe',reason:url?'':'unavailable'})
-    return {ok,ms,host,trace}
-   }
-   firstResolve=await testSong(kw[0])
-   secondResolve=await testSong(kw[1])
-  }
-  return Response.json({ok:true,searchMs,searchCounts:{kw:kw.length,tx:tx.length,kg:kg.length},wasmInit,firstResolve,secondResolve})
- }
- if(data.action==='importNetease'){
-  const m=/(?:playlist\?(?:[^#\s]*&)?id=|\/playlist\/)(\d+)|^(\d+)$/i.exec(String(data.input||'').trim())
-  const pid=m?.[1]||m?.[2]
-  if(!pid)return Response.json({ok:false,message:'请输入有效网易云歌单链接或 ID'},{status:400})
-  const r=await fetch('https://music.163.com/api/v6/playlist/detail?id='+pid+'&n=100',{headers:{'User-Agent':'Mozilla/5.0',Referer:'https://music.163.com/'},signal:AbortSignal.timeout(6000)})
-  const d=await r.json()
-  const pl=d?.playlist
-  if(!pl?.tracks?.length)return Response.json({ok:false,message:'歌单为空或设为私密'},{status:400})
-  const ids=[],nowIso=new Date().toISOString()
-  for(const raw of pl.tracks.slice(0,50)){
-   const title=String(raw?.name||'').trim(),artist=(raw?.ar||[]).map(x=>x?.name).filter(Boolean).join('、')
-   const dt=Math.round((Number(raw?.dt)||0)/1000)
-   if(!title||!artist)continue
-   const rows=await searchAll(stripParens(title)+' '+stripParens(artist),['kw','tx','kg'])
-   const hit=rows.find(c=>matchesFallbackTrack({source:'wy',title,artist,duration:dt},c))
-   if(!hit)continue
-   const cUrl=typeof raw?.al?.picUrl==='string'?raw.al.picUrl.replace(/^http:\/\//i,'https://'):hit.coverUrl
-   await db.prepare(`INSERT OR REPLACE INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(u,hit.id,hit.source,hit.sourceId,hit.title,hit.artist,hit.album,hit.duration,JSON.stringify(hit.refs||{}),cUrl,nowIso).run()
-   ids.push(hit.id)
-  }
-  if(!ids.length)return Response.json({ok:false,message:'未匹配到可播曲目'},{status:400})
-  const plId='pl-'+crypto.randomUUID()
-  await db.prepare('INSERT INTO user_playlists(id,username,name,comment,shared,created,changed,entries) VALUES(?,?,?,?,0,?,?,?)')
-   .bind(plId,u,String(pl.name).slice(0,120),'网易云公开歌单导入',nowIso,nowIso,JSON.stringify(ids)).run()
-  return Response.json({ok:true,message:'已导入《'+pl.name+'》：匹配 '+ids.length+'/'+Math.min(50,pl.tracks.length)+' 首。'})
- }
- return Response.json({ok:false,message:'Unknown action'},{status:400})
 }
 
 const lastListByUser=new Map()
@@ -276,78 +74,6 @@ function prewarmNextTracks(db,username,trackId,ctx){
    break
   }
  }
-}
-
-async function findTrack(db,username,id){
- if(!id)return null
- if(memTracks.has(id))return memTracks.get(id)
- for(const c of cachedCharts()){
-  const t=c.tracks.find(x=>x.id===id)
-  if(t){memTracks.set(id,t);return t}
- }
- const saved=await db.prepare('SELECT * FROM user_tracks WHERE username=? AND id=?').bind(username,id).first()
- if(saved){
-  const row={...saved,refs:JSON.parse(saved.refs||'{}')}
-  memTracks.set(id,row)
-  return row
- }
- const meta=await db.prepare('SELECT * FROM meta_tracks WHERE id=?').bind(id).first().catch(()=>null)
- if(meta){
-  const parsed=JSON.parse(meta.refs||'{}')
-  const {_alts,_pool,_priorPool,...refs}=parsed
-  const row={...meta,refs,...(Array.isArray(_alts)&&_alts.length?{alts:_alts}:{})}
-  memTracks.set(id,row)
-  return row
- }
- const charts=await loadCharts(db)
- for(const c of charts){
-  const t=c.tracks.find(x=>x.id===id)
-  if(t){memTracks.set(id,t);return t}
- }
- return null
-}
-
-async function saveTrackIfNeeded(db,username,row){
- if(!row?.id)return
- await db.prepare(`INSERT OR IGNORE INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
-  .bind(username,row.id,row.source,row.sourceId,row.title,row.artist,row.album||'',row.duration||0,JSON.stringify(row.refs||{}),row.coverUrl||null,new Date().toISOString()).run()
-}
-
-const lastPlayedByUser=new Map()
-async function findTrackByMeta(rawArtist,rawTitle,username=''){
- const artist=String(rawArtist||'').trim(),title=String(rawTitle||'').trim()
- if(!title)return null
- const normMeta=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[\s()（）【】\[\]·・\-_,.，。!！?？'"“”‘’|｜《》]/gu,'')
- const stripMeta=s=>String(s||'').replace(/[（(][^()（）]{0,48}[)）]/gu,' ').replace(/[|｜].*$/u,' ').replace(/\s+/gu,' ').trim()
- const nt=normMeta(stripMeta(title))||normMeta(title),na=normMeta(stripMeta(artist))||normMeta(artist)
- const score=r=>{
-  if(!r?.title)return -1
-  const rt=normMeta(stripMeta(r.title))||normMeta(r.title),ra=normMeta(stripMeta(r.artist))||normMeta(r.artist)
-  const titleHit=rt===nt?2:(rt.startsWith(nt)||nt.startsWith(rt)?1:0)
-  if(!titleHit)return -1
-  const artistHit=!na?1:(ra===na?3:(ra.includes(na)||na.includes(ra)?2:0))
-   const exactBonus=normMeta(r.title)===normMeta(title)?1:0
-   return artistHit*10+titleHit*2+exactBonus
- }
- const pick=rows=>{
-  let best=null,bestScore=-1
-  for(const r of rows){const s=score(r);if(s>bestScore){bestScore=s;best=r}}
-  return bestScore>=12?best:(bestScore>=10&&!na?best:null)
- }
- const recent=username?lastPlayedByUser.get(username):null
- if(recent&&Date.now()-recent.at<180000&&score(recent.row)>=12)return recent.row
- let match=pick(memTracks.values())
- if(!match){
-  for(const c of cachedCharts()){match=pick(c.tracks||[]);if(match)break}
- }
- if(!match){
-  const q=(stripMeta(title)+' '+stripMeta(artist)).trim()
-  if(q){
-   const found=await searchAll(q,['kw','tx','kg']).catch(()=>[])
-   match=pick(found)
-  }
- }
- return match
 }
 
 export default {
@@ -647,8 +373,7 @@ export default {
   if(action==='stream'||action==='download'){
    const [tr,cfg]=await Promise.all([findTrack(db,currentUser,get('id')),getActiveScript(db)])
    if(!tr)return reply(missing,{'X-LX-Reason':'not-found'},404)
-   lastPlayedByUser.set(currentUser,{row:tr,at:Date.now()})
-   if(lastPlayedByUser.size>64)lastPlayedByUser.delete(lastPlayedByUser.keys().next().value)
+   rememberPlayback(currentUser,tr)
    const resolved=await resolveWithFallback(db,tr,ctx)
    if(!resolved?.url){
     const reason=resolved?.reason||'unavailable'
