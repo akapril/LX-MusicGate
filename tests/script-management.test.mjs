@@ -12,7 +12,7 @@ import {createSourceHealth} from '../src/shared/source-health.js'
 const script=(version='1.0',name='Test')=>'/*\n @name '+name+'\n @version '+version+'\n */\n'+
  'lx.on("request",({info})=>info.type==="320k"?"https://example.org/demo.mp3?token=private":"");'+
  'lx.send("inited",{status:true,sources:{kw:{actions:["musicUrl"],qualitys:["128k","320k"]}}})'
-const url='https://example.org/source.js?token=private'
+const url='https://example.org/source.js?token=source-secret'
 
 async function fixture(t,cloud){
  const dir=mkdtempSync(join(tmpdir(),'lx-script-management-'))
@@ -80,6 +80,114 @@ test('per-script stats use the latest 100 resolution attempts, protect request d
 
 for(const cloud of [false,true]){
  const side=cloud?'Cloud':'Node'
+ test(side+' guarded updates require previewed bytes, survive restart and roll back exactly one version',async t=>{
+  const {send,source,restart}=await fixture(t,cloud)
+  const initial=await send('addScript',{url})
+  const [{id,updatedAt}]=initial.scripts
+  const list=async()=>(await send('listScripts')).scripts[0]
+  assert.equal(initial.scripts[0].linked,true)
+  assert.equal(initial.scripts[0].autoUpdate,false)
+  assert.doesNotMatch(JSON.stringify(initial),/source\.js|source-secret/)
+  for(const action of ['checkScriptUpdate','applyScriptUpdate','rollbackScript','setScriptAutoUpdate']){
+   assert.equal((await send(action,{id,updatedAt},'guest')).status,403)
+  }
+  await restart()
+  const check=()=>send('checkScriptUpdate',{id,updatedAt})
+  assert.equal((await check()).changed,false)
+  source.current=script('2.0')
+  const preview=await check()
+  assert.equal(preview.version,'2.0')
+  assert.equal(preview.changed,true)
+  assert.doesNotMatch(JSON.stringify(preview),/lx\.send|https:|private/)
+  assert.equal((await list()).version,'1.0')
+  const apply=()=>send('applyScriptUpdate',{id,updatedAt,digest:preview.digest})
+  source.current=script('3.0')
+  assert.equal((await apply()).ok,false)
+  assert.equal((await list()).version,'1.0')
+  source.current=script('2.0')
+  assert.equal((await apply()).ok,true)
+  assert.equal((await apply()).ok,false)
+  await restart()
+  const fresh=await list()
+  assert.equal(fresh.version,'2.0')
+  assert.equal(fresh.previousVersion,'1.0')
+  assert.equal((await send('rollbackScript',{id,updatedAt})).ok,false)
+  assert.equal((await send('rollbackScript',{id,updatedAt:fresh.updatedAt})).ok,true)
+  const restored=await list()
+  assert.equal(restored.version,'1.0')
+  assert.equal(restored.autoUpdate,false)
+  assert.equal(restored.previousVersion,'2.0')
+  assert.doesNotMatch(JSON.stringify(restored),/lx\.send|https:|private/)
+ })
+
+ test(side+' scheduled HTTPS updates are opt-in, throttled and guarded against broken or regressing releases',async t=>{
+  const {send,source,refresh,restart}=await fixture(t,cloud)
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  const {scripts}=await send('addScript',{url})
+  const [{id,updatedAt}]=scripts
+  const list=async()=>(await send('listScripts')).scripts[0]
+  await refresh()
+  assert.equal(source.requests,1)
+  assert.equal((await send('setScriptAutoUpdate',{id,updatedAt,enabled:true})).ok,true)
+  source.current=script('2.0')
+  await refresh()
+  assert.equal((await list()).version,'2.0')
+  await restart()
+  await refresh()
+  assert.equal(source.requests,2)
+  for(const invalid of ['not a script',script('1.0'),script('3.0','Other'),script('3.0').replace(',"320k"','')]){
+   now+=86400001
+   source.current=invalid
+   await refresh()
+   assert.equal((await list()).version,'2.0')
+   assert.equal((await list()).updateStatus,'failed')
+   const calls=source.requests
+   await refresh()
+   assert.equal(source.requests,calls)
+  }
+  now+=86400001
+  source.current=script('3.0')
+  await refresh()
+  assert.equal((await list()).version,'3.0')
+  const fresh=await list()
+  await send('rollbackScript',{id,updatedAt:fresh.updatedAt})
+  now+=86400001
+  await refresh()
+  assert.equal((await list()).version,'2.0')
+  assert.equal((await list()).autoUpdate,false)
+ })
+
+ test(side+' late scheduled checks cannot revive a deleted source or replace manual edits',async t=>{
+  const {send,source,refresh}=await fixture(t,cloud)
+  const {scripts}=await send('addScript',{url})
+  const [{id,updatedAt}]=scripts
+  assert.equal((await send('setScriptAutoUpdate',{id,updatedAt,enabled:true})).ok,true)
+  const started=Promise.withResolvers(),waiting=Promise.withResolvers()
+  source.fetch=()=>{started.resolve();return waiting.promise}
+  const late=refresh()
+  await started.promise
+  assert.equal((await send('deleteScript',{id})).ok,true)
+  waiting.resolve(script('2.0'))
+  await late
+  assert.deepEqual((await send('listScripts')).scripts,[])
+ })
+
+ test(side+' user-edited scripts are not silently overwritten by future scheduled updates',async t=>{
+  const {send,source,refresh}=await fixture(t,cloud)
+  const {scripts}=await send('addScript',{url})
+  const [{id,updatedAt}]=scripts
+  assert.equal((await send('setScriptAutoUpdate',{id,updatedAt,enabled:true})).ok,true)
+  await send('saveScript',{id,script:script('manual')})
+  source.current=script('3.0')
+  await refresh()
+  const saved=(await send('listScripts')).scripts[0]
+  assert.equal(saved.version,'manual')
+  assert.equal(saved.previousVersion,'1.0')
+  assert.equal(saved.autoUpdate,false)
+  assert.equal(source.requests,1)
+ })
+
  test(side+' targeted checks resolve only declared platform/quality without exposing or caching a URL',async t=>{
   const {send}=await fixture(t,cloud)
   const {scripts}=await send('addScript',{script:script()})

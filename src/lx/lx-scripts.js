@@ -15,21 +15,34 @@ export const metadata=(list,stats)=>list.map(item=>{
  const {id,name,version,enabled,priority,updatedAt,profile}=item
  const sources=Object.keys(profile?.sources||{}).filter(validPlatform).slice(0,16)
  const qualities=Object.fromEntries(sources.map(key=>[key,profile.sources[key]]))
- return {id,name,version,enabled,priority,updatedAt,sources,qualities,stats:stats?.(item)||null}
+ return {id,name,version,enabled,priority,updatedAt,sources,qualities,stats:stats?.(item)||null,
+  linked:!!item.origin,canAuto:item.origin?.startsWith('https://')||false,autoUpdate:!!item.autoUpdate,
+  previousVersion:item.previous?(item.previous.version||'未标注版本'):null,
+  checkedAt:item.checkedAt||null,updateStatus:item.updateStatus||null}
 })
 
-export const scriptActions=['addScript','saveScript','toggleScript','moveScript','deleteScript']
+export const scriptActions=['addScript','saveScript','toggleScript','moveScript','deleteScript',
+ 'checkScriptUpdate','applyScriptUpdate','setScriptAutoUpdate','rollbackScript']
+
+export const revision=old=>new Date(Math.max(Date.now(),(Date.parse(old)||0)+1)).toISOString()
+
+// Keep one previous body, never a recursive chain of older downloads.
+export function replaceScript(old,script,profile,origin){
+ if(old?.script===script&&old.profile&&!origin)return old
+ const previous=old&&{script:old.script,version:old.version,origin:old.origin}
+ return {id:old?.id||crypto.randomUUID(),name:profile.name||'',version:profile.version||'',
+  script,profile,enabled:old?.enabled??true,updatedAt:revision(old?.updatedAt),
+  priority:old?.priority,origin,previous}
+}
 
 export function updateScripts(list,data,profile){
  const next=[...list]
  const i=data.id==null?next.findIndex(s=>s.enabled!==false):next.findIndex(s=>s.id===data.id)
  if(i<0&&data.id!=null)throw Error('找不到脚本')
- const updatedAt=new Date().toISOString()
  if(data.action==='saveScript'||data.action==='addScript'){
   const index=data.action==='addScript'?-1:i
   const old=next[index]
-  const item={id:old?.id||crypto.randomUUID(),name:profile.name||'',version:profile.version||'',
-   script:data.script,profile,enabled:old?.enabled??true,updatedAt}
+  const item=replaceScript(old,data.script,profile,data.url?importAddress(data.url):undefined)
   if(old)next[index]=item
   else next.push(item)
  }else{
@@ -37,14 +50,14 @@ export function updateScripts(list,data,profile){
   if(data.action==='deleteScript')next.splice(i,1)
   else if(data.action==='toggleScript'){
    if(typeof data.enabled!=='boolean')throw Error('无效的启用状态')
-   next[i]={...next[i],enabled:data.enabled,updatedAt}
+   next[i]={...next[i],enabled:data.enabled,updatedAt:revision(next[i].updatedAt)}
   }else if(data.action==='moveScript'){
    const to=data.position??i+(data.direction==='up'?-1:data.direction==='down'?1:0)
    if(!Number.isInteger(to)||to===i||!next[to])throw Error('无法移动脚本')
    next.splice(to,0,...next.splice(i,1))
   }else throw Error('无效操作')
  }
- return next.map((s,priority)=>({...s,priority,updatedAt:s.priority===priority?s.updatedAt:updatedAt}))
+ return next.map((s,priority)=>({...s,priority,updatedAt:s.priority===priority?s.updatedAt:revision(s.updatedAt)}))
 }
 
 export function checkSource(script){

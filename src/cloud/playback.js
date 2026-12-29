@@ -65,7 +65,10 @@ async function readScript(db){
  const row=results.find(r=>r.id==='active')
  const saved=results.find(r=>r.id==='scripts')
  const parsed=row?{...row,profile:row.profile?JSON.parse(row.profile):null}:null
- if(parsed&&saved)parsed.scripts=scriptList({scripts:JSON.parse(saved.script)})
+ if(parsed&&saved){
+  parsed.scripts=scriptList({scripts:JSON.parse(saved.script)})
+  parsed.scriptsRevision=saved.updatedAt
+ }
  return parsed
 }
 

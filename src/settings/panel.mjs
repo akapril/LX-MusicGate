@@ -12,7 +12,8 @@ import {randomBytes} from 'node:crypto'
 import {recording,knownResults} from '../lx/lx-recordings.mjs'
 import {aggregateRedirect} from '../lx/lx-redirect.mjs'
 import {createLXAdapter} from '../lx/lx-adapter.mjs'
-import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from '../lx/lx-scripts.js'
+import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,importAddress,readSource} from '../lx/lx-scripts.js'
+import {changeScripts} from '../lx/script-updates.js'
 import {createLXStream,createLXPort,openPublic} from '../lx/lx-stream.mjs'
 import {probeScript} from '../lx/script-probe.js'
 import {createLXExtras} from '../lx/lx-extras.mjs'
@@ -216,11 +217,24 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   if(!result&&memo.get(id)?.work===work)memo.delete(id)
   return result
  }
- function save(value,nextProfile){
+ function save(value,nextProfile,metadataOnly=false){
   if(!testing)atomic(target,{...value,...(nextProfile?{profile:nextProfile}:{})})
   current=value
   profile=nextProfile
-  reset()
+  if(!metadataOnly)reset()
+ }
+ async function editScripts(data){
+  const before=current
+  const result=await changeScripts(scriptList(current,profile),data,{importer,describe:describeScript})
+  if(!result||result.preview)return result
+  if(current!==before){
+   if(!data)return null
+   throw Error('SCRIPT_CHANGED')
+  }
+  const {scripts,metadataOnly}=result
+  const primary=scripts.find(s=>s.enabled)
+  save({...current,scripts,script:primary?.script||''},primary?.profile||null,metadataOnly)
+  return result
  }
  function backupFor(username){
   const data=accountCollection(username)?.backup
@@ -366,14 +380,8 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   if(data.action==='refreshPool')return send(await refreshPool())
   if(scriptActions.includes(data.action)){
    try{
-    let detail
-    if(['addScript','saveScript'].includes(data.action)){
-     if(data.url)data.script=await importer(data.url)
-     detail=await describeScript(checkSource(data.script))
-    }
-    const scripts=updateScripts(scriptList(current,profile),data,detail)
-    const primary=scripts.find(s=>s.enabled)
-    save({...current,scripts,script:primary?.script||''},primary?.profile||null)
+    const {preview}=await editScripts(data)
+    if(preview)return send({ok:true,...preview})
     return send({ok:true,...panelState(),message:'脚本列表已保存。'})
    }catch{return fail('操作失败，请检查脚本、公开直链或列表状态。')}
   }
@@ -571,7 +579,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   const res=await lxExtras.getLyrics('getLyrics',match,username)
   return res?.lyrics?.value?{lyrics:{artist:artist||res.lyrics.artist,title:title||res.lyrics.title,value:res.lyrics.value}}:null
  }
- return {users,recordActivity,syncSubscriptions,get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
+ return {users,recordActivity,syncSubscriptions,refreshScripts:async()=>!!await editScripts(null),get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,
   lxCoverForId,

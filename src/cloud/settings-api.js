@@ -8,7 +8,8 @@ import {importCloudPlaylist} from './netease-import.js'
 import {displaySettings,validDisplay} from '../settings/display-settings.js'
 import {probeTrack,failure} from '../shared/diagnostics.js'
 import {probeScript} from '../lx/script-probe.js'
-import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from '../lx/lx-scripts.js'
+import {scriptList,enabledScripts,metadata,scriptActions,importAddress,readSource} from '../lx/lx-scripts.js'
+import {changeCloudScripts} from './script-store.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
 import {searchProvider,searchAll,clearSearchCache} from './search.js'
 import {privateHeaders,safeEq} from './auth.js'
@@ -24,6 +25,11 @@ async function importCloudScript(value){
  const response=await fetch(importAddress(value),{redirect:'manual',signal:AbortSignal.timeout(10000)})
  try{return await readSource(response.body,response.status,response.headers.get('content-length'))}
  finally{if(response.body&&!response.body.locked)await response.body.cancel().catch(()=>{})}
+}
+
+const tools={importer:importCloudScript,describe:describeWasmLX}
+export async function refreshCloudScripts(db){
+ return !!await changeCloudScripts(db,null,tools)
 }
 
 export async function handleApi(req,env,ctx){
@@ -109,28 +115,10 @@ export async function handleApi(req,env,ctx){
  }
  if(scriptActions.includes(data.action)){
   try{
-   let detail
-   if(['addScript','saveScript'].includes(data.action)){
-    if(data.url)data.script=await importCloudScript(data.url)
-    detail=await describeWasmLX(checkSource(data.script))
-   }
-   const cfg=await getActiveScript(db,true)
-   const scripts=updateScripts(scriptList(cfg),data,detail)
+   const {scripts,preview}=await changeCloudScripts(db,data,tools)
+   if(preview)return Response.json({ok:true,...preview},{headers:privateHeaders})
    const primary=scripts.find(s=>s.enabled)
-   const quality=['auto','128k','320k','flac','flac24bit'].includes(data.quality)?data.quality:cfg?.quality||'auto'
-   const streamMode=['proxy','redirect'].includes(data.streamMode)?data.streamMode:cfg?.streamMode||'redirect'
-   const updatedAt=new Date().toISOString()
-   const put=(id,script,name='',version='',profile=null)=>db.prepare(
-    "INSERT OR REPLACE INTO lx_scripts(id,name,version,mode,quality,streamMode,script,profile,updatedAt) VALUES(?,?,?,'lx',?,?,?,?,?)")
-    .bind(id,name,version,quality,streamMode,script,JSON.stringify(profile),updatedAt)
-   await db.batch([
-    put('active',primary?.script||'',primary?.name,primary?.version,primary?.profile),
-    put('scripts',JSON.stringify(scripts)),
-    db.prepare("DELETE FROM track_cache WHERE key NOT GLOB '__circuit__:*'")
-   ])
-   clearPlaybackCache()
-   sourceHealth.reset()
-   return Response.json({ok:true,scripts:metadata(scripts,sourceHealth.summary),script:primary?.script||'',profile:primary?.profile||null,message:'脚本列表已保存到 D1。'})
+   return Response.json({ok:true,scripts:metadata(scripts,sourceHealth.summary),script:primary?.script||'',profile:primary?.profile||null,message:'脚本列表已保存到 D1。'},{headers:privateHeaders})
   }catch{
    return Response.json({ok:false,message:'保存失败，请检查脚本、公开直链或列表状态。'},{status:400})
   }
