@@ -181,7 +181,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
           else selected.set(id,t)
         }
       }
-      const discoverActions=new Set(['getSimilarSongs','getSimilarSongs2','getTopSongs','getRandomSongs','getAlbumList','getAlbumList2','getAlbum','getArtists','getArtist','getArtistInfo','getArtistInfo2','getSong'])
+      const discoverActions=new Set(['getScanStatus','getSimilarSongs','getSimilarSongs2','getTopSongs','getRandomSongs','getAlbumList','getAlbumList2','getAlbum','getArtists','getArtist','getArtistInfo','getArtistInfo2','getSong'])
       if(Array.isArray(charts)&&charts.length){
         const currentListId=get('playlistId')||get('id')
         const includeAll=discoverActions.has(action)

@@ -1,3 +1,4 @@
+import {poolActions} from './discovery-pool.js'
 import {routeSearch} from './search-routing.js'
 import {catalog} from './catalog.js'
 import {adapter} from './adapter.js'
@@ -139,12 +140,12 @@ export default {async fetch(req,env){
  if(env.panel?.lxStreamEnabled&&req.method==='GET'&&['getSong','getLyrics','getLyricsBySongId'].includes(action)){
   const rawId=get('id')
   if(rawId.startsWith('lx-')){
-   const warmRow=userCollections?.identify(rawId)||env.panel.lxFindTrack?.(rawId)
+   const warmRow=userCollections?.identify(rawId)||env.panel.lxFindTrack?.(rawId)||env.panel.findPoolTrack?.(rawId)
    if(warmRow)env.panel.lxStreamWarm?.(warmRow)
   }
  }
  let charts=[]
- const discoverNeedsCharts=new Set(['getSimilarSongs','getSimilarSongs2','getTopSongs','getRandomSongs','getAlbumList','getAlbumList2','getAlbum','getArtist','getArtistInfo','getArtistInfo2','getSong'])
+ const discoverNeedsCharts=new Set(['getScanStatus','startScan','getSimilarSongs','getSimilarSongs2','getTopSongs','getRandomSongs','getAlbumList','getAlbumList2','getAlbum','getArtists','getArtist','getArtistInfo','getArtistInfo2','getSong'])
  if(env.panel?.lxStreamEnabled){
   if((action==='getPlaylists'&&env.panel.display?.includeChartsInPlaylists!==false)||discoverNeedsCharts.has(action)){
    charts=await env.panel.lxCharts?.()||[]
@@ -172,8 +173,14 @@ export default {async fetch(req,env){
    }
   }
  }
- const songs=[song,...origins.values(),trial,...localSongs,...(env.panel?.serviceTracks?.()||[])]
+ const demoSongs=env.hideDemoTracks?[]:[song,...origins.values(),trial]
+ const songs=[...demoSongs,...localSongs,...(env.panel?.serviceTracks?.()||[])]
  const routed=action==='startScan'?'getScanStatus':action
+ if(poolActions.has(routed)||routed==='getSong'){
+  const pool=env.panel?.discoveryPool?.()
+  const tracks=routed==='getSong'?[env.panel?.findPoolTrack?.(get('id'))].filter(Boolean):pool?.tracks
+  if(tracks?.length)charts=[...charts,{id:'discovery',updated:pool.updatedAt,tracks}]
+ }
  const result=userCollections?userCollections.handle(routed,p,songs,req.method,scope,env.panel?.binding(),charts,env.panel?.display):catalog(songs,routed,get)
  if(action==='getRandomSongs'&&env.panel?.lxStreamEnabled&&Array.isArray(result?.randomSongs?.song)){
   const picked=result.randomSongs.song.map(s=>userCollections?.identify?.(s.id)||env.panel.lxFindTrack?.(s.id)).filter(Boolean)
@@ -194,7 +201,7 @@ export default {async fetch(req,env){
  case 'getCoverArt':case 'getLyrics':case 'getLyricsBySongId':{
   const rawId=get('id')
   let id=rawId
-  const lxRow=rawId.startsWith('lx-')?(userCollections?.identify(rawId)||env.panel?.lxFindTrack?.(rawId)):null
+  const lxRow=rawId.startsWith('lx-')?(userCollections?.identify(rawId)||env.panel?.lxFindTrack?.(rawId)||env.panel?.findPoolTrack?.(rawId)):null
   if(id.startsWith('lx-'))id=userCollections?.resolve(id,songs)||''
   const value=await local?.extra?.(action,p,id)
   if(value instanceof Response)return value
@@ -237,7 +244,7 @@ export default {async fetch(req,env){
  if(get('id')==='s1')return media(req)
  if(get('id').startsWith('svc-'))return playService(get('id'))
  if(get('id').startsWith('lx-')){
-  const row=userCollections?.identify(get('id'))||env.panel?.lxFindTrack?.(get('id'))
+  const row=userCollections?.identify(get('id'))||env.panel?.lxFindTrack?.(get('id'))||env.panel?.findPoolTrack?.(get('id'))
   const matched=env.panel?.matchService?.(row)
   if(matched)return playService(matched.id)
   const linked=userCollections?.resolve(get('id'),songs)

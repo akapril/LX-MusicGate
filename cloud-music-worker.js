@@ -1,3 +1,4 @@
+import {fetchPool,poolActions,poolDue} from './discovery-pool.js'
 import {neteaseRow,kugouRows,kugouUrl} from './chart-tracks.js'
 import {defaultHeaders,readNeteasePlaylist,readNeteaseLyrics} from './netease-core.js'
 import {kugouCharts,neteaseCharts,displaySettings,validDisplay} from './display-settings.js'
@@ -8,7 +9,7 @@ import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSour
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
 import {Buffer} from 'node:buffer'
 import {createHash,timingSafeEqual} from 'node:crypto'
-import {userCard,displayCard,managementJs,settingsStyles,settingsHeader,settingsTabs,settingsNavigation,diagnosticsHtml,diagnosticsJs} from './settings-page.js'
+import {poolCard,poolJs,userCard,displayCard,managementJs,settingsStyles,settingsHeader,settingsTabs,settingsNavigation,diagnosticsHtml,diagnosticsJs} from './settings-page.js'
 import {catalog,publicSong} from './catalog.js'
 import {mergeSearchRows} from './merge-tracks.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
@@ -167,6 +168,53 @@ async function preferences(env){
  return displaySettings(JSON.parse(row?.script||'{}'),env.LX_TITLE_SUFFIX==='1')
 }
 
+const poolFlights=new WeakMap()
+let poolCache
+async function poolStatus(db){
+ const row=await db.prepare("SELECT profile FROM lx_scripts WHERE id='pool_meta'").first()
+ return row?.profile?JSON.parse(row.profile):{count:0,updatedAt:null}
+}
+async function loadPool(db){
+ if(poolCache?.db===db&&poolCache.until>Date.now())return poolCache.rows
+ try{
+  const {updatedAt}=await poolStatus(db)
+  const rows=updatedAt?(await db.prepare(`SELECT id,source,title,artist,album,duration FROM meta_tracks
+   WHERE ? IN (json_extract(refs,'$._pool'),json_extract(refs,'$._priorPool')) LIMIT 2500`)
+   .bind(updatedAt).all()).results:[]
+  poolCache={db,rows,updatedAt,until:Date.now()+600000}
+  return rows
+ }catch{return []}
+}
+async function updatePool(db,automatic){
+ const old=await poolStatus(db)
+ if(automatic&&!poolDue(old))return {ok:true,...old,message:'底库已是最新'}
+ try{
+  const rows=await fetchPool({cloud:true})
+  if(!rows.length)throw Error('Empty pool')
+  const stamp=Date.now()
+  const meta={count:rows.length,updatedAt:new Date(stamp).toISOString()}
+  // Publish membership only after all batches succeed. Keep the prior marker
+  // on overlapping IDs so a failed refresh cannot shrink the live snapshot.
+  const stmt=db.prepare(`INSERT INTO meta_tracks(id,source,sourceId,title,artist,album,duration,refs,coverUrl,updatedAt)
+   VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,artist=excluded.artist,
+   album=excluded.album,duration=excluded.duration,refs=json_patch(meta_tracks.refs,
+    CASE WHEN ? IN (json_extract(meta_tracks.refs,'$._pool'),json_extract(meta_tracks.refs,'$._priorPool'))
+     THEN json_set(excluded.refs,'$._priorPool',?) ELSE excluded.refs END),
+   coverUrl=coalesce(excluded.coverUrl,meta_tracks.coverUrl),updatedAt=excluded.updatedAt`)
+  for(let i=0;i<rows.length;i+=40){
+   await db.batch(rows.slice(i,i+40).map(t=>stmt.bind(t.id,t.source,t.sourceId,t.title,t.artist,t.album,t.duration,JSON.stringify({...t.refs,_pool:meta.updatedAt}),t.coverUrl,stamp,old.updatedAt||null,old.updatedAt||null)))
+  }
+  await db.prepare("INSERT OR REPLACE INTO lx_scripts(id,script,profile,updatedAt) VALUES('pool_meta','{}',?,?)")
+   .bind(JSON.stringify(meta),meta.updatedAt).run()
+  poolCache=null
+  return {ok:true,...meta,message:'底库已刷新'}
+ }catch{return {ok:false,...old,message:'刷新失败，请稍后重试'}}
+}
+function refreshPool(db,automatic=false){
+ if(!poolFlights.has(db))poolFlights.set(db,updatePool(db,automatic).finally(()=>poolFlights.delete(db)))
+ return poolFlights.get(db)
+}
+
 async function refreshChartsInD1(env){
  const db=env.DB
  const {enabledCharts}=await preferences(env)
@@ -255,7 +303,10 @@ async function rememberTracks(rows,db){
  }
  if(db&&valid.length){
   const nowMs=Date.now()
-  const stmt=db.prepare(`INSERT OR REPLACE INTO meta_tracks(id,source,sourceId,title,artist,album,duration,refs,coverUrl,updatedAt) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+  const stmt=db.prepare(`INSERT INTO meta_tracks(id,source,sourceId,title,artist,album,duration,refs,coverUrl,updatedAt) VALUES(?,?,?,?,?,?,?,?,?,?)
+   ON CONFLICT(id) DO UPDATE SET refs=json_patch(meta_tracks.refs,excluded.refs),coverUrl=coalesce(excluded.coverUrl,meta_tracks.coverUrl),
+   title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration,
+   updatedAt=excluded.updatedAt`)
   try{
    await db.batch(valid.slice(0,40).map(r=>{
     const storeRefs=r.alts?.length?{...(r.refs||{}),_alts:r.alts}:(r.refs||{})
@@ -642,6 +693,7 @@ ${settingsHeader}
    <div class="tools"><button id="refreshCharts">立即刷新已启用榜单</button></div>
    <pre class="result" role="status" id="chartMsg"></pre>
   </div>
+  ${poolCard}
  </section>
  <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
   ${diagnosticsHtml}
@@ -661,6 +713,8 @@ const $=id=>document.getElementById(id)
 const call=(action,extra={})=>fetch('/api/sources',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,...auth,...extra})}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.message||'请求失败');return d})
 ${managementJs}
 const management=bindManagement(call,true)
+${poolJs}
+const renderPool=bindPool(call)
 ${diagnosticsJs}
 bindDiagnostics(call)
 $('logout').onclick=()=>location.reload()
@@ -671,6 +725,7 @@ $('loginCard').onsubmit=async event=>{
  try{
   const d=await call('read')
   management(d)
+  renderPool(d.pool)
   $('loginCard').hidden=true;$('main').hidden=false
   $('quality').value=d.config?.quality||'auto'
   $('streamMode').value=d.config?.streamMode||'redirect'
@@ -784,11 +839,13 @@ async function handleApi(req,env){
   const cache={memUrlCache:memUrlCache.size,failCache:failCache.size,memTracks:memTracks.size,chartsCache:!!chartsCache.val&&chartsCache.until>Date.now()}
   return Response.json({ok:true,circuit:getHostCircuit(),logs:history.read(),cache},{headers:privateHeaders})
  }
+ if(data.action==='poolStatus')return Response.json({ok:true,...await poolStatus(db)})
+ if(data.action==='refreshPool')return Response.json(await refreshPool(db))
  if(data.action==='read'){
   const cfg=await getActiveScript(db,true)
   const display=await preferences(env)
   const {results}=await db.prepare('SELECT id FROM charts').all()
-  return Response.json({ok:true,user:u,admin:u==='lx',display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:metadata(scriptList(cfg)),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null})
+  return Response.json({ok:true,pool:await poolStatus(db),user:u,admin:u==='lx',display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:metadata(scriptList(cfg)),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null})
  }
  if(data.action==='listScripts')return Response.json({ok:true,scripts:metadata(scriptList(await getActiveScript(db,true)))})
  if(scriptActions.includes(data.action)){
@@ -937,7 +994,7 @@ async function findTrack(db,username,id){
  const meta=await db.prepare('SELECT * FROM meta_tracks WHERE id=?').bind(id).first().catch(()=>null)
  if(meta){
   const parsed=JSON.parse(meta.refs||'{}')
-  const {_alts,...refs}=parsed
+  const {_alts,_pool,_priorPool,...refs}=parsed
   const row={...meta,refs,...(Array.isArray(_alts)&&_alts.length?{alts:_alts}:{})}
   memTracks.set(id,row)
   return row
@@ -958,7 +1015,7 @@ async function saveTrackIfNeeded(db,username,row){
 
 export default {
  async scheduled(event,env,ctx){
-  if(env?.DB)ctx.waitUntil(refreshChartsInD1(env))
+  if(env?.DB)ctx.waitUntil(Promise.all([refreshChartsInD1(env),refreshPool(env.DB,true).catch(()=>null)]).then(([count])=>count))
  },
  async fetch(req,env,ctx){
   const u=new URL(req.url.replace(/^([^:]+:\/\/[^/]+)\/{2,}/,'$1/'))
@@ -1015,7 +1072,8 @@ export default {
   const visibleCharts=async()=>(await loadCharts(db)).filter(c=>display.enabledCharts.includes(c.id))
   if(action==='getScanStatus'||action==='startScan'){
    const charts=await visibleCharts()
-   const count=charts.reduce((n,c)=>n+c.tracks.length,0)
+   const pool=action==='getScanStatus'?await loadPool(db):[]
+   const count=new Set([...charts.flatMap(c=>c.tracks),...pool].map(t=>t.id)).size
    return reply({scanStatus:{scanning:false,count}})
   }
 
@@ -1314,6 +1372,13 @@ export default {
   }
   if(['getAlbumList','getAlbumList2','getAlbum','getArtist','getArtists','getIndexes','getMusicDirectory','getSong','getGenres','getSongsByGenre'].includes(action)){
    const [baseSongs,stars,charts]=await Promise.all([ensureBaseSongs(),ensureStars(),(action==='getAlbumList'||action==='getAlbumList2')?ensureCharts():Promise.resolve([])])
+   if(poolActions.has(action)){
+    const ids=new Set(baseSongs.map(s=>s.id))
+    for(const row of await loadPool(db))if(!ids.has(row.id))baseSongs.push(toSong(row,poolCache?.updatedAt))
+   }else if(action==='getSong'&&!baseSongs.some(s=>s.id===get('id'))){
+    const row=await findTrack(db,currentUser,get('id'))
+    if(row)baseSongs.push(toSong(row))
+   }
    if((action==='getAlbumList'||action==='getAlbumList2')&&charts.length){
     const albumType=get('type')
     const key=action==='getAlbumList'?'albumList':'albumList2'
@@ -1350,8 +1415,7 @@ export default {
      }
     }
     if(albumType==='random'){
-     const chartSongs=await ensureChartSongs()
-     const pool=chartSongs.filter(s=>s.coverArt)
+     const pool=baseSongs.filter(s=>s.coverArt)
      if(pool.length){
       const out=catalog(pool,action,get,stars)
       markStars(out,stars);return reply(out)

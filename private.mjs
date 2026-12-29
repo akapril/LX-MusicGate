@@ -1,4 +1,5 @@
 // Same request handler as the Worker. Only Tailscale Serve terminates TLS.
+import {poolDay,poolDue} from './discovery-pool.js'
 import http from 'node:http'
 import {readFileSync,existsSync,mkdirSync} from 'node:fs'
 import {Readable} from 'node:stream'
@@ -38,6 +39,14 @@ const rawProviderSearch=process.env.LX_CATALOG_SEARCH==='0'?null:createProviderS
 const transcodeOgg=process.env.LX_OGG_TRANSCODE!=='0'
 const panel=createPanel({dataDir,pass:MUSIC_PASS,collectionsFor,testing,localLibrary,publicTrack,streamPublic,collections,fallbackSearch:rawProviderSearch,transcodeOgg})
 const users=panel.users
+if(!testing){
+ const tick=async()=>{
+  if(poolDue(panel.poolStatus()))await panel.refreshPool()
+  const age=Date.now()-Date.parse(panel.poolStatus().updatedAt)
+  setTimeout(tick,age>=0&&age<poolDay?poolDay-age:poolDay).unref()
+ }
+ void tick()
+}
 const chartRefreshMs=Math.max(5*60*1000,Number(process.env.LX_CHART_REFRESH_MS)||30*60*1000)
 if(!testing&&panel.lxStreamEnabled){
  void panel.refreshCharts?.().then(list=>{if(list?.length)console.log(new Date().toISOString(),'CHARTS refreshed:',list.length,'playlists')}).catch(()=>{})
@@ -76,7 +85,8 @@ const server=http.createServer(async(req,res)=>{
   }
   const postBody=method==='POST'?Buffer.concat(chunks):undefined
   const request=new Request('http://localhost'+rawUrl,{headers,method,body:postBody})
-  const response=adapter?await panel.adapterRequest(request):settings?await panel.handle(request):await worker.fetch(request,{MUSIC_PASS,users,localLibrary,collections,collectionsFor,providerSearch,panel})
+  const hideDemoTracks=!testing&&process.env.LX_HIDE_DEMO_TRACKS!=='0'
+  const response=adapter?await panel.adapterRequest(request):settings?await panel.handle(request):await worker.fetch(request,{MUSIC_PASS,users,localLibrary,collections,collectionsFor,providerSearch,panel,hideDemoTracks})
   const parsed=new URL('http://localhost'+rawUrl)
   const qp=new URLSearchParams(parsed.search)
   if(method==='POST'&&postBody&&headers.get('content-type')?.includes('application/x-www-form-urlencoded')){

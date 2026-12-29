@@ -196,7 +196,7 @@ test('scheduled cloud refresh stores all native charts without search and fills 
  const bundle=await build({entryPoints:['cloud-music-worker.js'],bundle:true,platform:'node',format:'esm',loader:{'.wasm':'binary'},write:false})
  const {default:worker}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
  const saved=new Map()
- const DB={prepare:()=>({first:async()=>null,bind:(id,name,comment,source,cover,updated,tracks)=>({run:async()=>saved.set(id,JSON.parse(tracks))})})}
+ const DB={prepare:sql=>({first:async()=>sql.includes('pool_meta')?{profile:JSON.stringify({count:1,updatedAt:new Date().toISOString()})}:null,bind:(id,name,comment,source,cover,updated,tracks)=>({run:async()=>saved.set(id,JSON.parse(tracks))})})}
  const rows=Array.from({length:101},(_,i)=>({id:i+1,name:'歌'+i,artist:'甲',ar:[{name:'甲'}]}))
  let searches=0
  const urls=[]

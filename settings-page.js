@@ -1,5 +1,31 @@
 import {chartNames} from './display-settings.js'
 
+export const poolCard=`<div class="card">
+ <h2>扩展发现底库</h2>
+ <p class="note" id="poolInfo"></p>
+ <button type="button" id="refreshPool">立即刷新底库</button>
+ <p role="status" id="poolMessage"></p>
+</div>`
+export const poolJs=`
+function bindPool(send){
+ const button=document.getElementById('refreshPool'),message=document.getElementById('poolMessage')
+ function renderPool(pool){
+  if(pool)document.getElementById('poolInfo').textContent=pool.count+' 首 · 最近更新 '+(pool.updatedAt?new Date(pool.updatedAt).toLocaleString():'尚未刷新')
+ }
+ button.onclick=async()=>{
+  button.disabled=true
+  message.textContent='正在刷新…'
+  try{
+   const data=await send('refreshPool')
+   renderPool(data)
+   message.textContent=data.message
+  }catch(e){message.textContent=e.publicMessage||'刷新失败，请稍后重试'}
+  finally{button.disabled=false}
+ }
+ return renderPool
+}
+`
+
 const toggle=(id,title)=>`<label class="choice">${title}<input type="checkbox" role="switch" id="${id}"><span class="switch"></span></label>`
 export const displayCard=`<div class="card" id="displayCard" hidden>
  <h2>显示设置</h2>
@@ -408,6 +434,7 @@ ${settingsHeader}
   </section>
   <section role="tabpanel" id="playlists" aria-labelledby="tab-playlists" hidden>
     ${displayCard}
+    ${poolCard}
     <fieldset id="playlistEditing">
     <details class="card" id="neteasePanel" open>
       <summary>导入网易云公开歌单<span id="neteaseStatus">粘贴歌单链接 / ID 或用户 UID，免登录导入</span></summary>
@@ -700,6 +727,8 @@ function send(action,fields={}){
 }
 ${managementJs}
 const management=bindManagement(send)
+${poolJs}
+const renderPool=bindPool(send)
 ${diagnosticsJs}
 bindDiagnostics(send,()=>version)
 const scriptEditor=code
@@ -759,6 +788,7 @@ async function signin(secret){
   const response=await send('read')
   if(id!==version)return
   management(response)
+  renderPool(response.pool)
   showScripts(response.scripts);render(response.config)
   publicRedirect.checked=response.publicRedirect===true
   renderLXRedirect(response)

@@ -1,3 +1,4 @@
+import {fetchPool,mergePool} from './discovery-pool.js'
 import {displaySettings,validDisplay} from './display-settings.js'
 import {readFileSync,renameSync,writeFileSync,rmSync} from 'node:fs'
 import {randomBytes} from 'node:crypto'
@@ -109,6 +110,26 @@ export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,co
  const lxStream=createLXStream({getConfig:()=>current,getProfile:()=>profile,enabled:savedStream?.enabled===true,mode:savedStream?.mode||'proxy',
   persist:value=>{if(!testing)atomic(lxStreamFile,value)},fallbackSearch,transcodeOgg})
  const lxExtras=createLXExtras()
+ const poolFile=new URL('discovery-pool.json',dataDir)
+ let pool={tracks:[],updatedAt:null},poolFlight
+ try{
+  const saved=JSON.parse(read(poolFile))
+  if(Array.isArray(saved.tracks)&&saved.tracks.every(t=>t?.id))pool=saved
+ }catch{}
+ let poolIndex=new Map(pool.tracks.map(t=>[t.id,t]))
+ const poolStatus=()=>({count:pool.tracks.length,updatedAt:pool.updatedAt})
+ async function updatePool(){
+  try{
+   const fresh=await fetchPool()
+   if(!fresh.length)throw Error('Empty pool')
+   const next={tracks:mergePool([...fresh,...pool.tracks]),updatedAt:new Date().toISOString()}
+   if(!testing)atomic(poolFile,next)
+   pool=next
+   poolIndex=new Map(pool.tracks.map(t=>[t.id,t]))
+   return {ok:true,...poolStatus(),message:'底库已刷新'}
+  }catch{return {ok:false,...poolStatus(),message:'刷新失败，已保留原底库'}}
+ }
+ const refreshPool=()=>poolFlight??=updatePool().finally(()=>{poolFlight=null})
  const lxCharts=createLXCharts({open,primeCover:(row,url)=>lxExtras.primeCover(row,url)})
  const loadCharts=async({force=false}={})=>{
   if(!lxStream.enabled)return []
@@ -141,7 +162,7 @@ export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,co
     }
     continue
    }
-   const direct=lxCharts.findTrack(id)||targetCollections?.identify?.(id)||targetCollections?.coverFor?.(id,songs)
+   const direct=lxCharts.findTrack(id)||poolIndex.get(id)||targetCollections?.identify?.(id)||targetCollections?.coverFor?.(id,songs)
    if(direct){
     const img=await lxExtras.getCover(direct)
     if(img)return img
@@ -258,7 +279,9 @@ export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,co
   if(data.action==='resetCircuit')lxStream.resetHostCircuit()
   if(data.action==='clearCache')lxStream.clearCache()
   if(['diagnostics','resetCircuit','clearCache'].includes(data.action))return send({ok:true,...lxStream.diagnostics()})
-  if(data.action==='read')return send({ok:true,...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
+  if(data.action==='poolStatus')return send({ok:true,...poolStatus()})
+  if(data.action==='refreshPool')return send(await refreshPool())
+  if(data.action==='read')return send({ok:true,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
   if(data.action==='listScripts')return send({ok:true,scripts:metadata(scriptList(current,profile))})
   if(scriptActions.includes(data.action)){
    try{
@@ -468,6 +491,7 @@ export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,co
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:row=>lxStream.enabled?lxExtras.getCover(row):null,
   lxCoverForId,
+  poolStatus,refreshPool,discoveryPool:()=>pool,findPoolTrack:id=>poolIndex.get(id),
   lxCharts:loadCharts,
   refreshCharts:()=>loadCharts({force:true}),
   lxChart:getChart,
