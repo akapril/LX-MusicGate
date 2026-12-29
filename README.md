@@ -91,3 +91,13 @@ npm run check:build  # 构建并在独立目录验证服务及 LX 执行线程
 从仓库根目录执行命令。浏览器测试使用 Chrome 和 Playwright，可通过 `PLAYWRIGHT_MODULE` 指定模块入口。部分播放测试需将 `LX_AGGREGATE_FIXTURE` 指向本地聚合脚本。缺少这些可选依赖时，对应用例会跳过。
 
 `scripts/` 下的手动检查与歌单导入独立于自动化测试。用 `npm run import:lists -- --file ./lists.json` 预览歌单，追加 `--commit` 才会写入根目录的 `data/music.db`。在 macOS 上直接运行 `npm run import:lists` 可打开导入对话框。
+
+## 许可证
+
+Copyright © 2026 akapril
+
+项目代码采用 [GNU Affero General Public License v3.0](LICENSE)，仅适用第 3 版（`AGPL-3.0-only`）。第三方音源脚本和音频素材遵循各自的授权条款。
+
+## 友情链接
+
+- [LINUX DO](https://linux.do/)
