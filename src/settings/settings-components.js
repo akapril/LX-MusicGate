@@ -1,0 +1,251 @@
+import {chartNames} from './display-settings.js'
+export {settingsStyles} from './settings-styles.js'
+
+// Markup and browser bindings shared by the private server and the D1 Worker.
+
+export const poolCard=`<div class="card">
+ <h2>扩展发现底库</h2>
+ <p class="note" id="poolInfo"></p>
+ <button type="button" id="refreshPool">立即刷新底库</button>
+ <p role="status" id="poolMessage"></p>
+</div>`
+export const poolJs=`
+function bindPool(send){
+ const button=document.getElementById('refreshPool'),message=document.getElementById('poolMessage')
+ function renderPool(pool){
+  if(pool)document.getElementById('poolInfo').textContent=pool.count+' 首 · 最近更新 '+(pool.updatedAt?new Date(pool.updatedAt).toLocaleString():'尚未刷新')
+ }
+ button.onclick=async()=>{
+  button.disabled=true
+  message.textContent='正在刷新…'
+  try{
+   const data=await send('refreshPool')
+   renderPool(data)
+   message.textContent=data.message
+  }catch(e){message.textContent=e.publicMessage||'刷新失败，请稍后重试'}
+  finally{button.disabled=false}
+ }
+ return renderPool
+}
+`
+
+const toggle=(id,title)=>`<label class="choice">${title}<input type="checkbox" role="switch" id="${id}"><span class="switch"></span></label>`
+export const displayCard=`<div class="card" id="displayCard" hidden>
+ <h2>显示设置</h2>
+ ${toggle('includeChartsInPlaylists','在歌单列表显示排行榜')}
+ ${toggle('titleSuffix','显示歌曲来源后缀')}
+ <p class="note">仅勾选的榜单会刷新并用于专辑推荐。设置对所有账号生效。</p>
+ <div class="chartOptions">${Object.entries(chartNames).map(([id,title])=>toggle(id,title)).join('')}</div>
+ <button type="button" class="primary" id="saveDisplay">保存显示设置</button>
+ <p role="status" id="displayMessage"></p>
+</div>`
+
+export const userCard=cloud=>`<div class="card" id="userCard" hidden>
+ <h2>用户管理</h2>
+ <div id="userList"></div>
+ ${cloud?'<p class="note">云端账号只读。新增或修改额外用户请运行 <code>wrangler secret put USERS_JSON</code>，提交完整账号配置。</p>':`
+ <p class="note">用户名限 1–32 位字母、数字、下划线或短横线。主账号由服务配置管理。</p>
+ <div class="tools">
+  <input id="extraName" aria-label="用户名" placeholder="用户名" maxlength="32" autocomplete="off">
+  <input id="extraPass" aria-label="新密码" placeholder="新密码（至少 6 位）" type="password" autocomplete="new-password">
+  <button type="button" id="saveUser" class="primary">新增用户</button>
+  <button type="button" id="cancelReset" hidden>取消</button>
+ </div>`}
+ <p role="status" id="userMessage"></p>
+</div>`
+
+export const managementJs=`
+function bindManagement(api,cloud=false){
+ const el=id=>document.getElementById(id)
+ const charts=${JSON.stringify(Object.keys(chartNames))}
+ let generation=0
+ const reset=name=>{
+  el('extraName').value=name
+  el('extraName').readOnly=!!name
+  el('extraPass').value=''
+  el('cancelReset').hidden=!name
+  el('saveUser').textContent=name?'重置密码':'新增用户'
+ }
+ async function users(action='listUsers',fields={}){
+  const current=++generation
+  const msg=el('userMessage')
+  msg.textContent=''
+  try{
+   if(action!=='listUsers'){
+    await api(action,fields)
+    if(current!==generation)return
+    reset('')
+    msg.textContent='已更新账号'
+   }
+   const result=await api('listUsers')
+   if(current!==generation)return
+   el('userList').replaceChildren()
+   for(const {username,primary,playlists} of result.users){
+    const row=document.createElement('div')
+    row.className='tools'
+    row.textContent=username+(primary?'（主账号）':'')+' · '+playlists+' 张歌单'
+    if(!primary&&!cloud){
+     const button=(text,click)=>{
+      const b=document.createElement('button')
+      b.type='button'
+      b.textContent=text
+      b.onclick=click
+      row.append(b)
+     }
+     button('重置密码',()=>{reset(username);el('extraPass').focus()})
+     button('删除',()=>{
+      if(confirm('删除账号 '+username+'？歌单将保留，同名账号可重新访问。'))users('deleteUser',{username})
+     })
+    }
+    el('userList').append(row)
+   }
+  }catch(e){if(current===generation)msg.textContent=e.publicMessage||'账号操作失败，请重试。'}
+ }
+ if(!cloud){
+  el('cancelReset').onclick=()=>reset('')
+  el('saveUser').onclick=()=>{
+   const name=el('extraName')
+   users(name.readOnly?'resetUserPassword':'addUser',{username:name.value,newPassword:el('extraPass').value})
+   el('extraPass').value=''
+  }
+ }
+ el('saveDisplay').onclick=async()=>{
+  const display={
+   includeChartsInPlaylists:el('includeChartsInPlaylists').checked,
+   titleSuffix:el('titleSuffix').checked,
+   enabledCharts:charts.filter(id=>el(id).checked)
+  }
+  const msg=el('displayMessage')
+  el('saveDisplay').disabled=true
+  try{await api('setDisplaySettings',{display});msg.textContent='设置已保存'}
+  catch(e){msg.textContent=e.publicMessage||'保存失败，请重试。'}
+  finally{el('saveDisplay').disabled=false}
+ }
+ return ({admin,display}={})=>{
+  generation++
+  el('userList').replaceChildren()
+  el('userCard').hidden=!display||!admin
+  el('displayCard').hidden=!display||!admin
+  el('displayMessage').textContent=''
+  if(!cloud)reset('')
+  if(!display)return
+  for(const key of ['includeChartsInPlaylists','titleSuffix'])el(key).checked=display[key]
+  for(const id of charts)el(id).checked=display.enabledCharts.includes(id)
+  if(admin)users()
+ }
+}
+`
+
+export const diagnosticsHtml=`
+<div class="card" id="health">
+ <h2>解析缓存与熔断</h2>
+ <p class="note" id="cacheStats"></p>
+ <div class="tools"><button type="button" id="refreshDiagnostics">刷新诊断</button><button type="button" id="clearCache">清空缓存</button><button type="button" id="resetCircuit">重置熔断</button></div>
+ <p role="status" id="healthStatus"></p>
+ <div class="diagTable" id="circuitTable"></div>
+</div>
+<div class="card">
+ <h2>单曲实测</h2>
+ <form id="probeForm"><label>歌曲名或歌手<input id="probeQuery" required maxlength="160" placeholder="搜索并验证第一条匹配结果"></label>
+ <div class="tools"><button class="primary" id="probeTrack" type="submit">开始实测</button></div></form>
+ <p class="result" role="status" id="probeResult" hidden></p>
+</div>
+<div class="card">
+ <h2>最近 50 条解析日志</h2>
+ <p class="note">仅显示当前服务实例的内存记录，最新记录在前。</p>
+ <div class="diagTable" id="resolveLogs"></div>
+</div>`
+
+export const diagnosticsJs=`
+function bindDiagnostics(api,session=()=>0){
+ const el=id=>document.getElementById(id)
+ const names={cache:'播放地址',memUrlCache:'播放地址',failCache:'失败',memTracks:'曲目',chartsCache:'榜单'}
+ const reasons={timeout:'超时',expired:'已过期',ogg:'Ogg',unavailable:'无法解析',upstream:'音频校验失败','no-match':'未找到歌曲',skipped:'已跳过'}
+ const outcome=r=>[r.ok?'成功':'失败',reasons[r.reason]||r.reason,r.mode].filter(Boolean).join(' · ')
+ function table(id,headers,rows,empty){
+  const box=el(id)
+  box.textContent=rows.length?'':empty
+  if(!rows.length)return
+  const grid=document.createElement('table')
+  for(const values of [headers,...rows]){
+   const tr=grid.insertRow()
+   for(const value of values){
+    const cell=document.createElement(values===headers?'th':'td')
+    cell.textContent=value||'—'
+    tr.append(cell)
+   }
+  }
+  box.append(grid)
+ }
+ let busy=false
+ async function run(action){
+  if(busy)return
+  busy=true
+  const current=session()
+  const status=el('healthStatus')
+  const buttons=['refreshDiagnostics','clearCache','resetCircuit','probeTrack'].map(el)
+  buttons.forEach(button=>button.disabled=true)
+  status.textContent=action==='probeTrack'?'正在搜索并读取音频片段…':'正在更新…'
+  try{
+   if(action==='probeTrack'){
+    const card=el('probeResult')
+    card.hidden=true
+    const r=await api(action,{query:el('probeQuery').value})
+    if(session()!==current)return
+    card.textContent=[r.title,r.artist,r.source,'匹配 '+r.matchedCount+' 首',outcome(r),r.ms+' ms',r.host,r.ext,r.contentType,r.status&&'HTTP '+r.status].filter(Boolean).join(' · ')
+    card.hidden=false
+   }
+   const d=await api(action==='probeTrack'?'diagnostics':action)
+   if(session()!==current)return
+   el('cacheStats').textContent=Object.entries(d.cache).map(([k,v])=>names[k]+' '+(typeof v==='boolean'?(v?'有效':'未缓存'):v)).join('　')
+   table('circuitTable',['域名','失败次数','剩余时间'],d.circuit.filter(c=>c.remainingMs>0).map(c=>[c.host,c.fails,Math.ceil(c.remainingMs/1000)+' 秒']),'当前无熔断域名')
+   table('resolveLogs',['时间','歌名','平台','结果 / 原因','耗时','主机'],d.logs.map(r=>[new Date(r.at).toLocaleTimeString('zh-CN'),r.title,r.source,outcome(r),r.ms+' ms',r.host]),'暂无解析记录')
+   status.textContent=action==='clearCache'?'缓存已清空':action==='resetCircuit'?'熔断已重置':''
+  }catch{if(session()===current)status.textContent='诊断请求失败，请检查连接后重试。'}
+  finally{busy=false;buttons.forEach(button=>button.disabled=false)}
+ }
+ el('refreshDiagnostics').onclick=()=>run('diagnostics')
+ for(const id of ['clearCache','resetCircuit'])el(id).onclick=()=>run(id)
+ el('probeForm').onsubmit=event=>{event.preventDefault();run('probeTrack')}
+ el('tab-diagnostics').addEventListener('showdiagnostics',()=>run('diagnostics'))
+}
+`
+
+export const settingsHeader=`<header>
+  <div class="brand">
+    <span class="badge" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M4 14v4m6-8v13m6-18v22m6-15v8m6-6v4"/></svg></span>
+    <div><h1>LX-MusicGate</h1><div class="caption" id="session">服务管理</div></div>
+  </div>
+  <button type="button" class="quiet" id="logout" hidden>退出</button>
+</header>
+<noscript><p class="card">请启用 JavaScript 来管理音源。</p></noscript>
+`
+const sections={overview:'概览',sources:'音源',playlists:'歌单与榜单',diagnostics:'诊断'}
+export const settingsTabs=`<div role="tablist" aria-label="管理设置">${Object.entries(sections).map(([id,label])=>
+ `<button type="button" role="tab" id="tab-${id}" aria-controls="${id}" aria-selected="${id==='sources'}" tabindex="${id==='sources'?0:-1}">${label}</button>`
+).join('')}</div>`
+
+export const settingsNavigation=`
+const tabs=Array.from(document.querySelectorAll('[role=tab]'))
+function selectTab(tab){
+ for(const item of tabs){
+  const active=item===tab
+  item.setAttribute('aria-selected',String(active))
+  item.tabIndex=active?0:-1
+  document.getElementById(item.getAttribute('aria-controls')).hidden=!active
+ }
+ if(tab.id==='tab-diagnostics')tab.dispatchEvent(new Event('showdiagnostics'))
+ window.scrollTo(0,0)
+}
+tabs.forEach((tab,index)=>{
+ tab.addEventListener('click',()=>selectTab(tab))
+ tab.addEventListener('keydown',event=>{
+  const next={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:tabs.length-1}[event.key]
+  if(next===undefined)return
+  event.preventDefault()
+  const target=tabs[(next+tabs.length)%tabs.length]
+  selectTab(target)
+  target.focus()
+ })
+})
+`

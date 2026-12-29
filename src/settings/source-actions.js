@@ -1,0 +1,287 @@
+// These actions run in the settings client closure. Source switches, playlist
+// imports and connections take effect independently of the editor's save button.
+export const sourceActionsJs=String.raw`const serviceRoot=byId('serviceRoot'),serviceToken=byId('serviceToken')
+function validateServiceRoot(root){
+ const message='请输入公开 HTTPS 根地址，仅限 443 端口，不含账号、查询参数或片段。'
+ https(root,message,true)
+ if(/[\s\\?#]/.test(root)||!/^https:\/\/[^/@]+(?:\/|$)/i.test(root))fail(message)
+ const address=new URL(root)
+ if(/(?:^|\.)(?:localhost|local|internal)\.?$/i.test(address.hostname)||
+    /^(?:0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|\[::1\]$)/.test(address.hostname))fail(message)
+ if(/\/v1\/tracks\/?$/i.test(address.pathname))fail('请移除末尾的 /v1/tracks，只填写服务根地址。')
+ return root
+}
+function renderService(service){
+ const active=Boolean(service)
+ const root=active?validateServiceRoot(service.root):''
+ if(active&&(!Number.isSafeInteger(service.count)||service.count<0))fail('未能读取曲库信息，请刷新页面。')
+ const status=byId('serviceStatus')
+ status.textContent=active?'已连接 · '+service.count+' 首曲目':'未连接 · 展开添加自己的曲库'
+ status.toggleAttribute('data-on',active)
+ byId('serviceActive').hidden=!active
+ byId('serviceInfo').textContent=root
+ byId('connectService').textContent=active?'更新并启用':'连接并启用'
+ serviceRoot.value=root
+ serviceToken.value=''
+}
+function serviceText(message,token,fallback){
+ if(typeof message!=='string'||!message.trim()||message.length>300||
+    (token&&message.includes(token))||(auth?.p&&message.includes(auth.p))||
+    /(?:authorization|bearer\s|https?:\/\/|token\s*[:=])/i.test(message))return fallback
+ return message
+}
+const publicRedirect=byId('publicRedirect')
+publicRedirect.onchange=async()=>{
+ const id=version,enabled=publicRedirect.checked
+ busy(true)
+ notice('redirectMessage','正在保存直连设置…')
+ try{
+  const result=await send('setPublicRedirect',{enabled})
+  if(id!==version)return
+  if(result.publicRedirect!==enabled)fail('未能确认直连设置，请刷新页面。')
+  notice('redirectMessage',serviceText(result.message,'',enabled?'已开启公版录音直连。':'已关闭公版录音直连。'))
+ }catch(e){
+  if(id!==version)return
+  publicRedirect.checked=!enabled
+  notice('redirectMessage',serviceText(errorText(e),'','未能保存直连设置，请重试。'),'err')
+ }finally{if(id===version)busy(false)}
+}
+const lxRedirect=byId('lxRedirect')
+const lxMatch=byId('lxMatch')
+const lxStream=byId('lxStream')
+const lxStreamMode=byId('lxStreamMode')
+function renderLXRedirect(response={}){
+ const available=response.lxRedirectAvailable===true
+ byId('lxRedirectPanel').hidden=!available
+ lxRedirect.checked=available&&response.lxRedirect===true
+ lxMatch.checked=available&&response.lxMatch===true
+ notice('lxRedirectMessage','')
+ notice('lxMatchMessage','')
+ const streamAvailable=response.lxStreamAvailable===true
+ byId('lxStreamPanel').hidden=!streamAvailable
+ lxStream.checked=streamAvailable&&response.lxStream===true
+ lxStreamMode.value=response.lxStreamMode==='redirect'?'redirect':'proxy'
+ notice('lxStreamMessage','')
+}
+async function saveLXStream(){
+ if(byId('lxStreamPanel').hidden)return
+ const id=version,enabled=lxStream.checked,mode=lxStreamMode.value==='redirect'?'redirect':'proxy'
+ notice('lxStreamMessage','正在保存在线点播设置…')
+ busy(true)
+ try{
+  const result=await send('setLXStream',{enabled,mode})
+  if(id!==version)return
+  if(result.lxStream!==enabled)fail('未能确认在线点播设置，请刷新页面。')
+  lxStreamMode.value=result.lxStreamMode==='redirect'?'redirect':'proxy'
+  notice('lxStreamMessage',lxMessage(result.message,(enabled?'已开启':'已关闭')+'自定义源在线点播。'))
+ }catch(e){
+  if(id!==version)return
+  lxStream.checked=!enabled
+  notice('lxStreamMessage',lxMessage(errorText(e),'未能保存在线点播设置，请重试。'),'err')
+ }finally{if(id===version)busy(false)}
+}
+lxStream.onchange=saveLXStream
+lxStreamMode.onchange=saveLXStream
+byId('testLXStream').onclick=async()=>{
+ if(byId('lxStreamPanel').hidden)return
+ const id=version
+ notice('lxStreamMessage','正在测试当前脚本的在线解析…')
+ busy(true)
+ try{
+  const result=await send('testLXStream')
+  if(id!==version)return
+  notice('lxStreamMessage',lxMessage(result.message,result.ready?'解析成功。':'未取得可播音频地址。'),result.ready?'ok':'err')
+ }catch(e){
+  if(id===version)notice('lxStreamMessage',lxMessage(errorText(e),'测试失败，请检查网络与脚本状态。'),'err')
+ }finally{if(id===version)busy(false)}
+}
+async function importNeteaseByInput(rawInput){
+ const id=version
+ notice('neteaseMessage','正在读取网易云歌单并匹配可播曲目，可能需要数秒…')
+ busy(true)
+ try{
+  const result=await send('importNeteasePlaylist',{input:rawInput})
+  if(id!==version)return
+  notice('neteaseMessage',lxMessage(result.message,'导入完成。'),'ok')
+ }catch(e){
+  if(id===version)notice('neteaseMessage',lxMessage(errorText(e),'导入失败，请确认歌单已设为公开。'),'err')
+ }finally{if(id===version)busy(false)}
+}
+byId('importNetease').onclick=()=>{
+ const raw=byId('neteaseInput').value.trim()
+ if(!raw){notice('neteaseMessage','请先粘贴网易云歌单链接或歌单 ID。','err');return}
+ void importNeteaseByInput(raw)
+}
+byId('listNetease').onclick=async()=>{
+ const raw=byId('neteaseInput').value.trim()
+ if(!raw){notice('neteaseMessage','请先输入网易云用户 UID 或个人主页链接。','err');return}
+ const id=version
+ notice('neteaseMessage','正在读取公开歌单列表…')
+ const box=byId('neteaseList')
+ box.textContent='';box.hidden=true
+ busy(true)
+ try{
+  const result=await send('listNeteasePlaylists',{input:raw})
+  if(id!==version)return
+  notice('neteaseMessage',lxMessage(result.message,'已读取公开歌单。'))
+  if(Array.isArray(result.playlists)&&result.playlists.length){
+   for(const pl of result.playlists){
+    const row=document.createElement('div')
+    row.className='line'
+    const label=document.createElement('span')
+    label.textContent=pl.name+'（'+pl.trackCount+' 首）'
+    const btn=document.createElement('button')
+    btn.type='button'
+    btn.textContent='导入'
+    btn.onclick=()=>importNeteaseByInput(pl.id)
+    row.append(label,btn)
+    box.append(row)
+   }
+   box.hidden=false
+  }
+ }catch(e){
+  if(id===version)notice('neteaseMessage',lxMessage(errorText(e),'读取失败，请确认 UID 正确且有公开歌单。'),'err')
+ }finally{if(id===version)busy(false)}
+}
+function lxMessage(message,fallback){
+ if(typeof message!=='string'||/(?:api[_-]?key|password|secret|cookie|signature|[?&]sign)\s*[:=]|[a-zA-Z0-9_-]{32,}/i.test(message))return fallback
+ if([code.value,byId('libraryPassword').value].some(value=>value&&message.includes(value)))return fallback
+ return serviceText(message,serviceToken.value.trim(),fallback)
+}
+async function saveLXSwitch(control,action,label){
+ if(byId('lxRedirectPanel').hidden)return
+ const id=version,enabled=control.checked,box=control.id+'Message'
+ notice(box,'正在保存'+label+'设置…')
+ busy(true)
+ try{
+  const result=await send(action,{enabled})
+  if(id!==version)return
+  if(result[control.id]!==enabled)fail('未能确认'+label+'设置，请刷新页面。')
+  notice(box,lxMessage(result.message,(enabled?'已开启':'已关闭')+label+'。'))
+ }catch(e){
+  if(id!==version)return
+  control.checked=!enabled
+  notice(box,lxMessage(errorText(e),'未能保存'+label+'设置，请重试。'),'err')
+ }finally{if(id===version)busy(false)}
+}
+lxRedirect.onchange=()=>saveLXSwitch(lxRedirect,'setLXRedirect','洛雪直连')
+lxMatch.onchange=()=>saveLXSwitch(lxMatch,'setLXMatch','自动匹配')
+byId('testLXRedirect').onclick=async()=>{
+ if(byId('lxRedirectPanel').hidden)return
+ const id=version
+ notice('lxRedirectMessage','正在检测洛雪播放地址…')
+ busy(true)
+ try{
+  const result=await send('testLXRedirect')
+  if(id!==version)return
+  if(typeof result.ready!=='boolean')fail('无法确认检测结果，请重试。')
+  const fallback=result.ready?'已核验录音地址。':'未获得已核验的直连地址。'
+  notice('lxRedirectMessage',lxMessage(result.message,fallback),result.ready?'ok':'err')
+ }catch(e){
+  if(id===version)notice('lxRedirectMessage',lxMessage(errorText(e),'未能检测洛雪直连，请重试。'),'err')
+ }finally{if(id===version)busy(false)}
+}
+function renderAdapter(adapter){
+ const active=Boolean(adapter)
+ if(active&&(!Number.isSafeInteger(adapter.count)||adapter.count<0))fail('无法确认适配器状态，请刷新页面。')
+ const status=byId('adapterStatus')
+ status.textContent=active?'已启用 · '+adapter.count+' 首曲目':'未启用 · 将已保存的洛雪曲目接入客户端'
+ status.toggleAttribute('data-on',active)
+ byId('adapterFallback').checked=adapter?.fallback===true
+ byId('connectAdapter').textContent=active?'更新适配器':'启用适配器'
+ byId('disconnectAdapter').hidden=!active
+}
+async function adapterAction(action){
+ const disconnect=action==='disconnectAdapter'
+ if(disconnect&&!window.confirm('确定断开洛雪音源适配器？原歌单和音源设置将保留。'))return
+ const id=version
+ const labels={
+  testAdapter:['正在测试适配…','测试完成，未保存设置。','测试失败，请检查脚本和曲库。'],
+  connectAdapter:['正在匹配已保存的曲目…','适配完成，请在客户端搜索「授权曲库」。','适配失败，请检查脚本和曲库。'],
+  disconnectAdapter:['正在断开适配器…','已断开适配器。','断开失败，请稍后重试。']
+ }
+ const [progress,success,failure]=labels[action]
+ const display=(message,other)=>serviceText(message,code.value,other)
+ notice('adapterMessage',progress)
+ busy(true)
+ try{
+  let fields={}
+  if(!disconnect){
+   if(!code.value.trim())fail('请先在下方「自定义 LX」中导入或粘贴洛雪音源脚本。')
+   checkScript(code.value)
+   fields={script:code.value,quality:byId('quality').value||'auto',fallback:byId('adapterFallback').checked}
+  }
+  let result=await send(action,fields)
+  while(id===version&&result.pending){
+   if(typeof result.pending!=='string'||result.pending.length>256)fail('无法确认适配进度，请刷新页面。')
+   notice('adapterMessage',display(result.message,progress))
+   await new Promise(resolve=>setTimeout(resolve,1000))
+   if(id!==version)return
+   result=await send('adapterProgress',{pending:result.pending})
+  }
+  if(id!==version)return
+  if(action!=='testAdapter'){
+   if(disconnect?result.adapter!==null:!result.adapter)fail('无法确认适配器状态，请刷新页面。')
+   renderAdapter(result.adapter)
+  }
+  notice('adapterMessage',display(result.message,success))
+ }catch(e){
+  if(id===version)notice('adapterMessage',display(errorText(e),failure),'err')
+ }finally{if(id===version)busy(false)}
+}
+for(const action of ['testAdapter','connectAdapter','disconnectAdapter'])byId(action).onclick=()=>adapterAction(action)
+byId('adapterFallback').onchange=()=>notice('adapterMessage','')
+async function serviceAction(action){
+ if(action==='disconnectService'&&!window.confirm('确定断开授权音乐服务？客户端将无法继续从此服务搜索或播放。'))return
+ const id=version
+ const submitting=action==='testService'||action==='connectService'
+ const token=submitting?serviceToken.value.trim():''
+ const labels={
+  testService:['正在测试连接…','测试通过，点击连接后启用。','测试失败，请检查服务地址和令牌。'],
+  connectService:['正在连接授权曲库…','已连接并启用授权曲库。','连接失败，请检查服务地址和令牌。'],
+  refreshService:['正在刷新曲库…','已刷新授权曲库。','刷新失败，请稍后重试。'],
+  disconnectService:['正在断开服务…','已断开授权音乐服务。','断开失败，请稍后重试。']
+ }
+ const [progress,success,failure]=labels[action]
+ notice('serviceMessage',progress)
+ busy(true)
+ try{
+  let fields={}
+  if(submitting){
+   const root=validateServiceRoot(serviceRoot.value.trim())
+   if(token.length>4096||!/^[A-Za-z0-9._~+/-]+=*$/.test(token))fail('请只粘贴令牌本体，去掉前缀和空格。最多 4096 个字符。')
+   fields={service:{root,token}}
+  }
+  const response=await send(action,fields)
+  if(id!==version)return
+  if(action!=='testService'){
+   if(action==='disconnectService'?response.service!==null:!response.service?.root)fail('服务状态未确认，请刷新页面。')
+   renderService(response.service)
+  }
+  notice('serviceMessage',serviceText(response.message,token,success))
+ }catch(e){
+  if(id!==version)return
+  const message=serviceText(errorText(e),token,failure)
+  notice('serviceMessage',message,'err')
+ }finally{if(id===version)busy(false)}
+}
+byId('serviceForm').onsubmit=e=>{e.preventDefault();return serviceAction('connectService')}
+for(const action of ['testService','refreshService','disconnectService'])byId(action).onclick=()=>serviceAction(action)
+serviceRoot.oninput=()=>{serviceToken.value='';notice('serviceMessage','')}
+serviceToken.oninput=()=>notice('serviceMessage','')
+byId('servicePanel').ontoggle=()=>{if(!byId('servicePanel').open)serviceToken.value=''}
+byId('copyServiceExample').onclick=async()=>{
+ const id=version
+ let message='已复制接口示例'
+ try{await navigator.clipboard.writeText(byId('serviceExample').textContent)}
+ catch{message='请长按或选中上方示例复制。'}
+ if(id===version)byId('serviceCopyStatus').textContent=message
+}
+function renderLibrary(library){
+ const root=library?.root||''
+ byId('libraryStatus').textContent=root?'已连接 · '+root:'尚未连接 WebDAV'
+ byId('disconnectLibrary').hidden=!root
+ byId('connectLibrary').textContent=root?'更新连接':'连接文件库'
+ byId('root').value=root
+ byId('username').value=byId('libraryPassword').value=''
+}`
