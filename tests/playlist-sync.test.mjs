@@ -118,7 +118,7 @@ test('empty, private, partial or failed upstreams cannot publish a truncated pla
  const saved={ids:['10'],slots:['lx-old']}
  const f=create(ids(3))
  for(const [patch,error] of [
-  [{privacy:10},'NETEASE_UNAVAILABLE'],[{id:456},'NETEASE_UNAVAILABLE'],
+  [{privacy:10},'SYNC_PRIVATE'],[{id:456},'NETEASE_UNAVAILABLE'],
   [{trackCount:10},'SYNC_INCOMPLETE'],[{trackCount:10001},'SYNC_TOO_LARGE']
  ]){
   f.patch=patch

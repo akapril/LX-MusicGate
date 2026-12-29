@@ -32,19 +32,21 @@ function verify(id,existing,saved){
 // isolate or final batch always reads the upstream order before publishing.
 const indexes=new Map()
 async function freshIndex(id,readJson){
- let index,declared
+ let index,declared,unavailable='NETEASE_UNAVAILABLE'
  try{
   index=await readPlaylistIndex(id,async url=>{
    const data=await readJson(url)
    const pl=data?.playlist
-   if(!pl||Number(pl.privacy||0)!==0)fail('NETEASE_UNAVAILABLE')
+   if(data?.code===404)unavailable='SYNC_MISSING'
+   if(data?.code===403||Number(pl?.privacy||0)!==0)unavailable='SYNC_PRIVATE'
+   if(!pl||unavailable!=='NETEASE_UNAVAILABLE')fail(unavailable)
    // Some detail-only replies omit trackIds. Reconstruct the order before
    // the shared metadata reader indexes tracks by ID and collapses repeats.
    const trackIds=pl.trackIds?.length?pl.trackIds:pl.tracks
    declared=Array.isArray(trackIds)?trackIds.length:0
    return {...data,playlist:{...pl,trackIds}}
   },200)
- }catch{fail('NETEASE_UNAVAILABLE')}
+ }catch{fail(unavailable)}
  if(index.id!==id)fail('NETEASE_UNAVAILABLE')
  if(index.total>limit||declared>limit)fail('SYNC_TOO_LARGE')
  if(index.ids.length!==declared||index.ids.length!==index.total||!index.ids.every(sourceId))fail('SYNC_INCOMPLETE')

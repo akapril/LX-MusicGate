@@ -1,0 +1,116 @@
+import {randomUUID} from 'node:crypto'
+import {refsForStorage} from './track-match.js'
+
+// D1 is shared and Node uses a database per user. Keep the same ownership
+// checks and conditional writes on both backends.
+export const subscriptionSchema=[
+ `CREATE TABLE IF NOT EXISTS playlist_subscriptions (
+  username TEXT NOT NULL, sourceId TEXT NOT NULL, revision TEXT NOT NULL,
+  dueAt INTEGER, leaseUntil INTEGER NOT NULL DEFAULT 0,
+  summary TEXT NOT NULL, progress TEXT NOT NULL DEFAULT '{}',
+  PRIMARY KEY (username,sourceId)
+ )`,
+ `CREATE TABLE IF NOT EXISTS playlist_sync_pending (
+  username TEXT NOT NULL, sourceId TEXT NOT NULL, trackId TEXT NOT NULL, payload TEXT NOT NULL,
+  PRIMARY KEY (username,sourceId,trackId),
+  FOREIGN KEY (username,sourceId) REFERENCES playlist_subscriptions(username,sourceId) ON DELETE CASCADE
+ )`,
+ 'CREATE INDEX IF NOT EXISTS idx_playlist_sync_due ON playlist_subscriptions(dueAt)'
+]
+const owner='username=? AND sourceId=?'
+const ownsRevision='EXISTS(SELECT 1 FROM playlist_subscriptions WHERE '+owner+' AND revision=?)'
+const changes=result=>result.meta?.changes??result.changes
+
+export function subscriptionStore(db,user,cloud,identify){
+ const lists=cloud?'user_playlists':'playlists'
+ const owned=cloud?'username=? AND ':''
+ const who=cloud?[user]:[]
+ const find=id=>db.first('SELECT id,entries,importKey FROM '+lists+' WHERE '+owned+'importKey GLOB ?',
+  [...who,'wy:'+id+':*'])
+ async function list(){
+  const rows=await db.all('SELECT summary FROM playlist_subscriptions WHERE username=? ORDER BY rowid DESC',[user])
+  return rows.map(r=>JSON.parse(r.summary))
+ }
+ async function add(id){
+  const now=Date.now()
+  const before=await find(id)
+  const summary={id,name:'歌单 '+id,playlistId:before?.id||null,matched:0,total:0,processed:0,status:'syncing',
+   message:'等待首次同步',lastSync:null,nextSync:new Date(now).toISOString()}
+  return changes(await db.run('INSERT OR IGNORE INTO playlist_subscriptions(username,sourceId,revision,dueAt,summary,progress) VALUES(?,?,?,?,?,?)',
+   [user,id,randomUUID(),now,JSON.stringify(summary),JSON.stringify({importKey:before?.importKey})]))
+ }
+ async function remove(id,token){
+  await db.run('DELETE FROM playlist_subscriptions WHERE '+owner+(token?' AND revision=?':''),token?[user,id,token]:[user,id])
+ }
+ // A lease covers one bounded network batch. No DB transaction remains
+ // open while fetching the catalog, and an expired writer loses its token.
+ async function claim(id,scheduled,continuation){
+  const token=randomUUID(),now=Date.now()
+  const guard=scheduled?' AND dueAt<=?':continuation?" AND json_extract(summary,'$.status')='syncing'":''
+  const row=await db.first(`UPDATE playlist_subscriptions SET revision=?,leaseUntil=? WHERE ${owner}
+   AND leaseUntil<=?${guard} RETURNING summary,progress`,[token,now+90000,user,id,now,...(scheduled?[now]:[])])
+  if(!row)return null
+  return {id,token,summary:JSON.parse(row.summary),progress:JSON.parse(row.progress)}
+ }
+
+ async function save(job,summary,progress,batch){
+  const {id,token}=job
+  const revision=randomUUID(),guard=[user,id,revision]
+  const sql=[]
+  const dueAt=summary.nextSync?Date.parse(summary.nextSync):null
+  const args=[revision,JSON.stringify(summary),JSON.stringify(progress),dueAt,user,id,token]
+  let check=''
+  if(batch){
+   // Re-check the list at commit time. Only its membership is managed.
+   const before=batch.before
+   if(before){
+    check=' AND EXISTS(SELECT 1 FROM '+lists+' WHERE '+owned+'id=? AND entries=? AND importKey=?)'
+    args.push(...who,before.id,before.entries,before.importKey)
+   }else{
+    check=' AND NOT EXISTS(SELECT 1 FROM '+lists+' WHERE '+owned+'importKey GLOB ?)'
+    args.push(...who,'wy:'+id+':*')
+   }
+  }
+  sql.push(['UPDATE playlist_subscriptions SET revision=?,summary=?,progress=?,dueAt=?,leaseUntil=0 WHERE '+owner+' AND revision=?'+check,args])
+  if(batch?.tracks.length){
+   sql.push([`INSERT OR IGNORE INTO playlist_sync_pending(username,sourceId,trackId,payload)
+    SELECT ?,?,json_extract(value,'$.id'),value FROM json_each(?) WHERE ${ownsRevision}`,
+    [user,id,JSON.stringify(batch.tracks),...guard]])
+  }
+  if(batch?.entries){
+   const {importKey,entries,before}=batch
+   const date=summary.lastSync
+   const staged=' FROM playlist_sync_pending WHERE '+owner+' AND '+ownsRevision
+   const fields=['source','sourceId','title','artist','album','duration','refs','coverUrl']
+    .map(key=>"json_extract(payload,'$."+key+"')")
+   if(cloud){
+    sql.push([`INSERT OR IGNORE INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added)
+     SELECT ?,trackId,${fields.join(',')},?`+staged,[user,date,user,id,...guard]])
+   }else{
+    sql.push(['INSERT OR IGNORE INTO lx_tracks(id,source,sourceId,title,artist,album,duration) SELECT trackId,'+
+     fields.slice(0,6).join(',')+staged,[user,id,...guard]])
+    sql.push(['INSERT OR IGNORE INTO lx_identifiers(id,extra) SELECT trackId,'+fields[6]+staged,[user,id,...guard]])
+    sql.push(['INSERT OR IGNORE INTO lx_added(id,added) SELECT trackId,?'+staged,[date,user,id,...guard]])
+   }
+   if(!before){
+    sql.push([`INSERT INTO ${lists}(id,${cloud?'username,':''}name,comment,shared,created,changed,entries,importKey)
+     SELECT ?,${cloud?'?,':''}?,'网易云公开歌单订阅',0,?,?,?,? WHERE ${ownsRevision}`,
+     [summary.playlistId,...who,summary.name,date,date,entries,importKey,...guard]])
+   }else if(entries!==before.entries||importKey!==before.importKey){
+    sql.push([`UPDATE ${lists} SET entries=?,importKey=?,changed=? WHERE ${owned}id=? AND ${ownsRevision}`,
+     [entries,importKey,date,...who,before.id,...guard]])
+   }
+  }
+  if(!progress.pending)sql.push(['DELETE FROM playlist_sync_pending WHERE '+owner+' AND '+ownsRevision,[user,id,...guard]])
+  const [result]=await db.batch(sql)
+  return changes(result)>0
+ }
+
+ function snapshot({track,coverUrl}){
+  return {id:identify(track),source:track.source,sourceId:track.sourceId,title:track.title,artist:track.artist,
+   album:track.album||'',duration:track.duration||0,refs:refsForStorage(track),coverUrl:coverUrl||track.coverUrl||null}
+ }
+ return {list,find,add,remove,claim,save,snapshot,
+  has:id=>db.first('SELECT 1 FROM playlist_subscriptions WHERE '+owner,[user,id]),
+  due:now=>db.all('SELECT sourceId,dueAt FROM playlist_subscriptions WHERE username=? AND dueAt<=? AND leaseUntil<=? ORDER BY dueAt LIMIT 4',[user,now,now])}
+}

@@ -16,6 +16,7 @@ import {cloudSettingsHtml} from './settings-html.js'
 import {clean,formatSong} from './track.js'
 import {isSafePublicHttpUrl} from './cloud-lx-wasm.js'
 import {privateHeaders,md5Hex,safeEq,parseUsers} from './auth.js'
+import {syncCloudSubscriptions} from './subscriptions.js'
 import {handleApi} from './settings-api.js'
 import {queueSelection,restoreQueue} from '../shared/play-queue.js'
 import {findTracks,persistTracks,findTrack,findTrackByMeta,beginCatalogRead,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
@@ -84,7 +85,15 @@ function prewarmNextTracks(db,username,trackId,ctx){
 
 export default {
  async scheduled(event,env,ctx){
-  if(env?.DB)ctx.waitUntil(Promise.all([refreshChartsInD1(env),refreshPool(env.DB,true).catch(()=>null)]).then(([count])=>count))
+  if(!env?.DB)return
+  // Separate subscription searches from the half-hourly chart refresh.
+  // Older installations have a single 30-minute trigger and still run both.
+  const frequent=event.cron==='*/2 * * * *'
+  const charts=new Date(event.scheduledTime).getUTCMinutes()%30===0
+  const tasks=[]
+  if(!frequent||charts)tasks.push(refreshChartsInD1(env),refreshPool(env.DB,true).catch(()=>null))
+  if(!frequent||!charts)tasks.push(syncCloudSubscriptions(env).catch(()=>console.warn('Playlist sync deferred')))
+  ctx.waitUntil(Promise.all(tasks).then(([count])=>count))
  },
  async fetch(req,env,ctx){
   const u=new URL(req.url.replace(/^([^:]+:\/\/[^/]+)\/{2,}/,'$1/'))

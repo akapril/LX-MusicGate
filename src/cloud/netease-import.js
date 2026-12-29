@@ -4,7 +4,7 @@ import {importPlaylistBatch} from '../providers/netease-batches.js'
 import {searchAll} from './search.js'
 import {evictUserTrack} from './track-store.js'
 
-async function readJson(url){
+export async function readJson(url){
  const res=await fetch(url,{headers:defaultHeaders,redirect:'manual',signal:AbortSignal.timeout(6000)})
  if(res.status!==200||!res.body)throw Error('NETEASE_UNAVAILABLE')
  let size=0,text=''
@@ -27,13 +27,14 @@ export function importCloudPlaylist(db,user,id,next){
    const {entries,importKey}=assemble(hits.map(hit=>hit.track.id))
    // Conditional writes in the same D1 batch prevent simultaneous retries
    // from creating copies, replacing user edits or saving orphan tracks.
+   const manual=' AND NOT EXISTS(SELECT 1 FROM playlist_subscriptions WHERE username=? AND sourceId=?)'
    const write=before
-    ?db.prepare('UPDATE user_playlists SET entries=?,importKey=?,changed=? WHERE username=? AND id=? AND entries=? AND importKey=?')
-      .bind(entries,importKey,now,user,listId,before.entries,before.importKey)
+    ?db.prepare('UPDATE user_playlists SET entries=?,importKey=?,changed=? WHERE username=? AND id=? AND entries=? AND importKey=?'+manual)
+      .bind(entries,importKey,now,user,listId,before.entries,before.importKey,user,id)
     :db.prepare(`INSERT INTO user_playlists(id,username,name,comment,shared,created,changed,entries,importKey)
       SELECT ?,?,?,'网易云公开歌单导入',0,?,?,?,?
-      WHERE NOT EXISTS(SELECT 1 FROM user_playlists WHERE username=? AND importKey GLOB ?)`)
-      .bind(listId,user,name,now,now,entries,importKey,user,prefix+'*')
+      WHERE NOT EXISTS(SELECT 1 FROM user_playlists WHERE username=? AND importKey GLOB ?)`+manual)
+      .bind(listId,user,name,now,now,entries,importKey,user,prefix+'*',user,id)
    const tracks=hits.map(({track:r,coverUrl})=>db.prepare(`INSERT OR IGNORE INTO user_tracks
      (username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added)
      SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(

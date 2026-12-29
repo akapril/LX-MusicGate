@@ -10,7 +10,7 @@
     { "pattern": "music.example.com", "custom_domain": true }
   ],
   "triggers": {
-    "crons": ["*/30 * * * *"]
+    "crons": ["*/2 * * * *"]
   },
   "rules": [
     { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }

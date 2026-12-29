@@ -1,3 +1,4 @@
+import {collectionSubscriptions} from './subscriptions.mjs'
 import {collectionBackup} from './account-backup.mjs'
 import {validPlatform} from '../shared/lx-platforms.js'
 import {refsForStorage,storedFallbackTracks} from '../shared/track-match.js'
@@ -142,6 +143,8 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   const netease={
     load:prefix=>db.prepare('SELECT id,entries,importKey FROM playlists WHERE importKey GLOB ?').get(prefix+'*'),
     save:({prefix,before,name,hits,assemble})=>atomic(()=>{
+      const sourceId=prefix.split(':')[1]
+      if(subscriptions.has(sourceId))return false
       const current=netease.load(prefix)
       if(current?.id!==before?.id||current?.entries!==before?.entries||current?.importKey!==before?.importKey)return false
       const ids=hits.map(({track})=>storeTrack(track,trackId(track)))
@@ -449,5 +452,6 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     return null
   }
   const backup=collectionBackup(db,atomic,()=>transient.clear())
-  return {backup,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
+  const subscriptions=collectionSubscriptions(db,username,atomic,trackId)
+  return {backup,subscriptions,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
 }

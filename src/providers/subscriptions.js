@@ -1,0 +1,117 @@
+import {randomUUID} from 'node:crypto'
+import {syncPlaylistBatch} from './playlist-sync.js'
+
+export const subscriptionActions=['listSubscriptions','subscribePlaylist','syncSubscription','unsubscribePlaylist']
+const minute=60000,hour=60*minute,day=24*hour
+const iso=ms=>new Date(ms).toISOString()
+const failures={
+ SYNC_PRIVATE:'无法读取私密歌单，请确认歌单已公开。',
+ SYNC_MISSING:'找不到该歌单，请检查链接或 ID。',
+ SYNC_EDITED:'本地歌单已编辑或删除，自动同步已暂停。请保留本地版本或取消订阅。',
+ SYNC_CHANGED:'源歌单在同步期间发生变化，稍后会重新检查。',
+ SYNC_INCOMPLETE:'未能取得完整的公开歌单，已保留原内容。',
+ SYNC_TOO_LARGE:'歌单超过 10,000 首，已保留原内容。',
+ SYNC_UNMATCHED:'未匹配到可用曲目，已保留原内容。',
+ SYNC_EMPTY:'源歌单为空，已保留原内容。'
+}
+const unavailable='暂时无法读取或匹配公开歌单，稍后会重试。'
+const busy='同步正在进行或已结束，请刷新列表查看。'
+export const subscribed='此歌单已订阅，请在「我的订阅」中点击「立即同步」。'
+
+function subscriptionId(input){
+ const text=String(input||'').trim()
+ if(!text||text.length>2048)return null
+ if(/^\d+$/.test(text))return text
+ // Parse the playlist route only. A song, album or user URL also carries an id.
+ const link=/(?:^|\s|[：:])(?:https?:\/\/)?(?:[a-z0-9-]+\.)*music\.163\.com\/(?:#\/)?((?:m\/)?playlist[?\/][^\s]+)/i.exec(text)
+ const route=link?.[1]||text
+ const path=/^(?:m\/)?playlist\/(\d+)(?:[/?#]|$)/i.exec(route)
+ if(path)return path[1]
+ const query=/^(?:m\/)?playlist\?([^#]+)/i.exec(route)
+ return query?new URLSearchParams(query[1]).get('id'):null
+}
+
+async function syncOne(id,service,{scheduled=false,continuation=false,initial=false}={}){
+ const {store,readJson,search}=service
+ const job=await store.claim(id,scheduled,continuation)
+ if(!job)return {message:busy}
+ const {summary,progress}=job
+ try{
+  const before=await store.find(id)
+  if(summary.playlistId!==(before?.id??null)||
+     progress.importKey&&before?.importKey!==progress.importKey)throw Error('SYNC_EDITED')
+  const batch=await syncPlaylistBatch(id,{existing:before,...progress},{readJson,search})
+  const tracks=batch.hits.map(store.snapshot)
+  const {entries,importKey,saved,pending,matched,processed}=batch.finish(tracks.map(t=>t.id))
+  const now=Date.now(),{total,name}=batch
+  const next={...summary,name,matched,total,processed,
+   playlistId:before?.id||(pending?null:'pl-'+randomUUID()),
+   lastSync:pending?summary.lastSync:iso(now),
+   nextSync:iso(now+(pending?minute:day)),
+   status:pending?'syncing':'ready',
+   message:pending?'已处理 '+processed+'/'+total+' 首，正在同步。':
+    '已同步 '+matched+'/'+total+' 首。'+(matched<total?'未匹配的曲目将在下次重试。':'')}
+  const state={pending,saved:saved||progress.saved,importKey:importKey||before?.importKey}
+  if(!await store.save(job,next,state,{before,tracks,entries,importKey}))throw Error('SYNC_EDITED')
+  if(!pending&&entries!==before?.entries)service.published?.(saved.slots)
+  return {next:pending?id:null,message:next.message}
+ }catch(error){
+  const code=error.message
+  const conflict=code==='SYNC_EDITED'
+  const message=failures[code]||unavailable
+  if(initial&&['SYNC_MISSING','SYNC_PRIVATE','SYNC_TOO_LARGE','SYNC_EMPTY'].includes(code)){
+   await store.remove(id,job.token)
+   return {invalid:true,message}
+  }
+  const reset=conflict||['SYNC_CHANGED','SYNC_INVALID','SYNC_UNMATCHED'].includes(code)
+  const backoff=progress.backoff?Math.min(day,progress.backoff*2):hour
+  const next={...summary,status:conflict?'conflict':'error',message,
+   nextSync:conflict?null:iso(Date.now()+(code==='SYNC_TOO_LARGE'?day:backoff))}
+  const retry={...progress,backoff}
+  if(reset)retry.pending=null
+  // A cancellation or another owner of the lease wins over this late reply.
+  if(!await store.save(job,next,retry))return {message:busy}
+  return {message}
+ }
+}
+
+export async function subscriptionRequest(data,service){
+ const fail=(message,status=400)=>({status,body:{ok:false,message}})
+ if(!service)return fail('当前账号的歌单库不可用。',503)
+ const {store,search}=service
+ try{
+  const {action}=data
+  const respond=async(result={})=>({status:200,body:{ok:true,next:null,...result,subscriptions:await store.list()}})
+  if(action==='listSubscriptions')return await respond()
+  const add=action==='subscribePlaylist'
+  const id=add?subscriptionId(data.input):data.id
+  if(typeof id!=='string'||!/^[1-9]\d{0,19}$/.test(id))return fail('请输入有效的网易云公开歌单链接或 ID。')
+  if(action==='unsubscribePlaylist'){
+   await store.remove(id)
+   return await respond({message:'已取消订阅，保留已同步的歌单。'})
+  }
+  if(!search)return fail('当前未开启在线搜索。')
+  if(add){
+   if(!await store.add(id))return await respond({message:'已订阅此歌单，可在我的订阅中手动同步。'})
+  }else if(!await store.has(id))return fail('未找到此订阅。',404)
+  const result=await syncOne(id,service,{initial:add,continuation:!add&&data.continue===true})
+  if(result.invalid)return fail(result.message)
+  return await respond(result)
+ }catch{return fail('订阅操作未完成，请稍后重试。',503)}
+}
+
+// Rotate unfinished lists behind other due accounts. Workers use one batch
+// per invocation since each song can consume three outbound requests.
+export async function runDueSubscriptions(rows,getService,budget=1){
+ const start=Date.now(),queue=[...rows]
+ while(queue.length&&budget>0&&Date.now()-start<20000){
+  budget--
+  const {username,sourceId,resume}=queue.shift()
+  try{
+   const service=getService(username)
+   if(!service?.search)continue
+   const result=await syncOne(sourceId,service,resume?{continuation:true}:{scheduled:true})
+   if(result.next)queue.push({username,sourceId,resume:true})
+  }catch{console.warn('Playlist sync deferred')}
+ }
+}

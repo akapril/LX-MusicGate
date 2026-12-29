@@ -1,3 +1,5 @@
+import {subscriptionActions,subscriptionRequest,subscribed} from '../providers/subscriptions.js'
+import {cloudSubscriptions} from './subscriptions.js'
 import {accountBackup,backupActions} from '../shared/account-backup.js'
 import {cloudBackup} from './account-backup.js'
 import {parseNeteaseInput} from '../providers/netease-core.js'
@@ -29,6 +31,11 @@ export async function handleApi(req,env){
  if(typeof u!=='string'||typeof p!=='string'||!users[u]||!safeEq(p,users[u]))return Response.json({ok:false,message:'账号或密码错误'},{status:401})
  const db=env.DB
  const admin=u==='lx'
+ if(subscriptionActions.includes(data.action)){
+  const service=await cloudSubscriptions(db,u).catch(()=>null)
+  const {body,status}=await subscriptionRequest(data,service)
+  return Response.json(body,{status,headers:privateHeaders})
+ }
  if(backupActions.includes(data.action)){
   const {body,status}=await accountBackup(data,u,cloudBackup(env,u))
   return Response.json(body,{status,headers:privateHeaders})
@@ -44,6 +51,8 @@ export async function handleApi(req,env){
   const parsed=parseNeteaseInput(data.input,'playlist')
   if(parsed?.type!=='playlist')return Response.json({ok:false,message:'请输入有效网易云歌单链接或 ID'},{status:400})
   try{
+   const {store}=await cloudSubscriptions(db,u)
+   if(await store.has(parsed.id))return Response.json({ok:false,message:subscribed},{status:409,headers:privateHeaders})
    const result=await importCloudPlaylist(db,u,parsed.id,data.next)
    return Response.json(result,{status:result.ok?200:400,headers:privateHeaders})
   }catch{return Response.json({ok:false,message:'导入网易云歌单失败，请确认歌单已公开并重新导入。'},{status:502})}

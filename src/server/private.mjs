@@ -47,6 +47,12 @@ if(!testing){
   setTimeout(tick,age>=0&&age<poolDay?poolDay-age:poolDay).unref()
  }
  void tick()
+ const sync=async()=>{
+  try{await panel.syncSubscriptions(user=>userCollections.has(user)||existsSync(new URL(user+'.db',usersDir)))}
+  catch{console.warn('Playlist sync deferred')}
+  finally{setTimeout(sync,60000).unref()}
+ }
+ setTimeout(sync,15000).unref()
 }
 const chartRefreshMs=Math.max(5*60*1000,Number(process.env.LX_CHART_REFRESH_MS)||30*60*1000)
 if(!testing&&panel.lxStreamEnabled){

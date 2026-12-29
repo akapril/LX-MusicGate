@@ -1,3 +1,4 @@
+import {subscriptionActions,subscriptionRequest,runDueSubscriptions,subscribed} from '../providers/subscriptions.js'
 import {accountBackup,backupActions} from '../shared/account-backup.js'
 import {lyricScorer} from '../shared/lyrics.js'
 import {validPlatform,platforms} from '../shared/lx-platforms.js'
@@ -12,7 +13,7 @@ import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSour
 import {createLXStream,openPublic} from '../lx/lx-stream.mjs'
 import {createLXExtras} from '../lx/lx-extras.mjs'
 import {createLXCharts} from '../providers/lx-charts.mjs'
-import {parseNeteaseInput,fetchNeteaseUserPlaylists,importNeteasePlaylist} from '../providers/netease-import.mjs'
+import {parseNeteaseInput,fetchNeteaseUserPlaylists,importNeteasePlaylist,readJson as readPlaylistJson} from '../providers/netease-import.mjs'
 import {authorizedService} from '../library/authorized-service.mjs'
 import {connectedLibrary} from '../library/connected-library.mjs'
 import {importScript} from '../lx/source-import.mjs'
@@ -75,6 +76,24 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   }catch(e){usersWritable=e.code==='ENOENT'}
  }
  const accountCollection=username=>collectionsFor?.(username)??(username==='lx'?collections:null)
+ function subscriptions(username){
+  const store=accountCollection(username)?.subscriptions
+  if(!store)return null
+  return {store,search:fallbackSearch,readJson:url=>readPlaylistJson(url,open)}
+ }
+ async function syncSubscriptions(available=()=>true){
+  if(!fallbackSearch)return
+  const rows=[]
+  for(const username of Object.keys(users)){
+   try{
+    if(!available(username))continue
+    const service=subscriptions(username)
+    if(service)for(const row of await service.store.due(Date.now()))rows.push({username,...row})
+   }catch{console.warn('Unable to check playlist subscriptions for one account')}
+  }
+  rows.sort((a,b)=>a.dueAt-b.dueAt)
+  await runDueSubscriptions(rows,username=>users[username]?subscriptions(username):null,8)
+ }
  const listUsers=()=>Object.keys(users).map(username=>({
   username,primary:username==='lx',playlists:accountCollection(username)?.playlistCount?.()||0
  }))
@@ -291,6 +310,10 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   try{data=await request.json()}catch{return fail('请求格式错误')}
   if(!check(data?.u,data?.p))return fail('用户名或密码错误，或登录已过期',401)
   const admin=data.u==='lx'
+  if(subscriptionActions.includes(data.action)){
+   const {body,status}=await subscriptionRequest(data,subscriptions(data.u))
+   return send(body,status)
+  }
   if(backupActions.includes(data.action)){
    const store=backupFor(data.u)
    if(!store)return fail('账号数据暂不可用。',503)
@@ -317,6 +340,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
     const target=accountCollection(data.u)
     if(!target)return fail('当前账号的歌单库不可用。',503)
     const store=target.netease
+    if(await target.subscriptions?.has(parsed.id))return fail(subscribed,409)
     const result=await importNeteasePlaylist(parsed.id,data.next,{open,search:fallbackSearch,store:{
      load:store.load,
      save:batch=>{
@@ -569,7 +593,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   const res=await lxExtras.getLyrics('getLyrics',match,username)
   return res?.lyrics?.value?{lyrics:{artist:artist||res.lyrics.artist,title:title||res.lyrics.title,value:res.lyrics.value}}:null
  }
- return {users,get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
+ return {users,syncSubscriptions,get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,
   lxCoverForId,

@@ -125,3 +125,18 @@ CREATE TABLE IF NOT EXISTS meta_tracks (
   coverUrl TEXT,
   updatedAt INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS playlist_subscriptions (
+  username TEXT NOT NULL, sourceId TEXT NOT NULL, revision TEXT NOT NULL,
+  dueAt INTEGER, leaseUntil INTEGER NOT NULL DEFAULT 0,
+  summary TEXT NOT NULL, progress TEXT NOT NULL DEFAULT '{}',
+  PRIMARY KEY (username,sourceId)
+ );
+
+CREATE TABLE IF NOT EXISTS playlist_sync_pending (
+  username TEXT NOT NULL, sourceId TEXT NOT NULL, trackId TEXT NOT NULL, payload TEXT NOT NULL,
+  PRIMARY KEY (username,sourceId,trackId),
+  FOREIGN KEY (username,sourceId) REFERENCES playlist_subscriptions(username,sourceId) ON DELETE CASCADE
+ );
+
+CREATE INDEX IF NOT EXISTS idx_playlist_sync_due ON playlist_subscriptions(dueAt);

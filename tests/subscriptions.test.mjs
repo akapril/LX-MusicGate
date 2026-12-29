@@ -1,0 +1,325 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {pathToFileURL} from 'node:url'
+import {Readable} from 'node:stream'
+import {DatabaseSync} from 'node:sqlite'
+import {collection} from '../src/library/collection.mjs'
+import {createPanel} from '../src/settings/panel.mjs'
+import {loadWorker} from '../scripts/load-worker.mjs'
+
+async function fixture(t,cloud){
+ const dir=mkdtempSync(join(tmpdir(),'lx-sync-test-'))
+ const source={ids:[1,2,3],reads:0,offline:false,wait:null}
+ const song=id=>({id,name:'样本'+id,ar:[{name:'测试组'}],dt:180000})
+ async function read(url){
+  if(url.pathname.endsWith('/playlist/detail')){
+   source.reads++
+   if(source.wait){source.started.resolve();await source.wait.promise}
+   if(source.offline)throw Error('offline')
+   if(source.missing)return {code:404}
+   return {code:200,playlist:{id:url.searchParams.get('id'),name:'公开歌单',privacy:source.private?10:0,trackCount:source.ids.length,
+    tracks:source.ids.map(song),trackIds:source.ids.map(id=>({id}))}}
+  }
+  return {songs:JSON.parse(url.searchParams.get('c')).map(x=>song(x.id))}
+ }
+ const search=q=>{
+  const n=q.match(/样本(\d+)/)?.[1]
+  return n?[{source:'kw',sourceId:n,title:'样本'+n,artist:'测试组',duration:180,refs:{rid:n}}]:[]
+ }
+ const env={MUSIC_PASS:'fixture',USERS_JSON:'{"guest":"fixture"}'}
+ let dispatch,scheduled,restart,sql
+ function database(fn){
+  if(cloud)return fn(sql)
+  const conn=new DatabaseSync(join(dir,'guest.db'))
+  try{return fn(conn)}finally{conn.close()}
+ }
+ source.pending=()=>database(db=>db.prepare('SELECT COUNT(*) AS n FROM playlist_sync_pending').get().n)
+ source.failPublication=on=>database(db=>db.exec(on?
+  "CREATE TRIGGER reject_sync BEFORE INSERT ON "+(cloud?'user_playlists':'playlists')+" BEGIN SELECT RAISE(ABORT,'write failed'); END":
+  'DROP TRIGGER reject_sync'))
+ let stores={}
+ t.after(()=>{sql?.close();for(const s of Object.values(stores))s.close();rmSync(dir,{force:true,recursive:true})})
+ if(cloud){
+  sql=new DatabaseSync(':memory:')
+  sql.exec(readFileSync('cloud-schema.sql','utf8'))
+  sql.exec('DROP TABLE IF EXISTS playlist_sync_pending; DROP TABLE IF EXISTS playlist_subscriptions')
+  // Suppress unrelated chart/pool requests in the scheduled Worker.
+  sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('preferences',?,'')").run('{"enabledCharts":[]}')
+  sql.prepare("INSERT INTO lx_scripts(id,script,profile,updatedAt) VALUES('pool_meta','{}',?,'')").run(JSON.stringify({updatedAt:new Date().toISOString(),count:1}))
+  const DB={prepare(query){
+   const s=sql.prepare(query)
+   function bind(...args){
+    return {bind,run:async()=>query.startsWith('SELECT')?{results:s.all(...args)}:s.run(...args),first:async()=>s.get(...args),all:async()=>({results:s.all(...args)})}
+   }
+   return bind()
+  },async batch(stmts){
+   sql.exec('BEGIN')
+   try{const r=await Promise.all(stmts.map(s=>s.run()));sql.exec('COMMIT');return r}
+   catch(e){sql.exec('ROLLBACK');throw e}
+  }}
+  env.DB=DB
+  t.mock.method(globalThis,'fetch',async raw=>{
+   const url=new URL(raw)
+   if(url.hostname==='music.163.com')return Response.json(await read(url))
+   if(url.hostname==='search.kuwo.cn')return Response.json({abslist:search(url.searchParams.get('all')).map(x=>({
+    MUSICRID:'MUSIC_'+x.sourceId,SONGNAME:x.title,ARTIST:x.artist,DURATION:x.duration
+   }))})
+   return Response.json({})
+  })
+  const {default:worker}=await loadWorker('src/cloud/cloud-music-worker.js')
+  dispatch=req=>worker.fetch(req,env)
+  scheduled=async(event={})=>{
+   const tasks=[]
+   await worker.scheduled(event,{...env},{waitUntil:p=>tasks.push(p)})
+   await Promise.all(tasks)
+  }
+  restart=()=>{env.DB={...DB}}
+ }else{
+  restart=()=>{
+   for(const c of Object.values(stores))c.close()
+   for(const username of ['lx','guest'])stores[username]=collection(join(dir,username+'.db'),{username})
+   const panel=createPanel({testing:true,dataDir:pathToFileURL(dir+'/'),pass:'fixture',collections:stores.lx,
+    collectionsFor:u=>{if(source.broken===u)throw Error('DB unavailable');return stores[u]},fallbackSearch:async q=>search(q),
+    open:async url=>Object.assign(Readable.from([JSON.stringify(await read(new URL(url)))]),{statusCode:200})})
+   panel.users.guest='fixture'
+   dispatch=req=>panel.handle(req)
+   scheduled=()=>panel.syncSubscriptions()
+  }
+  restart()
+ }
+ async function send(action,fields={},u='guest'){
+  const res=await dispatch(new Request('https://example.org/api/sources',{method:'POST',
+   headers:{'content-type':'application/json'},body:JSON.stringify({u,p:'fixture',action,...fields})}))
+  return {...await res.json(),code:res.status}
+ }
+ const titles=async(u='guest')=>{
+  const {backup}=await send('exportBackup',{},u)
+  assert.ok(backup)
+  return backup.playlists.map(p=>p.entries.map(id=>backup.tracks.find(t=>t.id===id)?.title))
+ }
+ const edit=(id,remove=false)=>{
+  if(cloud){
+   const q=remove?'DELETE FROM user_playlists':"UPDATE user_playlists SET entries=json_remove(entries,'$[0]')"
+   sql.prepare(q+' WHERE id=?').run(id)
+  }else stores.guest.handle(remove?'deletePlaylist':'updatePlaylist',new URLSearchParams({id,playlistId:id,songIndexToRemove:'0'}),[],'GET')
+ }
+ return {send,source,scheduled:event=>scheduled(event),restart,titles,edit,importAction:cloud?'importNetease':'importNeteasePlaylist'}
+}
+
+for(const cloud of [false,true]){
+ const side=cloud?'Cloud':'Node'
+ test(side+' an earlier manual import cannot publish into a subscription that started while reading metadata',async t=>{
+  const {send,source,importAction,titles}=await fixture(t,cloud)
+  source.ids=Array.from({length:15},(_,i)=>i+1)
+  const hold=source.wait=Promise.withResolvers()
+  source.started=Promise.withResolvers()
+  const manual=send(importAction,{input:'27'})
+  await source.started.promise
+  source.wait=null
+  const first=await send('subscribePlaylist',{input:'27'})
+  assert.equal(first.next,'27')
+  hold.resolve()
+  assert.equal((await manual).ok,false)
+  assert.deepEqual(await titles(),[])
+  assert.equal(source.pending(),9)
+  await send('unsubscribePlaylist',{id:'27'})
+  assert.equal(source.pending(),0)
+  assert.deepEqual(await titles(),[])
+ })
+
+ test(side+' publication failure rolls back new tracks and leaves the previous batch available for retry',async t=>{
+  const {send,source,titles}=await fixture(t,cloud)
+  source.ids=Array.from({length:11},(_,i)=>i+1)
+  await send('subscribePlaylist',{input:'24'})
+  source.failPublication(true)
+  const failed=await send('syncSubscription',{id:'24'})
+  assert.equal(failed.subscriptions[0].status,'error')
+  assert.deepEqual(await titles(),[])
+  assert.equal((await send('exportBackup')).backup.tracks.length,0)
+  assert.equal(source.pending(),9)
+  source.failPublication(false)
+  const retry=await send('syncSubscription',{id:'24'})
+  assert.equal(retry.subscriptions[0].status,'ready')
+  assert.deepEqual(await titles(),[source.ids.map(n=>'样本'+n)])
+  assert.equal(source.pending(),0)
+ })
+
+ test(side+' rejects unrelated links and leaves no recurring task for an empty or private source',async t=>{
+  const {send,source}=await fixture(t,cloud)
+  for(const input of ['https://music.163.com/song?id=15','https://other.invalid/?id=15','https://other.invalid/playlist?id=15','playlist?id=123456789012345678901','0']){
+   assert.equal((await send('subscribePlaylist',{input})).code,400,input)
+  }
+  assert.equal(source.reads,0)
+  source.missing=true
+  assert.equal((await send('subscribePlaylist',{input:'19'})).code,400)
+  source.missing=false
+  source.private=true
+  assert.equal((await send('subscribePlaylist',{input:'17'})).code,400)
+  source.private=false
+  source.ids=[]
+  assert.equal((await send('subscribePlaylist',{input:'18'})).code,400)
+  assert.deepEqual((await send('listSubscriptions')).subscriptions,[])
+ })
+
+ test(side+' remembers the original import through a failed first sync and respects a subsequent deletion',async t=>{
+  const {send,source,scheduled,edit,importAction,titles}=await fixture(t,cloud)
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  assert.equal((await send(importAction,{input:'15'})).ok,true)
+  const before=(await send('exportBackup')).backup.playlists[0].id
+  source.offline=true
+  const response=await send('subscribePlaylist',{input:'15'})
+  assert.equal(response.subscriptions[0].status,'error')
+  assert.equal(response.subscriptions[0].playlistId,before)
+  edit(before,true)
+  source.offline=false
+  now+=3600001
+  await scheduled()
+  assert.deepEqual(await titles(),[])
+  assert.equal((await send('listSubscriptions')).subscriptions[0].status,'conflict')
+ })
+
+ test(side+' manual import cannot compete with a subscription and a concurrent local edit wins',async t=>{
+  const {send,source,edit,importAction,titles}=await fixture(t,cloud)
+  const first=await send('subscribePlaylist',{input:'15'})
+  const id=first.subscriptions[0].playlistId
+  source.ids=[1,2,3,4]
+  const manual=await send(importAction,{input:'15'})
+  assert.equal(manual.code,409)
+  assert.match(manual.message,/我的订阅/)
+  assert.equal((await send(importAction,{input:'15'},'lx')).code,200)
+  source.wait=Promise.withResolvers()
+  source.started=Promise.withResolvers()
+  const late=send('syncSubscription',{id:'15'})
+  await source.started.promise
+  edit(id)
+  source.wait.resolve()
+  assert.equal((await late).subscriptions[0].status,'conflict')
+  assert.deepEqual(await titles(),[['样本2','样本3']])
+  await send('unsubscribePlaylist',{id:'15'})
+  assert.deepEqual(await titles('lx'),[['样本1','样本2','样本3','样本4']])
+ })
+
+ test(side+' scheduled work resumes a detached subscription and isolates unavailable accounts',async t=>{
+  const {send,source,restart,scheduled,titles}=await fixture(t,cloud)
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  source.ids=Array.from({length:24},(_,i)=>i+1)
+  const first=await send('subscribePlaylist',{input:'16'})
+  assert.equal(first.next,'16')
+  restart()
+  source.broken='lx'
+  const tick=()=>scheduled({cron:'*/2 * * * *',scheduledTime:Date.UTC(2026,5,10,5,2)})
+  now+=120000
+  await tick()
+  if(cloud){
+   assert.deepEqual(await titles(),[])
+   now+=120000
+   await tick()
+  }
+  assert.deepEqual(await titles(),[source.ids.map(n=>'样本'+n)])
+ })
+
+ test(side+' backs off temporary failures, then resets the schedule on success',async t=>{
+  const {source,send,scheduled}=await fixture(t,cloud)
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  source.offline=true
+  const first=await send('subscribePlaylist',{input:'15'})
+  assert.equal(Date.parse(first.subscriptions[0].nextSync),now+3600000)
+  now+=3600000
+  await scheduled()
+  assert.equal(Date.parse((await send('listSubscriptions')).subscriptions[0].nextSync),now+7200000)
+  now+=7200000
+  source.offline=false
+  await scheduled()
+  const ready=(await send('listSubscriptions')).subscriptions[0]
+  assert.equal(ready.status,'ready')
+  assert.equal(Date.parse(ready.nextSync),now+86400000)
+ })
+
+ test(side+' subscribes in resumable batches, publishes only at completion and scopes every operation by account',async t=>{
+  const {send,titles,source,restart}=await fixture(t,cloud)
+  assert.equal((await send('listSubscriptions',{p:'invalid'})).code,401)
+  assert.equal((await send('subscribePlaylist',{input:'user/home?id=12'})).code,400)
+  assert.equal((await send('listSubscriptions')).code,200)
+  source.ids=Array.from({length:11},(_,i)=>i+1)
+  const a=await send('subscribePlaylist',{input:'https://music.163.com/#/playlist?id=15'})
+  assert.equal(a.code,200)
+  assert.equal(a.next,'15')
+  assert.equal(a.subscriptions[0].status,'syncing')
+  assert.equal(a.subscriptions[0].processed,9)
+  assert.deepEqual(await titles(),[])
+  assert.equal((await send('exportBackup')).backup.tracks.length,0)
+  restart()
+  const ready=await send('syncSubscription',{id:a.next,continue:true})
+  assert.equal(ready.next,null)
+  assert.equal(ready.subscriptions[0].matched,11)
+  assert.deepEqual(await titles(),[source.ids.map(n=>'样本'+n)])
+  assert.equal((await send('listSubscriptions',{},'lx')).subscriptions.length,0)
+  assert.equal((await send('syncSubscription',{id:'15'},'lx')).code,404)
+  await send('unsubscribePlaylist',{id:'15'},'lx')
+  assert.equal((await send('subscribePlaylist',{input:'15'})).subscriptions.length,1)
+  assert.equal((await titles()).length,1)
+  const removed=await send('unsubscribePlaylist',{id:'15'})
+  assert.deepEqual(removed.subscriptions,[])
+  assert.equal((await titles()).length,1)
+ })
+
+ test(side+' adopts an existing import, follows the daily schedule, handles upstream failures and protects local edits',async t=>{
+  const {send,titles,source,scheduled,edit,importAction}=await fixture(t,cloud)
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  assert.equal((await send(importAction,{input:'15'})).ok,true)
+  const before=(await send('exportBackup')).backup.playlists[0].id
+  const first=await send('subscribePlaylist',{input:'15'})
+  assert.equal(first.code,200)
+  const sub=first.subscriptions[0]
+  assert.equal(sub.playlistId,before)
+  assert.equal(sub.status,'ready')
+  assert.equal(Date.parse(sub.nextSync)-Date.parse(sub.lastSync),86400000)
+  const reads=source.reads
+  source.ids=[3,4,1,1]
+  await scheduled()
+  assert.equal(source.reads,reads)
+  now+=86400001
+  await scheduled()
+  assert.deepEqual(await titles(),[['样本3','样本4','样本1','样本1']])
+  source.offline=true
+  const down=await send('syncSubscription',{id:'15'})
+  assert.equal(down.subscriptions[0].status,'error')
+  assert.deepEqual(await titles(),[['样本3','样本4','样本1','样本1']])
+  source.offline=false
+  edit(before)
+  const changed=await send('syncSubscription',{id:'15'})
+  assert.equal(changed.subscriptions[0].status,'conflict')
+  assert.equal(changed.subscriptions[0].nextSync,null)
+  assert.deepEqual(await titles(),[['样本4','样本1','样本1']])
+  edit(before,true)
+  assert.equal((await send('syncSubscription',{id:'15'})).subscriptions[0].status,'conflict')
+  assert.deepEqual(await titles(),[])
+ })
+
+ test(side+' cancellation wins over an in-flight sync and concurrent refreshes do not duplicate the playlist',async t=>{
+  const {send,titles,source}=await fixture(t,cloud)
+  const req=()=>send('subscribePlaylist',{input:'15'})
+  const results=await Promise.all([req(),req()])
+  assert.equal(results.every(x=>x.code===200),true)
+  assert.equal((await titles()).length,1)
+  source.ids=[9,8,7]
+  source.wait=Promise.withResolvers()
+  source.started=Promise.withResolvers()
+  const late=send('syncSubscription',{id:'15'})
+  await source.started.promise
+  const second=await send('syncSubscription',{id:'15'})
+  assert.equal(second.next,null)
+  await send('unsubscribePlaylist',{id:'15'})
+  source.wait.resolve()
+  await late
+  assert.deepEqual((await send('listSubscriptions')).subscriptions,[])
+  assert.deepEqual(await titles(),[['样本1','样本2','样本3']])
+ })
+}

@@ -8,7 +8,7 @@ export {matchNeteaseTracks,parseNeteaseInput} from './netease-core.js'
 
 const maxBodyBytes=2*1024*1024
 
-async function readJson(url,open=openPublic,timeoutMs=6000){
+export async function readJson(url,open=openPublic,timeoutMs=6000){
  const res=await open(url,{method:'GET',headers:{Accept:'application/json',...defaultHeaders},timeoutMs})
  try{
   if(res.statusCode!==200)return null
