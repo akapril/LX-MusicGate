@@ -9,7 +9,7 @@ import {openAudio} from './audio-proxy.js'
 import {normalizeLrc} from '../shared/lyrics.js'
 import {catalog,publicSong} from '../shared/catalog.js'
 import {poolActions} from '../providers/discovery-pool.js'
-import {searchPrefix} from '../providers/search-routing.js'
+import {routeSearch} from '../providers/search-routing.js'
 import {cloudSettingsHtml} from './settings-html.js'
 import {clean,formatSong} from './track.js'
 import {isSafePublicHttpUrl} from './cloud-lx-wasm.js'
@@ -172,20 +172,14 @@ export default {
   }
 
   if(['search','search2','search3'].includes(action)){
-   let q=(action==='search'?get('any'):get('query')).normalize('NFKC').trim().replace(/^[*"“《]+|[*"”》]+$/gu,'').trim()
-   q=q.replace(/^可播放(?:\s+|:\s*)/u,'').trim()
-   const {selected:sel,term}=searchPrefix(q)
-   q=term
-   let remote=[]
-   if(q&&sel!=='local'){
-    remote=await searchAll(q,sel?[sel]:['kw','tx','kg'])
+   const [{selected,rows:remote},stars]=await Promise.all([routeSearch(action,p,searchAll,req.method),ensureStars()])
+   if(remote.length){
     await rememberTracks(remote,db)
-    if(ctx?.waitUntil&&remote[0])ctx.waitUntil(resolveWithFallback(db,remote[0],ctx,{prewarm:true}).catch(()=>{}))
+    if(ctx?.waitUntil)ctx.waitUntil(resolveWithFallback(db,remote[0],ctx,{prewarm:true}).catch(()=>{}))
    }
-   const stars=await ensureStars()
-   const hits=remote.length?remote.map(r=>({...toSong(r),remoteHit:true})):await ensureBaseSongs()
-   const pClone=new URLSearchParams(p);pClone.set('query',q)
-   const res=catalog(hits,action,k=>pClone.get(k)||'',stars)
+   let hits=remote.length?remote.map(r=>({...toSong(r),remoteHit:true})):await ensureBaseSongs()
+   if(selected&&selected!=='local')hits=hits.filter(s=>s.source===selected)
+   const res=catalog(hits,action,get,stars)
    markStars(res,stars);return reply(res)
   }
 

@@ -9,7 +9,8 @@ const endpoints={
  tx:'https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=20&format=json&inCharset=utf8&outCharset=utf-8&w=',
  kg:'https://songsearch.kugou.com/song_search_v2?platform=WebFilter&pagesize=20&page=1&keyword='
 }
-const maxBytes=512*1024, maxTracks=20, maxActive=9, maxCached=90, ttl=180000
+const maxBytes=512*1024, maxTracks=20, maxActive=9, maxQueued=6, maxCached=90, ttl=180000
+const defaultTimeout=1800
 function keyword(input){
  if(typeof input!=='string'||input.length>180||/[\p{Cc}\p{Cf}]/u.test(input))return ''
  const q=input.normalize('NFKC').trim().replace(/\s+/gu,' ')
@@ -85,7 +86,7 @@ function track(source,r){
   return item
  }
  if(source==='kw'){
-  if(typeof r.MUSICRID!=='string'||!/^MUSIC_[1-9]\d{0,23}$/.test(r.MUSICRID))return
+  if(!id(r.MUSICRID)&&(typeof r.MUSICRID!=='string'||!/^MUSIC_[1-9]\d{0,23}$/.test(r.MUSICRID)))return
   row={rid:r.MUSICRID,name:label(r.SONGNAME),singer:label(r.ARTIST),album:label(r.ALBUM),duration:r.DURATION}
  }else if(source==='tx'){
   if(typeof r.songmid!=='string'||!(/^[A-Za-z0-9]{1,64}$/.test(r.songmid)))return
@@ -100,7 +101,7 @@ function track(source,r){
  if(!row.name||!row.singer||!/^\d{1,6}$/.test(row.duration)||Number(row.duration)<=0)return
  return parseRows([{name:'Search',list:[{source,...row}]}])[0].tracks[0]
 }
-function collect(source,text){
+function collect(source,text,decorate){
  const data=source==='kw'?parseKuwo(text):JSON.parse(text)
  const rows=source==='wy'?data.result?.songs:source==='mg'?data.songResultData?.result??data.songResultData?.songs??data.musics:
   source==='kw'?data.abslist:source==='tx'?data.data?.song?.list:data.data?.lists
@@ -109,7 +110,7 @@ function collect(source,text){
  for(const row of rows.slice(0,80)){
   try{
    const item=track(source,row)
-   if(item&&!results.has(item.sourceId))results.set(item.sourceId,item)
+   if(item&&!results.has(item.sourceId))results.set(item.sourceId,decorate?decorate(item,row):item)
    if(results.size>=maxTracks)break
   }catch{/* Drop malformed entries without hiding valid siblings. */}
  }
@@ -132,15 +133,46 @@ async function readBody(response){
  return text+decoder.decode()
 }
 
-export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=3000}={}){
- const cache=new Map(),pending=new Map()
- const timeout=Number.isFinite(timeoutMs)?Math.max(1,Math.min(10000,timeoutMs)):3000
+// Only promote exact matches. Preserve source order for ties and don't fold
+// recording markers away when a user explicitly asks for a live version.
+const fold=s=>s.normalize('NFKC').toLowerCase().replace(/[\s()（）【】\[\]]/gu,'')
+function rank(rows,query){
+ const q=fold(query)
+ const exact=[],other=[]
+ for(const row of rows){
+  const title=fold(row.title),artist=fold(row.artist)
+  if(q===title||q===title+artist||q===artist+title)exact.push(row)
+  else other.push(row)
+ }
+ return exact.concat(other)
+}
+
+export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defaultTimeout,decorate}={}){
+ const cache=new Map(),pending=new Map(),waiting=new Set()
+ const timeout=Number.isFinite(timeoutMs)?Math.max(1,Math.min(10000,timeoutMs)):defaultTimeout
+ let active=0
  async function request(source,q){
+  const budget=source==='wy'||source==='mg'?Math.min(timeout,1200):timeout
+  const end=Date.now()+budget
+  // A playlist import may occupy all nine slots briefly. Wait only a fraction
+  // of the original budget, then give up instead of adding another full timeout.
+  if(active<maxActive)active++
+  else{
+   const slot=Promise.withResolvers()
+   waiting.add(slot)
+   const timer=setTimeout(()=>{
+    waiting.delete(slot)
+    slot.reject(Error('Search busy'))
+   },Math.min(250,budget/3))
+   try{await slot.promise}finally{clearTimeout(timer)}
+  }
   const ctl=new AbortController()
   let timer
   try{
+   const remaining=end-Date.now()
+   if(remaining<=0)throw Error('Timeout')
    const expire=new Promise((_,reject)=>{
-    timer=setTimeout(()=>{ctl.abort();reject(Error('Timeout'))},source==='wy'||source==='mg'?Math.min(timeout,1200):timeout)
+    timer=setTimeout(()=>{ctl.abort();reject(Error('Timeout'))},remaining)
    })
    const load=async()=>{
     const response=await fetchImpl(endpoints[source]+encodeURIComponent(q),{
@@ -149,15 +181,20 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=3000}
     })
     return readBody(response)
    }
-   return collect(source,await Promise.race([load(),expire]))
-  }finally{clearTimeout(timer)}
+   return collect(source,await Promise.race([load(),expire]),decorate)
+  }finally{
+   clearTimeout(timer)
+   const [next]=waiting
+   if(next){waiting.delete(next);next.resolve()}
+   else active--
+  }
  }
  function lookup(source,q){
   const key=source+':'+q
   const saved=cache.get(key)
   if(saved&&saved.expires>Date.now())return saved.items
   if(pending.has(key))return pending.get(key)
-  if(pending.size>=maxActive)return []
+  if(waiting.size>=maxQueued)return []
   const task=request(source,q).then(items=>{
    cache.delete(key)
    if(cache.size>=maxCached)cache.delete(cache.keys().next().value)
@@ -177,6 +214,6 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=3000}
    const item=rows[i]
    if(item)tracks.push({...item,refs:{...item.refs}})
   }
-  return selected.length>1?mergeSearchRows(tracks):tracks
+  return rank(selected.length>1?mergeSearchRows(tracks):tracks,q)
  }
 }
