@@ -64,12 +64,14 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   }catch{return []}
  }
 
- async function tryPlayRow(req,row,{canRedirect=false,sourceLabel='lx-stream',allowOgg=true,deferOgg=false}={}){
+ async function tryPlayRow(req,row,{canRedirect=false,sourceLabel='lx-stream',allowOgg=true,deferOgg=false,finished}={}){
   let lastUrl
   for(let attempt=0;attempt<2;attempt++){
+   if(finished?.())return null
    if(req.signal?.aborted)return new Response(null,{status:499,headers:privateHeaders})
    const targetUrl=await resolve(row,attempt>0?{bypassCache:true,failedUrl:lastUrl}:{})
-   if(!targetUrl)return null
+   if(!targetUrl||finished?.())return null
+   if(req.signal?.aborted)return new Response(null,{status:499,headers:privateHeaders})
    lastUrl=targetUrl
    const directHttps=toDirectHttpsUrl(targetUrl)
    if(streamMode==='redirect'&&canRedirect&&directHttps){
@@ -99,7 +101,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   if(!enabled||!available()||!row)return null
   const stored=playableAlternatives(row)
   const skipPrimary=!enabledScripts(getConfig(),getProfile?.(),row.source).length
-  const hedgeFallback=!skipPrimary&&row.source!=='kw'&&!!fallbackSearch
+  const hedgeFallback=!skipPrimary&&row.source!=='kw'&&(stored.length>0||!!fallbackSearch)
   if(!hedgeFallback){
    let deferredOgg=null
    const primary=skipPrimary?null:await tryPlayRow(req,row,{canRedirect,sourceLabel:'lx-stream',deferOgg:true})
@@ -120,6 +122,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   }
   return await new Promise(done=>{
    let settled=false,deferredOgg=null,primaryDone=false,fallbackStarted=false,fallbackDone=false,hedgeTimer
+   const finished=()=>settled
    const cleanupDeferred=()=>{try{deferredOgg?.res?.destroy?.()}catch{};deferredOgg=null}
    const finish=value=>{
     if(settled)return
@@ -146,7 +149,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
       const alternatives=await findFallbackRows(row,stored)
       for(const alt of alternatives){
        if(settled||req.signal?.aborted)break
-       const res=await tryPlayRow(req,alt,{canRedirect,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:false})
+       const res=await tryPlayRow(req,alt,{canRedirect,finished,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:!deferredOgg})
        if(res instanceof Response){
         if(!settled){cleanupDeferred();finish(res);return}
         res.body?.cancel?.().catch(()=>{})
@@ -162,7 +165,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
    // Race known recordings immediately. Give fast primaries a head start before searching.
    // A definitive failure still calls startFallback directly.
    hedgeTimer=setTimeout(startFallback,stored.length?0:400)
-   tryPlayRow(req,row,{canRedirect,sourceLabel:'lx-stream',deferOgg:true}).then(result=>{
+   tryPlayRow(req,row,{canRedirect,finished,sourceLabel:'lx-stream',deferOgg:true}).then(result=>{
     primaryDone=true
     if(settled){
      if(result instanceof Response)result.body?.cancel?.().catch(()=>{})

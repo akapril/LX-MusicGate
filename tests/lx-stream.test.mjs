@@ -503,6 +503,39 @@ test('a fast primary redirect finishes without starting a remote fallback search
  assert.equal(searches,0)
 })
 
+test('stored alternatives can win while the primary is pending with catalog search off',async()=>{
+ const release=Promise.withResolvers()
+ const audio=[]
+ let primaryFinished=false
+ const track=warmRow('slow')
+ const alt={...track,source:'kw',sourceId:'fast',refs:{rid:'fast'}}
+ const stream=createLXStream({
+  enabled:true,mode:'proxy',getConfig:()=>({mode:'lx',script:demoScript,quality:'128k'}),
+  getProfile:()=>({sources:{kw:['128k'],tx:['128k']}}),
+  open:async url=>{
+   if(url.startsWith('https://cdn.example.com/')){
+    audio.push(url)
+    return mockResponse(200,{'content-type':'audio/mpeg'},Buffer.alloc(32,0x49))
+   }
+   if(new URL(url).searchParams.get('id')==='fast')return resolvedAudio('fast')
+   await release.promise
+   primaryFinished=true
+   return resolvedAudio('slow')
+  }
+ })
+ const timer=setTimeout(release.resolve,2000)
+ try{
+  const res=await stream.stream(new Request('http://localhost/rest/stream'),{...track,alts:[alt]})
+  assert.equal(res.headers.get('x-lx-source'),'lx-stream-fallback-kw')
+  await res.arrayBuffer()
+  assert.equal(primaryFinished,false)
+ }finally{clearTimeout(timer);release.resolve()}
+ // The slow URL can populate the cache, but must not open a second audio stream.
+ await stream.resolve(track)
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(audio,['https://cdn.example.com/fast.mp3'])
+})
+
 test('tx stream hedges a slow upstream with kw before the primary times out',async()=>{
  const script=`
  lx.on(lx.EVENT_NAMES.request, ({source}) => new Promise((resolve, reject) => {
