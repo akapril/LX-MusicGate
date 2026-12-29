@@ -109,11 +109,15 @@ for(const cloud of [false,true])test((cloud?'cloud':'private')+' settings limit 
   const req=route.request()
   if(req.url().endsWith('/settings'))return route.fulfill({contentType:'text/html',body:html})
   if(!req.url().endsWith('/api/sources'))return route.abort()
-  const {u,action}=req.postDataJSON()
+  const {u,action,next}=req.postDataJSON()
   if(u==='member'){
    guestActions.push(action)
    if(action==='read')return route.fulfill({json:{ok:true,user:u,admin:false}})
-   if(action===importAction)return route.fulfill({json:{ok:true,message:'已导入到当前账号'}})
+   if(action===importAction){
+    if(!next)return route.fulfill({json:{ok:true,message:'已匹配 9 首',next:{offset:9,revision:'first'}}})
+    assert.deepEqual(next,{offset:9,revision:'first'})
+    return route.fulfill({json:{ok:true,message:'已导入到当前账号'}})
+   }
    return route.fulfill({status:403,json:{ok:false}})
   }
   if(action==='read')return route.fulfill({json:{ok:true,user:u,admin:true,chartCount:3,
@@ -146,7 +150,7 @@ for(const cloud of [false,true])test((cloud?'cloud':'private')+' settings limit 
  await page.fill(cloud?'#wyInput':'#neteaseInput','123')
  await page.click(cloud?'#wyBtn':'#importNetease')
  await page.getByText('已导入到当前账号').waitFor()
- assert.deepEqual(guestActions,['read',importAction])
+ assert.deepEqual(guestActions,['read',importAction,importAction])
 })
 
 test('mobile admin changes immediately affect Subsonic and display settings',async t=>{

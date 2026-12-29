@@ -1,3 +1,4 @@
+import {playlistBatchesJs} from '../settings/source-actions.js'
 import {scriptControls,scriptControlsJs} from '../settings/script-controls.js'
 import {poolCard,poolJs,userCard,displayCard,managementJs,settingsStyles,settingsHeader,settingsTabs,settingsNavigation,diagnosticsHtml,diagnosticsJs} from '../settings/settings-components.js'
 
@@ -45,7 +46,7 @@ ${settingsHeader}
   ${displayCard}
   <div class="card">
    <h2><label for="wyInput">导入网易云公开歌单</label></h2>
-   <p class="note">歌单将保存到当前账号。</p>
+   <p class="note">每批保存到当前账号的「我的歌单」。再次导入只重试未完成的曲目。</p>
    <div class="tools"><input type="text" id="wyInput" placeholder="粘贴歌单链接 / 歌单 ID"></div>
    <button class="primary" id="wyBtn">导入歌单</button>
    <pre class="result" role="status" id="wyMsg" hidden></pre>
@@ -140,9 +141,15 @@ $('probeBtn').onclick=async()=>{
   $('statusMsg').textContent=['搜索 '+d.searchMs+' ms（酷我 '+sc.kw+' / QQ '+sc.tx+' / 酷狗 '+sc.kg+'）','WASM · '+w,'试解 1 · '+fmt(d.firstResolve),'试解 2 · '+fmt(d.secondResolve)].join('\\n')
  }catch(e){$('statusMsg').textContent=e.message}
 }
+${playlistBatchesJs}
 $('wyBtn').onclick=async()=>{
+ const input=$('wyInput').value.trim()
+ $('wyBtn').disabled=$('wyInput').disabled=true
  $('wyMsg').hidden=false;$('wyMsg').textContent='正在读取网易云歌单并匹配曲目…'
- try{const d=await call('importNetease',{input:$('wyInput').value.trim()});$('wyMsg').textContent=d.message}catch(e){$('wyMsg').textContent=e.message}
+ try{
+  await importBatches(next=>call('importNetease',{input,next}),message=>{$('wyMsg').textContent=message},()=>true)
+ }catch(e){$('wyMsg').textContent=e.message}
+ finally{$('wyBtn').disabled=$('wyInput').disabled=false}
 }
 </script></body></html>`
 }

@@ -1,11 +1,12 @@
-import {stripParens,matchesFallbackTrack,refsForStorage} from '../shared/track-match.js'
+import {parseNeteaseInput} from '../providers/netease-core.js'
+import {importCloudPlaylist} from './netease-import.js'
 import {displaySettings,validDisplay} from '../settings/display-settings.js'
 import {probeTrack,failure} from '../shared/diagnostics.js'
 import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from '../lx/lx-scripts.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
 import {searchProvider,searchAll,clearSearchCache} from './search.js'
 import {privateHeaders,parseUsers,safeEq} from './auth.js'
-import {clearTrackCache,evictUserTrack,trackCacheSize} from './track-store.js'
+import {clearTrackCache,trackCacheSize} from './track-store.js'
 import {clearCoverCache} from './extras.js'
 import {preferences,poolStatus,refreshPool,refreshChartsInD1,hasFreshCharts,clearChartCache} from './discovery.js'
 import {history,playback,sourceHealth,getActiveScript,ensureCircuitHydrated,checkAudio,clearPlaybackCache,playbackCacheStats} from './playback.js'
@@ -34,32 +35,12 @@ export async function handleApi(req,env){
   return Response.json({ok:true,pool:await poolStatus(db),user:u,admin,display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:metadata(scriptList(cfg)),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null},{headers:privateHeaders})
  }
  if(data.action==='importNetease'){
-  const m=/(?:playlist\?(?:[^#\s]*&)?id=|\/playlist\/)(\d+)|^(\d+)$/i.exec(String(data.input||'').trim())
-  const pid=m?.[1]||m?.[2]
-  if(!pid)return Response.json({ok:false,message:'请输入有效网易云歌单链接或 ID'},{status:400})
-  const r=await fetch('https://music.163.com/api/v6/playlist/detail?id='+pid+'&n=100',{headers:{'User-Agent':'Mozilla/5.0',Referer:'https://music.163.com/'},signal:AbortSignal.timeout(6000)})
-  const d=await r.json()
-  const pl=d?.playlist
-  if(!pl?.tracks?.length)return Response.json({ok:false,message:'歌单为空或设为私密'},{status:400})
-  const ids=[],nowIso=new Date().toISOString()
-  for(const raw of pl.tracks.slice(0,50)){
-   const title=String(raw?.name||'').trim(),artist=(raw?.ar||[]).map(x=>x?.name).filter(Boolean).join('、')
-   const dt=Math.round((Number(raw?.dt)||0)/1000)
-   if(!title||!artist)continue
-   const rows=await searchAll(stripParens(title)+' '+stripParens(artist),['kw','tx','kg'])
-   const hit=rows.find(c=>matchesFallbackTrack({source:'wy',title,artist,duration:dt},c))
-   if(!hit)continue
-   const cUrl=typeof raw?.al?.picUrl==='string'?raw.al.picUrl.replace(/^http:\/\//i,'https://'):hit.coverUrl
-   await db.prepare(`INSERT OR REPLACE INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(u,hit.id,hit.source,hit.sourceId,hit.title,hit.artist,hit.album,hit.duration,JSON.stringify(refsForStorage(hit)),cUrl,nowIso).run()
-   evictUserTrack(u,hit.id)
-   ids.push(hit.id)
-  }
-  if(!ids.length)return Response.json({ok:false,message:'未匹配到可播曲目'},{status:400})
-  const plId='pl-'+crypto.randomUUID()
-  await db.prepare('INSERT INTO user_playlists(id,username,name,comment,shared,created,changed,entries) VALUES(?,?,?,?,0,?,?,?)')
-   .bind(plId,u,String(pl.name).slice(0,120),'网易云公开歌单导入',nowIso,nowIso,JSON.stringify(ids)).run()
-  return Response.json({ok:true,message:'已导入《'+pl.name+'》：匹配 '+ids.length+'/'+Math.min(50,pl.tracks.length)+' 首。'})
+  const parsed=parseNeteaseInput(data.input,'playlist')
+  if(parsed?.type!=='playlist')return Response.json({ok:false,message:'请输入有效网易云歌单链接或 ID'},{status:400})
+  try{
+   const result=await importCloudPlaylist(db,u,parsed.id,data.next)
+   return Response.json(result,{status:result.ok?200:400,headers:privateHeaders})
+  }catch{return Response.json({ok:false,message:'导入网易云歌单失败，请确认歌单已公开并重新导入。'},{status:502})}
  }
  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
  if(data.action==='listUsers'){

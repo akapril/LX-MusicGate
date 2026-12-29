@@ -1,5 +1,15 @@
 // These actions run in the settings client closure. Source switches, playlist
 // imports and connections take effect independently of the editor's save button.
+export const playlistBatchesJs=String.raw`async function importBatches(requestBatch,show,active){
+ let next
+ do{
+  const batch=await requestBatch(next)
+  if(!active())return
+  show(batch.message)
+  next=batch.next
+ }while(next)
+}`
+
 export const sourceActionsJs=String.raw`const serviceRoot=byId('serviceRoot'),serviceToken=byId('serviceToken')
 function validateServiceRoot(root){
  const message='请输入公开 HTTPS 根地址，仅限 443 端口，不含账号、查询参数或片段。'
@@ -95,14 +105,14 @@ byId('testLXStream').onclick=async()=>{
   if(id===version)notice('lxStreamMessage',lxMessage(errorText(e),'测试失败，请检查网络与脚本状态。'),'err')
  }finally{if(id===version)busy(false)}
 }
+${playlistBatchesJs}
 async function importNeteaseByInput(rawInput){
  const id=version
  notice('neteaseMessage','正在读取网易云歌单并匹配可播曲目，可能需要数秒…')
  busy(true)
  try{
-  const result=await send('importNeteasePlaylist',{input:rawInput})
-  if(id!==version)return
-  notice('neteaseMessage',lxMessage(result.message,'导入完成。'),'ok')
+  await importBatches(next=>send('importNeteasePlaylist',{input:rawInput,next}),
+   message=>notice('neteaseMessage',lxMessage(message,'正在导入歌单。'),'ok'),()=>id===version)
  }catch(e){
   if(id===version)notice('neteaseMessage',lxMessage(errorText(e),'导入失败，请确认歌单已设为公开。'),'err')
  }finally{if(id===version)busy(false)}

@@ -55,7 +55,7 @@ ${settingsHeader}
     <fieldset id="playlistEditing">
     <details class="card" id="neteasePanel" open>
       <summary>导入网易云公开歌单<span id="neteaseStatus">粘贴歌单链接 / ID 或用户 UID，免登录导入</span></summary>
-      <p class="note">仅读取公开歌单，无需账号、密码或 Cookie。导入时自动匹配酷我 / QQ / 酷狗曲目并保存到「我的歌单」，重启服务不丢失。</p>
+      <p class="note">仅读取公开歌单，自动匹配酷我、QQ 和酷狗曲目。每批保存到当前账号的「我的歌单」。再次导入只重试未完成的曲目。</p>
       <div class="linkbox">
         <input type="text" id="neteaseInput" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="粘贴网易云歌单链接、歌单 ID 或用户 UID" aria-label="网易云歌单链接、歌单 ID 或用户 UID">
       </div>

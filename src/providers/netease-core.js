@@ -2,6 +2,22 @@ import {stripParens,matchesTrackMetadata} from '../shared/track-match.js'
 // Shared anonymous playlist metadata and matching for Node and Workers.
 export const defaultHeaders={'User-Agent':'Mozilla/5.0','Referer':'https://music.163.com/'}
 
+export function parseNeteaseInput(input,kind='auto'){
+ const text=String(input||'').trim()
+ if(!text||text.length>2048)return null
+ if(/^\d{1,20}$/.test(text)){
+  return {type:kind==='uid'?'uid':'playlist',id:text}
+ }
+ // Match playlist or user URLs (including hash routes and share text snippets).
+ const userMatch=/(?:user\/home|user)\?(?:[^#\s]*&)?id=(\d{1,20})/i.exec(text)
+ if(userMatch)return {type:'uid',id:userMatch[1]}
+ const plMatch=/playlist(?:\?|\/)(\d{1,20})|(?:playlist\?(?:[^#\s]*&)?id=(\d{1,20}))/i.exec(text)
+ if(plMatch)return {type:'playlist',id:plMatch[1]||plMatch[2]}
+ const anyId=/[?&]id=(\d{1,20})/i.exec(text)
+ if(anyId)return {type:kind==='uid'?'uid':'playlist',id:anyId[1]}
+ return null
+}
+
 function mapTrack(raw){
  const id=raw?.id
  const title=String(raw?.name||'').trim()
@@ -14,10 +30,9 @@ function mapTrack(raw){
  return {wyId:String(id),title,artist:artists,album,duration:ms>0?Math.round(ms/1000):0,coverUrl}
 }
 
-export async function readNeteasePlaylist(playlistId,readJson,maxTracks=200){
+export async function readPlaylistIndex(playlistId,readJson,limit){
  const id=String(playlistId||'').trim()
  if(!/^\d{1,20}$/.test(id))throw Error('INVALID_PLAYLIST')
- const limit=Math.max(1,Math.min(200,maxTracks))
  const data=await readJson('https://music.163.com/api/v6/playlist/detail?id='+encodeURIComponent(id)+'&n='+limit)
  const pl=data?.playlist
  if(!data||data.code!==200||!pl)throw Error('NETEASE_UNAVAILABLE')
@@ -26,9 +41,21 @@ export async function readNeteasePlaylist(playlistId,readJson,maxTracks=200){
   const t=mapTrack(raw)
   if(t)tracksById.set(t.wyId,t)
  }
- // Fill any truncated tracks via v3/song/detail (up to maxTracks total).
- const allIds=Array.isArray(pl.trackIds)?pl.trackIds.map(x=>String(x?.id||'')).filter(x=>/^\d{1,20}$/.test(x)).slice(0,limit):[]
- const missingIds=allIds.filter(tid=>!tracksById.has(tid))
+ const declared=Array.isArray(pl.trackIds)?pl.trackIds.map(x=>String(x?.id||'')).filter(x=>/^\d{1,20}$/.test(x)):[]
+ const ids=declared.length?declared:[...tracksById.keys()]
+ const count=Number(pl.trackCount)
+ const total=Math.max(Number.isSafeInteger(count)?count:0,ids.length,Array.isArray(pl.tracks)?pl.tracks.length:0)
+ return {
+  id:String(pl.id||id),
+  name:String(pl.name||'网易云歌单').trim().slice(0,120)||'网易云歌单',
+  coverUrl:typeof pl.coverImgUrl==='string'&&/^https?:\/\//i.test(pl.coverImgUrl)?pl.coverImgUrl.replace(/^http:\/\//i,'https://'):null,
+  total,ids,tracksById
+ }
+}
+
+// Only fetch details for the selected positions. Preserve missing and duplicate slots.
+export async function readPlaylistTracks(ids,tracksById,readJson){
+ const missingIds=[...new Set(ids.filter(tid=>!tracksById.has(tid)))]
  for(let i=0;i<missingIds.length;i+=50){
   const batch=missingIds.slice(i,i+50).map(tid=>({id:Number(tid)}))
   const detail=await readJson('https://music.163.com/api/v3/song/detail?c='+encodeURIComponent(JSON.stringify(batch)))
@@ -37,18 +64,17 @@ export async function readNeteasePlaylist(playlistId,readJson,maxTracks=200){
    if(t)tracksById.set(t.wyId,t)
   }
  }
- const ordered=allIds.length?allIds.map(tid=>tracksById.get(tid)).filter(Boolean):[...tracksById.values()].slice(0,limit)
- return {
-  id:String(pl.id||id),
-  name:String(pl.name||'网易云歌单').trim().slice(0,120),
-  coverUrl:typeof pl.coverImgUrl==='string'&&/^https?:\/\//i.test(pl.coverImgUrl)?pl.coverImgUrl.replace(/^http:\/\//i,'https://'):null,
-  total:Number(pl.trackCount)||ordered.length,
-  tracks:ordered
- }
+ return ids.map(tid=>tracksById.get(tid)||null)
 }
 
-export async function matchNeteaseTracks(tracks,search,{concurrency=5}={}){
- if(!search||!Array.isArray(tracks)||!tracks.length)return {matched:[],unmatched:tracks?.length||0}
+export async function readNeteasePlaylist(playlistId,readJson,maxTracks=200){
+ const limit=Math.max(1,Math.min(200,maxTracks))
+ const {ids,tracksById,...info}=await readPlaylistIndex(playlistId,readJson,limit)
+ const tracks=await readPlaylistTracks(ids.slice(0,limit),tracksById,readJson)
+ return {...info,tracks:tracks.filter(Boolean)}
+}
+
+export async function matchNeteaseSlots(tracks,search,concurrency){
  const results=new Array(tracks.length).fill(null)
  let next=0
  const rank={kw:0,tx:1,kg:2}
@@ -56,6 +82,7 @@ export async function matchNeteaseTracks(tracks,search,{concurrency=5}={}){
   while(next<tracks.length){
    const idx=next++
    const t=tracks[idx]
+   if(!t)continue
    try{
     const q=((stripParens(t.title)||t.title)+' '+(stripParens(t.artist)||t.artist||'')).trim()
     const candidates=await search(q,['kw','tx','kg'])
@@ -67,6 +94,12 @@ export async function matchNeteaseTracks(tracks,search,{concurrency=5}={}){
   }
  }
  await Promise.all(Array.from({length:Math.min(concurrency,tracks.length)},worker))
+ return results
+}
+
+export async function matchNeteaseTracks(tracks,search,{concurrency=3}={}){
+ if(!search||!Array.isArray(tracks)||!tracks.length)return {matched:[],unmatched:tracks?.length||0}
+ const results=await matchNeteaseSlots(tracks,search,concurrency)
  const matched=results.filter(Boolean)
  return {matched,unmatched:tracks.length-matched.length}
 }

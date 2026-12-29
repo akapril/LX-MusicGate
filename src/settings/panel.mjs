@@ -11,7 +11,7 @@ import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSour
 import {createLXStream,openPublic} from '../lx/lx-stream.mjs'
 import {createLXExtras} from '../lx/lx-extras.mjs'
 import {createLXCharts} from '../providers/lx-charts.mjs'
-import {parseNeteaseInput,fetchNeteaseUserPlaylists,fetchNeteasePlaylist,matchNeteaseTracks} from '../providers/netease-import.mjs'
+import {parseNeteaseInput,fetchNeteaseUserPlaylists,importNeteasePlaylist} from '../providers/netease-import.mjs'
 import {authorizedService} from '../library/authorized-service.mjs'
 import {connectedLibrary} from '../library/connected-library.mjs'
 import {importScript} from '../lx/source-import.mjs'
@@ -270,18 +270,18 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    if(!parsed||parsed.type!=='playlist')return fail('请输入有效的网易云歌单链接或歌单 ID。')
    if(!fallbackSearch)return fail('当前未开启在线搜索，无法匹配歌单曲目。')
    try{
-    const pl=await fetchNeteasePlaylist(parsed.id,{open,maxTracks:200})
-    if(!pl.tracks.length)return fail('该歌单为空或设为私密，无法导入。')
-    const {matched,unmatched}=await matchNeteaseTracks(pl.tracks,fallbackSearch)
-    if(!matched.length)return fail('未在酷我/QQ/酷狗中匹配到可播曲目，未创建歌单。')
-    for(const item of matched)if(item.coverUrl)lxExtras.primeCover(item.track,item.coverUrl,data.u)
     const target=accountCollection(data.u)
     if(!target)return fail('当前账号的歌单库不可用。',503)
-    const stats=target.importLists([{name:pl.name,tracks:matched.map(m=>m.track)}])
-    const skippedMsg=unmatched>0?'，未匹配 '+unmatched+' 首':''
-    const createdMsg=stats.skipped?'（歌单已存在，跳过重复创建）':'（已保存到「我的歌单」，回客户端下拉刷新即可查看）'
-    return send({ok:true,name:pl.name,total:pl.tracks.length,matched:matched.length,unmatched,stats,
-     message:'歌单《'+pl.name+'》共 '+pl.tracks.length+' 首，已匹配 '+matched.length+' 首'+skippedMsg+createdMsg})
+    const store=target.netease
+    const result=await importNeteasePlaylist(parsed.id,data.next,{open,search:fallbackSearch,store:{
+     load:store.load,
+     save:batch=>{
+      if(!store.save(batch))return false
+      for(const {track,coverUrl} of batch.hits)if(coverUrl)lxExtras.primeCover(track,coverUrl,data.u)
+      return true
+     }
+    }})
+    return send(result,result.ok?200:400)
    }catch{return fail('导入网易云歌单失败，请确认链接有效且歌单已设为公开。',502)}
   }
   if(!admin)return fail('需要管理员权限',403)

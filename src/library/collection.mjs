@@ -136,6 +136,21 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       return stats
     })
   }
+  const netease={
+    load:prefix=>db.prepare('SELECT id,entries,importKey FROM playlists WHERE importKey GLOB ?').get(prefix+'*'),
+    save:({prefix,before,name,hits,assemble})=>atomic(()=>{
+      const current=netease.load(prefix)
+      if(current?.id!==before?.id||current?.entries!==before?.entries||current?.importKey!==before?.importKey)return false
+      const ids=hits.map(({track})=>storeTrack(track,trackId(track)))
+      const {entries,importKey}=assemble(ids)
+      if(before)db.prepare('UPDATE playlists SET entries=?,importKey=?,changed=? WHERE id=?').run(entries,importKey,now(),before.id)
+      else{
+        const date=now()
+        putList.run('pl-'+randomUUID(),nameOf(name),'',0,date,date,entries,importKey)
+      }
+      return true
+    })
+  }
   function resolve(id,local){
     const row=readTrack(findLX.get(id))||transient.get(id)
     return row?(lxSong(row,sourceIndex(local)).fileId??null):null
@@ -416,5 +431,5 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     }
     return null
   }
-  return {playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,coverFor,importLists,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
+  return {playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
 }

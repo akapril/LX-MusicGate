@@ -3,25 +3,10 @@
 import {openPublic} from '../lx/lx-stream.mjs'
 
 import {defaultHeaders,readNeteasePlaylist} from './netease-core.js'
-export {matchNeteaseTracks} from './netease-core.js'
+import {importPlaylistBatch} from './netease-batches.js'
+export {matchNeteaseTracks,parseNeteaseInput} from './netease-core.js'
 
 const maxBodyBytes=2*1024*1024
-
-export function parseNeteaseInput(input,kind='auto'){
- const text=String(input||'').trim()
- if(!text||text.length>2048)return null
- if(/^\d{1,20}$/.test(text)){
-  return {type:kind==='uid'?'uid':'playlist',id:text}
- }
- // Match playlist or user URLs (including hash routes and share text snippets).
- const userMatch=/(?:user\/home|user)\?(?:[^#\s]*&)?id=(\d{1,20})/i.exec(text)
- if(userMatch)return {type:'uid',id:userMatch[1]}
- const plMatch=/playlist(?:\?|\/)(\d{1,20})|(?:playlist\?(?:[^#\s]*&)?id=(\d{1,20}))/i.exec(text)
- if(plMatch)return {type:'playlist',id:plMatch[1]||plMatch[2]}
- const anyId=/[?&]id=(\d{1,20})/i.exec(text)
- if(anyId)return {type:kind==='uid'?'uid':'playlist',id:anyId[1]}
- return null
-}
 
 async function readJson(url,open=openPublic,timeoutMs=6000){
  const res=await open(url,{method:'GET',headers:{Accept:'application/json',...defaultHeaders},timeoutMs})
@@ -57,4 +42,8 @@ export async function fetchNeteaseUserPlaylists(uid,{open=openPublic}={}){
 
 export async function fetchNeteasePlaylist(playlistId,{open=openPublic,maxTracks=200}={}){
  return readNeteasePlaylist(playlistId,url=>readJson(url,open),maxTracks)
+}
+
+export function importNeteasePlaylist(id,next,{open,search,store}){
+ return importPlaylistBatch(id,next,{readJson:url=>readJson(url,open),search,store})
 }
