@@ -1,6 +1,7 @@
 import {subscriptionJs,subscribeButton,subscriptionPanel} from '../settings/subscription-ui.js'
 import {playlistBatchesJs} from '../settings/source-actions.js'
 import {backupCard,backupJs} from '../settings/backup-ui.js'
+import {dashboardCard,dashboardJs} from '../settings/dashboard-ui.js'
 import {scriptControls,scriptControlsJs} from '../settings/script-controls.js'
 import {poolCard,poolJs,userCard,displayCard,managementJs,settingsStyles,settingsHeader,settingsTabs,settingsNavigation,diagnosticsHtml,diagnosticsJs} from '../settings/settings-components.js'
 
@@ -21,13 +22,15 @@ ${settingsHeader}
 <div id="main" hidden>
  ${settingsTabs}
  <section role="tabpanel" id="overview" aria-labelledby="tab-overview" hidden>
-  <p class="card note" id="guestNote" hidden>当前账号可导入和订阅个人歌单。管理音源和系统设置需使用主账号 lx。</p>
+  ${dashboardCard}
   <div class="card" id="sourceOverview">
    <h2>服务状态</h2>
    <p id="account"></p>
    <small id="activeScript"></small>
    <small id="chartCount"></small>
   </div>
+ </section>
+ <section role="tabpanel" id="users" aria-labelledby="tab-users" hidden>
   ${userCard(true)}
  </section>
  <section role="tabpanel" id="sources" aria-labelledby="tab-sources">
@@ -82,6 +85,8 @@ const $=id=>document.getElementById(id)
 const call=(action,extra={})=>fetch('/api/sources',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,...auth,...extra})}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.message||'请求失败');return d})
 ${managementJs}
 const management=bindManagement(call,true)
+${dashboardJs}
+const resetDashboard=bindDashboard(call)
 ${backupJs}
 const backupSession=bindBackup(call)
 ${subscriptionJs}
@@ -90,7 +95,7 @@ ${poolJs}
 const renderPool=bindPool(call)
 ${diagnosticsJs}
 bindDiagnostics(call)
-$('logout').onclick=()=>{backupSession();subscriptions.reset();location.reload()}
+$('logout').onclick=()=>{resetDashboard();backupSession();subscriptions.reset();location.reload()}
 $('loginCard').onsubmit=async event=>{
  event.preventDefault()
  $('loginBtn').disabled=true
@@ -101,6 +106,7 @@ $('loginCard').onsubmit=async event=>{
   const isAdmin=d.admin===true
   backupSession(auth.u,isAdmin)
   subscriptions.reset(true)
+  resetDashboard(isAdmin,d.dashboard)
   configureTabs(isAdmin)
   $('chartCard').hidden=!isAdmin
   if(isAdmin){

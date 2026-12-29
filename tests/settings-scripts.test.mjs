@@ -1,3 +1,4 @@
+import {openTab} from './settings-navigation.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
@@ -208,7 +209,7 @@ test('diagnostics on mobile and desktop render plain text and handle a failed tr
    assert.equal(await page.locator('#wy,#mg').count(),2)
    assert.equal(await page.locator('#provider-constructor,#provider-__proto__').count(),0)
   }
-  await page.click('#tab-diagnostics')
+  await openTab(page,'diagnostics')
   await page.waitForSelector('#resolveLogs td')
   assert.match(await page.innerText('#resolveLogs'),/<b>Demo<\/b>/)
   assert.deepEqual(await page.locator('#playbackStats dd').allTextContents(),['8','87.5%','41 ms','123 ms','50%','2','0','3'])

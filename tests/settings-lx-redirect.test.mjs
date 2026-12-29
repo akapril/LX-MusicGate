@@ -1,3 +1,4 @@
+import {openTab} from './settings-navigation.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {settingsPage} from '../src/settings/settings-page.js'
@@ -45,6 +46,7 @@ test('mobile LX redirect is gated by saved settings and isolated from drafts, pu
  const html=settingsPage('test').replace('<head>','<head>'+mock)
  await page.goto('data:text/html;base64,'+Buffer.from(html).toString('base64'))
  await page.waitForSelector('#panel',{state:'visible'})
+ await openTab(page,'sources')
  await page.click('#legacyPanel > summary')
  const selector='#lxRedirect',toggle='#lxRedirectChoice .switch',button='#testLXRedirect'
  const last=()=>page.evaluate(()=>window.calls.at(-1))

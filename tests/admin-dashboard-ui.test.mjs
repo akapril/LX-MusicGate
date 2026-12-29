@@ -1,0 +1,83 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {settingsPage} from '../src/settings/settings-page.js'
+import {cloudSettingsHtml} from '../src/cloud/settings-html.js'
+
+const display={includeChartsInPlaylists:true,titleSuffix:false,enabledCharts:[]}
+const dashboard={runtime:'Node.js',users:7,playlists:21,subscriptions:2,tracks:1306,plays:13,
+ updatedAt:'2026-12-29T10:00:00Z',hourly:[0,3,10,...Array(21).fill(0)],scripts:{enabled:1,total:2,deferred:1,platforms:3},
+ pool:{count:200},playback:{total:10,successes:8,avgMs:121,failures:2}}
+for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, live counts, navigation and logout stay isolated on mobile and desktop',async t=>{
+ let chromium
+ try{({chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright'))}
+ catch(error){if(process.env.PLAYWRIGHT_MODULE||error.code!=='ERR_MODULE_NOT_FOUND')throw error;return t.skip('Provide a local Playwright installation')}
+ const browser=await chromium.launch({channel:'chrome',headless:true})
+ t.after(()=>browser.close())
+ const page=await browser.newPage({viewport:{width:1280,height:850},colorScheme:'light'})
+ const errors=[],requests=[]
+ page.on('pageerror',error=>errors.push(error.message))
+ page.setDefaultTimeout(3000)
+ let fail=false
+ await page.route('**/*',async r=>{
+  if(r.request().url().endsWith('/settings'))return r.fulfill({contentType:'text/html',body:cloud?cloudSettingsHtml():settingsPage('fixture')})
+  if(!r.request().url().endsWith('/api/sources'))return r.abort()
+  const {u,action}=r.request().postDataJSON()
+  requests.push([u,action])
+  const admin=u==='lx'
+  if(action==='read')return r.fulfill({json:{ok:true,user:u,admin,display,dashboard:admin,config:admin?{mode:'lx',providers:['kw'],quality:'auto',script:'test',name:'Private name'}:null,scripts:[]}})
+  if(action==='listUsers')return r.fulfill({json:{ok:true,users:[{username:'lx',primary:true,playlists:21}]}})
+  if(action==='dashboard')return fail?r.fulfill({status:503,json:{ok:false,message:'unavailable'}}):r.fulfill({json:{ok:true,dashboard}})
+  return r.fulfill({json:{ok:true,tasks:[],subscriptions:[],cache:{},logs:[],circuit:[]}})
+ })
+ await page.goto('https://dashboard.test/settings')
+ const login=async user=>{
+  await page.fill('input[autocomplete=username]',user)
+  await page.fill('input[autocomplete^=current-]','test-demo')
+  await page.click(cloud?'#loginBtn':'#connect')
+  await page.waitForSelector('#logout')
+ }
+ const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+ await login('lx')
+ assert.equal(await page.isVisible('#overview'),true)
+ await page.locator('#metric-plays').getByText('13',{exact:true}).waitFor()
+ assert.equal(await page.locator('#hourChart rect').count(),24)
+ assert.match(await page.innerText('#dashboardIssues'),/降级/)
+ assert.match(await page.innerText('#serviceSnapshot'),/80%/)
+ await page.click('#themeToggle')
+ assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme),'dark')
+ await page.reload()
+ assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme),'dark')
+ await login('lx')
+ await page.click('#metric-users')
+ assert.ok(await page.isVisible('#userCard'))
+ await page.press('#tab-users','Home')
+ assert.ok(await page.isVisible('#overview'))
+ fail=true
+ await page.click('#refreshDashboard')
+ await page.getByText(/刷新失败/).first().waitFor()
+ assert.match(await page.innerText('#metric-plays'),/13/)
+ await fits()
+ await page.setViewportSize({width:375,height:810})
+ await fits()
+ assert.ok(!await page.isVisible('#tab-users'))
+ await page.click('#menuToggle')
+ await page.keyboard.press('Escape')
+ assert.ok(!await page.isVisible('#tab-users'))
+ await page.click('#menuToggle')
+ await page.click('#tab-sources')
+ assert.ok(await page.isVisible('#sources'))
+ assert.ok(!await page.isVisible('#tab-users'))
+ await fits()
+ await page.click('#logout')
+ await page.waitForSelector(cloud?'#loginCard':'#login')
+ await login('guest')
+ assert.ok(await page.isVisible('#guestNote'))
+ assert.ok(!await page.isVisible('#dashboard'))
+ assert.equal(await page.locator('#hourChart rect').count(),0)
+ assert.ok(!await page.isVisible('#tab-users'))
+ await page.click('#openBackup')
+ assert.ok(await page.isVisible('#backupCard'))
+ await fits()
+ assert.deepEqual(requests.filter(([u])=>u==='guest'),[['guest','read']])
+ assert.deepEqual(errors,[])
+})

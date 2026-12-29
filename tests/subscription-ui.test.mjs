@@ -1,3 +1,4 @@
+import {openTab} from './settings-navigation.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {settingsPage} from '../src/settings/settings-page.js'
@@ -64,7 +65,7 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' manages subscripti
   await page.fill('input[autocomplete^=current-]','login-demo')
   await page.click(cloud?'#loginBtn':'#connect')
   await page.waitForSelector('#logout')
-  if(u==='lx')await page.click('#tab-playlists')
+  await openTab(page,'playlists')
   assert.equal(await page.isVisible('#subscribePlaylist'),true)
  }
  const logout=async()=>{

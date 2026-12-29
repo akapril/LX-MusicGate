@@ -1,3 +1,4 @@
+import {openTab} from './settings-navigation.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {settingsPage} from '../src/settings/settings-page.js'
@@ -44,6 +45,7 @@ test('mobile public redirect saves independently and restores the last confirmed
   const html=settingsPage('test').replace('<head>','<head>'+mock)
   await page.goto('data:text/html;base64,'+Buffer.from(html).toString('base64'))
   await page.waitForSelector('#panel',{state:'visible'})
+  await openTab(page,'sources')
   await page.click('#legacyPanel > summary')
  }
  const selector='#publicRedirect'

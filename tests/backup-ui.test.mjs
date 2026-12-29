@@ -1,3 +1,4 @@
+import {openTab} from './settings-navigation.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
@@ -50,7 +51,7 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' account backups re
   await page.fill('input[autocomplete^=current-]','test-session')
   await page.click(cloud?'#loginBtn':'#connect')
   await page.waitForSelector('#logout')
-  await page.click('#tab-playlists')
+  await openTab(page,'playlists')
   assert.equal(await page.isVisible('#playlists #backupCard'),true)
   assert.equal(await page.isVisible('#restoreBackup'),false)
  }

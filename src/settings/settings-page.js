@@ -3,6 +3,7 @@ import {platforms as platformNames} from '../shared/lx-platforms.js'
 import {settingsStyles,settingsHeader,settingsTabs,userCard,displayCard,poolCard,diagnosticsHtml} from './settings-components.js'
 import {scriptControls} from './script-controls.js'
 import {backupCard} from './backup-ui.js'
+import {dashboardCard} from './dashboard-ui.js'
 import {settingsClientJs} from './settings-client.js'
 
 export * from './settings-components.js'
@@ -43,12 +44,14 @@ ${settingsHeader}
 <section id="panel" hidden aria-label="管理音源">
   ${settingsTabs}
   <section role="tabpanel" id="overview" aria-labelledby="tab-overview" hidden>
-    <p class="card note" id="guestNote" hidden>当前账号可导入和订阅个人歌单。管理音源和系统设置需使用主账号 lx。</p>
+    ${dashboardCard}
     <div class="card" id="sourceOverview">
       <h2>当前音源</h2>
       <p id="sourceSummary"></p>
       <small id="searchSummary"></small>
     </div>
+  </section>
+  <section role="tabpanel" id="users" aria-labelledby="tab-users" hidden>
     ${userCard(false)}
   </section>
   <section role="tabpanel" id="playlists" aria-labelledby="tab-playlists" hidden>

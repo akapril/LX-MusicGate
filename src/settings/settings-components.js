@@ -1,4 +1,5 @@
 import {chartNames} from './display-settings.js'
+import {icon} from './dashboard-ui.js'
 import {platforms} from '../shared/lx-platforms.js'
 export {settingsStyles} from './settings-styles.js'
 
@@ -255,38 +256,83 @@ function bindDiagnostics(api,session=()=>0){
 
 export const settingsHeader=`<header>
   <div class="brand">
-    <span class="badge" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M4 14v4m6-8v13m6-18v22m6-15v8m6-6v4"/></svg></span>
+    <span class="badge" aria-hidden="true">${icon('sources')}</span>
     <div><h1>LX-MusicGate</h1><div class="caption" id="session">服务管理</div></div>
   </div>
-  <button type="button" class="quiet" id="logout" hidden>退出</button>
+  <div class="headerActions">
+   <button id="themeToggle" type="button" class="quiet" aria-label="切换主题">${icon('theme')}${icon('light')}</button>
+   <button type="button" class="quiet" id="logout" hidden>${icon('logout')}退出</button>
+  </div>
 </header>
 <noscript><p class="card">请启用 JavaScript 来管理音源。</p></noscript>
 `
-const sections={overview:'概览',sources:'音源',playlists:'歌单与榜单',diagnostics:'诊断'}
-export const settingsTabs=`<div role="tablist" aria-label="管理设置">${Object.entries(sections).map(([id,label])=>
- `<button type="button" role="tab" id="tab-${id}" aria-controls="${id}" aria-selected="${id==='sources'}" tabindex="${id==='sources'?0:-1}">${label}</button>`
-).join('')}</div>`
+
+const sections={overview:'仪表盘',users:'用户管理',sources:'音源管理',playlists:'歌单与榜单',diagnostics:'播放诊断'}
+export const settingsTabs=`<nav aria-label="管理导航">
+ <button type="button" id="menuToggle" aria-controls="settingsMenu" aria-expanded="false">${icon('menu')}<span>管理菜单</span>${icon('arrow')}</button>
+ <div id="settingsMenu" role="tablist" aria-orientation="vertical" aria-label="管理设置">${Object.entries(sections).map(([id,label])=>
+ `<button type="button" role="tab" id="tab-${id}" aria-controls="${id}" aria-selected="${id==='overview'}" tabindex="${id==='overview'?0:-1}">${icon(id)}<span>${label}</span></button>`
+ ).join('')}</div></nav><div class="sectionTitle"><h2 id="viewTitle">仪表盘</h2></div>`
 
 export const settingsNavigation=`
 const tabs=Array.from(document.querySelectorAll('[role=tab]'))
+const menu=document.getElementById('menuToggle')
+const theme=document.getElementById('themeToggle')
+const device=matchMedia('(prefers-color-scheme: dark)')
+const small=matchMedia('(max-width: 799px)')
+function loadTheme(){
+ let selected
+ try{selected=localStorage.getItem('lx-theme')}catch{}
+ const dark=selected?selected==='dark':device.matches
+ document.documentElement.dataset.theme=dark?'dark':'light'
+ theme.title=dark?'使用浅色模式':'使用深色模式'
+ theme.setAttribute('aria-label',theme.title)
+}
+theme.onclick=()=>{
+ const dark=document.documentElement.dataset.theme==='dark'
+ const value=dark?'light':'dark'
+ try{localStorage.setItem('lx-theme',value)}catch{}
+ document.documentElement.dataset.theme=value
+ theme.title=dark?'使用深色模式':'使用浅色模式'
+ theme.setAttribute('aria-label',theme.title)
+}
+device.addEventListener('change',loadTheme)
+loadTheme()
+function expandMenu(value){
+ menu.setAttribute('aria-expanded',String(value))
+ if(value)tabs.find(t=>t.getAttribute('aria-selected')==='true')?.focus()
+}
+menu.onclick=()=>expandMenu(menu.getAttribute('aria-expanded')!=='true')
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&menu.getAttribute('aria-expanded')==='true'){
+  expandMenu(false)
+  menu.focus()
+ }
+})
 function configureTabs(admin){
  const el=id=>document.getElementById(id)
- el('tab-sources').hidden=el('tab-diagnostics').hidden=!admin
- el('tab-playlists').textContent=admin?'歌单与榜单':'我的歌单'
- el('tab-playlists').parentNode.classList.toggle('personal',!admin)
+ for(const item of tabs)item.hidden=!admin&&!['tab-overview','tab-playlists'].includes(item.id)
+ el('tab-overview').querySelector('span').textContent=admin?'仪表盘':'个人中心'
+ el('tab-playlists').querySelector('span').textContent=admin?'歌单与榜单':'我的歌单'
+ menu.parentNode.classList.toggle('personal',!admin)
  el('sourceOverview').hidden=el('poolCard').hidden=!admin
  el('guestNote').hidden=admin
- selectTab(el(admin?'tab-sources':'tab-playlists'))
+ selectTab(el('tab-overview'))
 }
-function selectTab(tab){
- if(tab.hidden)return
+function selectTab(tab,keyboard=false){
+ if(!tab||tab.hidden)return
  for(const item of tabs){
   const active=item===tab
   item.setAttribute('aria-selected',String(active))
   item.tabIndex=active?0:-1
   document.getElementById(item.getAttribute('aria-controls')).hidden=!active
  }
- if(tab.id==='tab-diagnostics')tab.dispatchEvent(new Event('showdiagnostics'))
+ menu.querySelector('span').textContent=document.getElementById('viewTitle').textContent=tab.textContent
+ if(!keyboard){
+  if(small.matches&&menu.getAttribute('aria-expanded')==='true')menu.focus()
+  expandMenu(false)
+ }
+ tab.dispatchEvent(new Event('show'+tab.getAttribute('aria-controls')))
  window.scrollTo(0,0)
 }
 tabs.forEach(tab=>{
@@ -294,11 +340,11 @@ tabs.forEach(tab=>{
  tab.addEventListener('keydown',event=>{
   const visible=tabs.filter(item=>!item.hidden)
   const index=visible.indexOf(tab)
-  const next={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:visible.length-1}[event.key]
+  const next={ArrowUp:index-1,ArrowDown:index+1,ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:visible.length-1}[event.key]
   if(next===undefined)return
   event.preventDefault()
   const target=visible[(next+visible.length)%visible.length]
-  selectTab(target)
+  selectTab(target,true)
   target.focus()
  })
 })

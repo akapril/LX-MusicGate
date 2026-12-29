@@ -1,0 +1,155 @@
+const paths={
+ overview:'M3 3h7v8H3z M14 3h7v5h-7z M3 15h7v6H3z M14 12h7v9h-7z',
+ users:'M16 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M17 4a3.5 3.5 0 0 1 0 7 M18 14q4 1 4 6',
+ sources:'M3 10v4 M7.5 6v12 M12 2v20 M16.5 7v10 M21 9v6',
+ playlists:'M3 5h12 M3 10h9 M3 15h6 M18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M18 17V7l4 1',
+ tasks:'M20 12a9 9 0 1 1-6-8 M12 7v5l3 2 M17 6l2 2 4-5',
+ diagnostics:'M2 12h5l3-8 4 16 3-8h5',
+ plays:'M7 4l13 8-13 8z',
+ theme:'M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z',
+ light:'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0 M12 2v1 M12 21v1 M2 12h1 M21 12h1 M5 5l1 1 M18 18l1 1 M19 5l-1 1 M6 18l-1 1',
+ menu:'M3 5h18 M3 12h18 M3 19h18',
+ arrow:'M8 4l8 8-8 8',
+ refresh:'M21 4v6h-6 M3 20v-6h6 M4 9a8.5 8.5 0 0 1 16-1l1 2 M20 15a8.5 8.5 0 0 1-16 1l-1-2',
+ logout:'M10 4H4v16h6 M10 12h11 M16 7l5 5-5 5',
+ backup:'M3 5h18v5H3z M5 10v10h14V10 M10 14h4'
+}
+export const icon=key=>`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[key]}"/></svg>`
+const metrics=[
+ ['plays','今日播放','客户端上报','diagnostics'],
+ ['users','启用账号','含主账号','users'],
+ ['playlists','个人歌单','全部启用账号','playlists'],
+ ['sources','启用音源','已启用 / 总计','sources']
+]
+const link=(target,title,kind=target)=>`<button type="button" class="dashLink" data-go="${target}">${icon(kind)}${title}${icon('arrow')}</button>`
+export const dashboardCard=`<div id="guestNote" hidden>
+ <div class="card welcome"><h2>我的音乐</h2><p class="note">在这里管理个人歌单、订阅和备份。每日推荐可在音乐客户端的歌单中查看。</p>
+ ${link('playlists','导入歌单')}
+ <button class="dashLink" id="openSubscriptions" type="button">${icon('tasks')}我的订阅${icon('arrow')}</button>
+ <button class="dashLink" id="openBackup" type="button">${icon('backup')}备份与恢复${icon('arrow')}</button>
+ </div>
+</div>
+<div id="dashboard" hidden>
+ <div class="dashBar"><span id="dashStatus" role="status">正在读取服务信息…</span>
+ <button type="button" class="quiet" id="refreshDashboard">${icon('refresh')}刷新</button></div>
+ <div class="dashMetrics">${metrics.map(([id,title,caption,go])=>`<button type="button" id="metric-${id}" data-go="${go}" class="card metric">
+ <span>${title}</span>${icon(id)}<strong>—</strong><small>${caption}</small></button>`).join('')}</div>
+ <div class="dashGrid">
+ <section class="card hourly">
+  <div class="line"><h2>播放分布</h2><span class="muted">今天 · 北京时间</span></div>
+  <div class="line" id="hourReading" aria-live="polite"></div>
+  <div id="hourChart"></div>
+  <small>按服务收到播放记录的时间统计，不含正在播放状态。</small>
+ </section>
+ <section class="card"><div class="line"><h2>服务状态</h2><span id="runtime" class="tag"></span></div>
+ <dl id="serviceSnapshot"></dl>
+ ${link('diagnostics','查看播放诊断')}
+ </section>
+ </div>
+ <section class="card"><h2>待处理事项</h2><div id="dashboardIssues"></div></section>
+</div>`
+
+export const dashboardJs=`
+function bindDashboard(api){
+ const el=id=>document.getElementById(id)
+ let generation=0,active=false,ready=false
+ const status=el('dashStatus'),button=el('refreshDashboard')
+ function visit(target){selectTab(el('tab-'+target))}
+ for(const b of document.querySelectorAll('[data-go]'))b.onclick=()=>visit(b.dataset.go)
+ el('openBackup').onclick=()=>{visit('playlists');el('backupCard').scrollIntoView({block:'start'});el('exportBackup').focus({preventScroll:true})}
+ el('openSubscriptions').onclick=()=>{
+  visit('playlists')
+  if(el('neteasePanel'))el('neteasePanel').open=true
+  el('mySubscriptions').open=true
+  el('mySubscriptions').scrollIntoView({block:'start'})
+ }
+ function plot(values){
+  const graph=el('hourChart'),reading=el('hourReading')
+  const peak=Math.max(...values)
+  const label=i=>String(i).padStart(2,'0')+':00  ·  '+values[i]+' 次'
+  const summary=peak?'高峰时段  '+label(values.indexOf(peak)):'今天还没有播放记录'
+  reading.textContent=summary
+  graph.replaceChildren()
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+  const height=138,width=480
+  svg.setAttribute('viewBox','0 0 '+width+' '+height)
+  svg.setAttribute('preserveAspectRatio','none')
+  svg.setAttribute('aria-label','今日每小时播放次数')
+  for(const [i,value] of values.entries()){
+   const bar=document.createElementNS(svg.namespaceURI,'rect')
+   const h=peak&&value?Math.max(4,Math.round(value/peak*(height-5))):3
+   for(const [key,n] of Object.entries({x:i*20+3,width:14,y:height-h,height:h,rx:3}))bar.setAttribute(key,n)
+   bar.setAttribute('class',!value?'empty':peak===value?'peak':'played')
+   bar.setAttribute('aria-label',label(i))
+   bar.onpointerenter=()=>reading.textContent=label(i)
+   bar.onclick=bar.onpointerenter
+   svg.append(bar)
+  }
+  svg.onpointerleave=()=>reading.textContent=summary
+  graph.append(svg)
+  const scale=document.createElement('div')
+  for(const h of ['00','04','08','12','16','20','24']){
+   const tick=document.createElement('span')
+   tick.textContent=h
+   scale.append(tick)
+  }
+  graph.append(scale)
+ }
+ function render(data){
+  const {plays,users,playlists,scripts,pool,playback}=data
+  for(const [key,value] of Object.entries({plays,users,playlists,sources:scripts.enabled+' / '+scripts.total})){
+   el('metric-'+key).querySelector('strong').textContent=value.toLocaleString('zh-CN')
+  }
+  plot(data.hourly)
+  el('runtime').textContent=data.runtime
+  const list=el('serviceSnapshot')
+  list.replaceChildren()
+  const rate=playback.total?+(100*playback.successes/playback.total).toFixed(1)+'%':'暂无样本'
+  for(const [key,value] of [['已入库曲目',data.tracks.toLocaleString('zh-CN')+' 首'],['歌单订阅',data.subscriptions+' 个'],['发现底库',pool.count.toLocaleString('zh-CN')+' 首'],['音源覆盖',scripts.platforms+' 个平台'],['本实例起播响应成功率',rate]]){
+   const term=document.createElement('dt'),detail=document.createElement('dd')
+   term.textContent=key;detail.textContent=value
+   list.append(term,detail)
+  }
+  const issues=el('dashboardIssues')
+  issues.replaceChildren()
+  function issue(target,text){
+   const item=document.createElement('button')
+   item.type='button'
+   item.className='dashLink'
+   item.textContent=text
+   item.onclick=()=>visit(target)
+   issues.append(item)
+  }
+  if(data.unavailable)issue('users',data.unavailable+' 个账号的曲库暂时无法读取，统计已跳过')
+  if(!scripts.enabled)issue('sources','尚未启用音源脚本，前往配置')
+  if(scripts.deferred)issue('diagnostics',scripts.deferred+' 项音源解析已降级，查看诊断')
+  if(data.taskErrors)issue('tasks',data.taskErrors+' 项任务异常，查看任务')
+  if(!issues.childElementCount)issues.textContent='暂无待处理事项'
+  status.textContent='更新于 '+new Date(data.updatedAt).toLocaleTimeString('zh-CN',{hour12:false})
+  ready=true
+ }
+ async function refresh(){
+  if(!active)return
+  const id=++generation
+  button.disabled=true
+  status.textContent='正在读取服务信息…'
+  try{
+   const response=await api('dashboard')
+   if(id===generation)render(response.dashboard)
+  }catch{
+   if(id===generation)status.textContent=ready?'刷新失败，保留上次结果':'刷新失败，请重试'
+  }finally{if(id===generation)button.disabled=false}
+ }
+ button.onclick=refresh
+ el('tab-overview').addEventListener('showoverview',refresh)
+ return (admin=false,available=false)=>{
+  generation++
+  ready=false
+  active=admin&&available
+  button.disabled=false
+  el('dashboard').hidden=!active
+  for(const id of ['dashStatus','hourChart','hourReading','serviceSnapshot','runtime','dashboardIssues'])el(id).replaceChildren()
+  for(const item of document.querySelectorAll('.metric strong'))item.textContent='—'
+ }
+}
+`

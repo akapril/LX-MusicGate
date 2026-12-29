@@ -1,3 +1,4 @@
+import {openTab} from './settings-navigation.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {settingsPage} from '../src/settings/settings-page.js'
@@ -55,6 +56,7 @@ test('mobile settings submit only the service actions, preserve LX edits, and cl
  const html=settingsPage('test').replace('<head>','<head>'+mock)
  await page.goto('data:text/html;base64,'+Buffer.from(html).toString('base64'))
  await page.waitForSelector('#panel',{state:'visible',timeout:5000})
+ await openTab(page,'sources')
  await page.click('#legacyPanel > summary')
  const root='https://music.example.org/api',token='demo-token-1234'
  const calls=()=>page.evaluate(()=>window.calls)
