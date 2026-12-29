@@ -88,9 +88,13 @@ const server=http.createServer(async(req,res)=>{
   // Preserve the browser-facing host and port for the settings origin check.
   const protocol=req.headers['x-forwarded-proto']==='https'?'https:':'http:'
   const origin=settings&&req.headers.host?protocol+'//'+req.headers.host:'http://localhost'
-  const request=new Request(origin+rawUrl,{headers,method,body:postBody})
+  if(res.destroyed)return
+  const client=new AbortController()
+  res.once('close',()=>{if(!res.writableFinished)client.abort()})
+  const request=new Request(origin+rawUrl,{headers,method,body:postBody,signal:client.signal})
   const hideDemoTracks=!testing&&process.env.LX_HIDE_DEMO_TRACKS!=='0'
   const response=adapter?await panel.adapterRequest(request):settings?await panel.handle(request):await worker.fetch(request,{MUSIC_PASS,users,localLibrary,collections,collectionsFor,providerSearch,panel,hideDemoTracks})
+  if(client.signal.aborted){await response.body?.cancel();return}
   const parsed=new URL('http://localhost'+rawUrl)
   const qp=new URLSearchParams(parsed.search)
   if(method==='POST'&&postBody&&headers.get('content-type')?.includes('application/x-www-form-urlencoded')){

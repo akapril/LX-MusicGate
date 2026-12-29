@@ -90,11 +90,12 @@ export async function resolveKuwoDirect(row,quality='auto',open=openPublic){
  return await Promise.any([p320,p128].map(p=>p.then(v=>v?v:Promise.reject()))).catch(()=>null)
 }
 
-export function createLXPort(open=openPublic,onFailure){
+export function createLXPort(open=openPublic,onFailure,signal){
  const tokens=new Map()
  return {
   lookup:id=>tokens.get(id)||null,
   async request(url,options={}){
+   signal?.throwIfAborted()
    parsePublicUrl(url)
    const host=new URL(url).hostname.toLowerCase()
    if(open===openPublic&&circuitBlocked(host))throw Error('CIRCUIT_OPEN')
@@ -105,13 +106,15 @@ export function createLXPort(open=openPublic,onFailure){
    const timeoutMs=Math.max(500,Math.min(open===openPublic?3000:10000,Number(options.timeout)||3000))
    let res
    try{
-    res=await open(url,{method,headers,body:encoded?.data,timeoutMs})
+    res=await open(url,{method,headers,body:encoded?.data,timeoutMs,signal})
    }catch(e){
+    if(signal?.aborted)throw e
     onFailure?.(e)
     if(open===openPublic)recordHostOutcome(host,{soft:true})
     throw e
    }
    try{
+    signal?.throwIfAborted()
     if(open===openPublic){
      if(res.statusCode>=520&&res.statusCode<=526)recordHostOutcome(host,{hard:true})
      else if(res.statusCode>=500)recordHostOutcome(host,{soft:true})

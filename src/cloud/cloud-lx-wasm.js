@@ -161,7 +161,7 @@ function recordHostOutcome(host,{hard=false,soft=false,ok=false}={}){
 }
 export function resetHostCircuit(){hostCircuit.clear()}
 
-async function performHostRequest(packet,{fetchImpl=fetch,timeoutMs=2500}={}){
+async function performHostRequest(packet,{fetchImpl=fetch,timeoutMs=2500,signal}={}){
  const {url,options={}}=JSON.parse(packet)
  if(!isSafePublicHttpUrl(url))return null
  const host=new URL(url).hostname.toLowerCase()
@@ -190,11 +190,13 @@ async function performHostRequest(packet,{fetchImpl=fetch,timeoutMs=2500}={}){
  const t=Math.max(300,Math.min(5000,Number(options.timeout)||timeoutMs))
  let res
  try{
-  res=await fetchImpl(url,{method,headers,body,redirect:'manual',signal:AbortSignal.timeout(t)})
+  const timeout=AbortSignal.timeout(t)
+  res=await fetchImpl(url,{method,headers,body,redirect:'manual',signal:signal?AbortSignal.any([signal,timeout]):timeout})
  }catch(e){
-  recordHostOutcome(host,{soft:true})
+  if(!signal?.aborted)recordHostOutcome(host,{soft:true})
   throw e
  }
+ if(signal?.aborted){await res.body?.cancel().catch(()=>{});return null}
  if(res.status>=520&&res.status<=526)recordHostOutcome(host,{hard:true})
  else if(res.status>=500)recordHostOutcome(host,{soft:true})
  const safeHeaders={}
@@ -295,7 +297,7 @@ export async function describeWasmLX(script){
  }
 }
 
-export async function resolveWasmLX(script,row,{quality='128k',fetchImpl=fetch,maxRequests=24,onTrace=null,timeoutMs=2500}={}){
+export async function resolveWasmLX(script,row,{quality='128k',fetchImpl=fetch,maxRequests=24,onTrace=null,timeoutMs=2500,signal}={}){
  if(typeof script!=='string'||!script.trim()||!validPlatform(row?.source)||!row?.sourceId)return null
  const QuickJS=await getModule()
  const rt=QuickJS.newRuntime()
@@ -313,7 +315,7 @@ export async function resolveWasmLX(script,row,{quality='128k',fetchImpl=fetch,m
   try{step=unwrap(ctx.callFunction(init,ctx.undefined,arg,meta))}finally{meta.dispose()}
   unwrap(ctx.evalCode(script,'source.js',{type:'global'})).dispose()
   const wallEnd=Date.now()+9000
-  for(let i=0;i<256&&Date.now()<wallEnd;i++){
+  for(let i=0;i<256&&!signal?.aborted&&Date.now()<wallEnd;i++){
    unwrap(rt.executePendingJobs(32))
    if(rt.hasPendingJob())continue
    const out=unwrap(ctx.callFunction(step,ctx.undefined,reply??ctx.undefined))
@@ -335,7 +337,7 @@ export async function resolveWasmLX(script,row,{quality='128k',fetchImpl=fetch,m
     traceMethod=String(pkt.options?.method||'GET').toUpperCase()
    }catch{}
    try{
-    const raw=await performHostRequest(text.slice(1),{fetchImpl,timeoutMs})
+    const raw=await performHostRequest(text.slice(1),{fetchImpl,timeoutMs,signal})
     if(raw?.__circuitOpen){hostReply=null;traceErr='CIRCUIT_OPEN'}
     else hostReply=raw
    }catch(e){hostReply=null;traceErr=e?.name||e?.message||'ERR'}

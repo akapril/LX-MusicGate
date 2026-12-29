@@ -3,6 +3,9 @@
 import {Buffer} from 'node:buffer'
 import {stripParens} from '../shared/track-match.js'
 import {toDirectHttpsUrl} from '../shared/playback-url.js'
+import {canRefreshUrl,waitForLookup} from '../shared/playback-policy.js'
+import {failure} from '../shared/diagnostics.js'
+import {openAudio} from './audio-proxy.js'
 import {normalizeLrc} from '../shared/lyrics.js'
 import {catalog,publicSong} from '../shared/catalog.js'
 import {poolActions} from '../providers/discovery-pool.js'
@@ -374,21 +377,27 @@ export default {
    return reply(lrc?{lyrics:{artist:reqArtist||tr.artist,title:reqTitle||tr.title,value:normalizeLrc(lrc)}}:{lyrics:{}})
   }
   if(action==='stream'||action==='download')return playback.measure(req,async sample=>{
+   const cancelled=()=>new Response(null,{status:499,headers:privateHeaders})
+   const timedOut=()=>reply({error:{code:70,message:'音频上游响应超时'}},{'X-LX-Reason':'timeout'},504)
+   if(req.signal.aborted)return cancelled()
    const [tr,cfg]=await Promise.all([
     findTrack(db,currentUser,get('id')),getActiveScript(db),ensureCircuitHydrated(db,ctx)
    ])
    if(!tr)return reply(missing,{'X-LX-Reason':'not-found'},404)
+   if(req.signal.aborted)return cancelled()
    rememberPlayback(currentUser,tr)
-   let resolved=await resolveWithFallback(db,tr,ctx)
+   let resolved=await waitForLookup(req.signal,null,()=>resolveWithFallback(db,tr,ctx))
+   if(req.signal.aborted)return cancelled()
    const select=result=>{
     sample.cacheHit=result.src==='lx-mem'||result.src==='lx-cache'
     sample.fallback=result.src?.startsWith('lx-wasm-')
+    const range=req.headers.get('range')
+    if(action==='stream'&&req.method!=='HEAD'&&(!range||/^bytes=0-/i.test(range)))prewarmNextTracks(db,currentUser,tr.id,ctx)
    }
    if(!resolved?.url){
     const reason=resolved?.reason||'unavailable'
     return reply({error:{code:70,message:reasonText[reason]||reasonText.unavailable}},{'X-LX-Reason':reason},404)
    }
-   prewarmNextTracks(db,currentUser,tr.id,ctx)
    const directHttps=toDirectHttpsUrl(resolved.url)
    // Proxy .flac URLs so Worker rewrites audio/x-flac -> audio/flac and ensures Accept-Ranges: bytes for iOS AVPlayer.
    const canRedirect=action==='stream'&&['GET','HEAD'].includes(req.method)&&(cfg?.streamMode!=='proxy')&&!!directHttps&&!isFlacUrl(resolved.url)
@@ -396,30 +405,40 @@ export default {
     select(resolved)
     return new Response(null,{status:302,headers:{...privateHeaders,Location:directHttps,'Content-Length':'0','X-LX-Source':resolved.src+'-302'}})
    }
-   const fwdHeaders=new Headers({'User-Agent':'Mozilla/5.0'})
-   if(req.headers.get('range'))fwdHeaders.set('Range',req.headers.get('range'))
-   // Only time out the initial upstream response headers; never abort an active audio body stream.
-   let up,attemptUrl=resolved.url
+   let up
+   const end=Date.now()+8000
    for(let attempt=0;attempt<2;attempt++){
     const started=Date.now()
-    const headerCtl=new AbortController()
-    const headerTimer=setTimeout(()=>headerCtl.abort(),10000)
     try{
-     up=await fetch(attemptUrl,{method:req.method==='HEAD'?'HEAD':'GET',headers:fwdHeaders,redirect:'follow',signal:headerCtl.signal})
-    }catch{up=null}
-    finally{clearTimeout(headerTimer)}
-    if(up&&(up.ok||up.status===206))break
-    history.record(tr,started,{url:attemptUrl,mode:'proxy',ok:false,reason:headerCtl.signal.aborted?'timeout':[403,410].includes(up?.status)?'expired':'upstream'})
-    if(attempt===0){
-     sample.retried=true
-     await evictTrackUrl(db,tr)
-     const fresh=await resolveWithFallback(db,tr,ctx)
-     if(!fresh?.url||fresh.url===attemptUrl)break
-     resolved=fresh
-     attemptUrl=fresh.url
+     up=await openAudio(req,resolved.url,{timeoutMs:end-started})
+    }catch(error){
+     if(req.signal.aborted)return cancelled()
+     const timeout=failure(error)==='timeout'
+     history.record(tr,started,{url:resolved.url,mode:'proxy',ok:false,reason:timeout?'timeout':'upstream'})
+     if(timeout)return timedOut()
+     break
     }
+    if(up.status===200||up.status===206)break
+    if(up.status===416){
+     const headers=new Headers(privateHeaders)
+     if(up.headers.has('content-range'))headers.set('Content-Range',up.headers.get('content-range'))
+     return new Response(null,{status:416,headers})
+    }
+    const failedUrl=resolved.url
+    history.record(tr,started,{url:failedUrl,mode:'proxy',ok:false,reason:[403,410].includes(up.status)?'expired':'upstream'})
+    if(!canRefreshUrl(up.status))break
+    await evictTrackUrl(db,tr,failedUrl)
+    if(req.signal.aborted)return cancelled()
+    if(Date.now()>=end)return timedOut()
+    if(attempt)break
+    sample.retried=true
+    const fresh=await waitForLookup(req.signal,end,()=>resolveWithFallback(db,tr,ctx,{bypassCache:true,failedUrl}))
+    if(req.signal.aborted)return cancelled()
+    if(!fresh)return timedOut()
+    if(!fresh?.url||fresh.url===failedUrl)break
+    resolved=fresh
    }
-   if(!up||(!up.ok&&up.status!==206))return reply({error:{code:70,message:'音频上游不可用'}},{'X-LX-Reason':'upstream-error'},502)
+   if(up?.status!==200&&up?.status!==206)return reply({error:{code:70,message:'音频上游不可用'}},{'X-LX-Reason':'upstream-error'},502)
    const outH=new Headers(privateHeaders)
    for(const k of ['content-type','content-length','content-range','accept-ranges'])if(up.headers.has(k))outH.set(k,up.headers.get(k))
    if(!outH.has('accept-ranges'))outH.set('Accept-Ranges','bytes')

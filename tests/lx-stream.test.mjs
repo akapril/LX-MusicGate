@@ -191,6 +191,82 @@ const warmStream=open=>createLXStream({
 })
 const resolvedAudio=id=>mockResponse(200,{'content-type':'application/json'},JSON.stringify({url:'https://cdn.example.com/'+id+'.mp3'}))
 
+test('Node never reopens a rejected URL and skips refresh on timeout or rate limit',async()=>{
+ for(const status of [403,429,'timeout']){
+  let resolutions=0,opens=0
+  const stream=warmStream(async url=>{
+   if(url.includes('resolver.example.com')){resolutions++;return resolvedAudio('same')}
+   opens++
+   if(status==='timeout')throw new DOMException('Timed out','TimeoutError')
+   return mockResponse(status,{},'blocked')
+  })
+  assert.equal(await stream.stream(new Request('https://example.org/rest/stream'),warmRow('a')),null)
+  assert.equal(opens,1,String(status))
+  assert.equal(resolutions,status===403?2:1)
+  assert.equal(stream.diagnostics().playback.retries,status===403?1:0)
+  if(status===403)assert.equal(stream.diagnostics().cache.cache,0)
+ }
+})
+
+test('Node evicts a second rejected link without a third attempt',async()=>{
+ let opened=0,resolved=0
+ const stream=warmStream(async url=>{
+  if(url.includes('resolver.example.com'))return resolvedAudio(String(++resolved))
+  opened++
+  return mockResponse(410,{},'expired')
+ })
+ assert.equal(await stream.stream(new Request('https://example.org/rest/stream'),warmRow('bad')),null)
+ assert.equal(resolved,2)
+ assert.equal(opened,2)
+ assert.equal(stream.diagnostics().cache.cache,0)
+})
+
+test('a late 403 gives the new lookup only the remaining startup time without aborting other listeners',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:100000})
+ const pending=Promise.withResolvers(),release=Promise.withResolvers()
+ const row=warmRow('late')
+ let lookups=0,opens=0
+ const stream=warmStream(async url=>{
+  if(url.includes('resolver.example.com')){
+   if(++lookups===1)return resolvedAudio('expired')
+   pending.resolve()
+   await release.promise
+   return resolvedAudio('fresh')
+  }
+  opens++
+  t.mock.timers.tick(7900)
+  return mockResponse(403,{},'expired')
+ })
+ const first=stream.stream(new Request('https://example.org/rest/stream'),row)
+ await pending.promise
+ const second=stream.resolve(row)
+ t.mock.timers.tick(101)
+ const result=await Promise.race([first,new Promise(resolve=>setImmediate(()=>resolve('still blocked')))])
+ release.resolve()
+ assert.equal(await second,'https://cdn.example.com/fresh.mp3')
+ assert.equal(result,null)
+ assert.equal(opens,1)
+})
+
+test('Node resolution deadline stops slow work without caching a late response',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const started=Promise.withResolvers(),release=Promise.withResolvers()
+ const stream=warmStream(async(url,options)=>{
+  started.resolve(options.signal)
+  await release.promise
+  return resolvedAudio('late')
+ })
+ const pending=stream.resolve(warmRow('slow'))
+ const signal=await started.promise
+ t.mock.timers.tick(6500)
+ release.resolve()
+ assert.equal(await pending,null)
+ assert.equal(signal?.aborted,true)
+ assert.equal(stream.diagnostics().logs[0].reason,'timeout')
+ assert.equal(stream.diagnostics().cache.cache,0)
+ assert.equal(stream.diagnostics().health[0]?.failures,1)
+})
+
 test('prewarming a burst leaves room for playback and shares the first three tracks',{timeout:8000},async()=>{
  const started=Promise.withResolvers(),release=Promise.withResolvers(),calls=[]
  const stream=warmStream(async address=>{

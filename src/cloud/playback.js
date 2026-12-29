@@ -1,5 +1,6 @@
 import {createHistory,createPlaybackStats,audioDetails,failure} from '../shared/diagnostics.js'
 import {createSourceHealth} from '../shared/source-health.js'
+import {resolveWithinBudget} from '../shared/playback-policy.js'
 import {scriptList,enabledScripts} from '../lx/lx-scripts.js'
 import {resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler} from './cloud-lx-wasm.js'
 import {stripParens,matchesFallbackTrack,storedFallbackTracks,versionSignature} from '../shared/track-match.js'
@@ -101,13 +102,14 @@ function cacheKeyFor(cfg,row){
  // Older entries may hold a fallback URL from a different recording.
  return ['v2',cfg.updatedAt||'fast',cfg.quality||'auto',recordingKey(row)].join(':')
 }
-export async function evictTrackUrl(db,row){
+export async function evictTrackUrl(db,row,failedUrl){
  const cfg=await getActiveScript(db)
  if(!cfg)return
  const key=cacheKeyFor(cfg,row)
  inflightUrlReads.delete(key)
- memUrlCache.delete(key)
- await db.prepare('DELETE FROM track_cache WHERE key=?').bind(key).run()
+ if(memUrlCache.get(key)?.url===failedUrl)memUrlCache.delete(key)
+ // Concurrent listeners may already have saved a replacement.
+ await db.prepare('DELETE FROM track_cache WHERE key=? AND url=?').bind(key,failedUrl).run()
 }
 
 function cacheUrl(key,url,until){
@@ -148,15 +150,15 @@ export async function resolveWithFallback(db,row,ctx,options={}){
   history.record(row,start,{url:result?.url,mode:result?.src||'lx-wasm',reason:result?.reason})
  }
 }
-async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
+async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}={}){
  const generation=cacheGeneration
  const [cfg]=await Promise.all([getActiveScript(db),ensureCircuitHydrated(db,ctx)])
  if(generation!==cacheGeneration)return {url:null,reason:'skipped'}
  if(!cfg?.script)return {url:null,reason:'unavailable'}
  const quality=cfg?.quality||'auto'
  const cacheKey=cacheKeyFor(cfg,row)
- const memHit=!bypassCache&&memUrlCache.get(cacheKey)
- if(memHit&&memHit.until>Date.now()&&!isKuwoUrlExpired(memHit.url)&&!isOggUrl(memHit.url))return {url:memHit.url,src:'lx-mem'}
+ const memHit=(!bypassCache||failedUrl)&&memUrlCache.get(cacheKey)
+ if(memHit&&memHit.url!==failedUrl&&memHit.until>Date.now()&&!isKuwoUrlExpired(memHit.url)&&!isOggUrl(memHit.url))return {url:memHit.url,src:'lx-mem'}
  if(memHit){
   history.record(row,Date.now(),{url:memHit.url,mode:'lx-mem',ok:false,reason:isOggUrl(memHit.url)?'ogg':'expired'})
   memUrlCache.delete(cacheKey)
@@ -187,44 +189,52 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
   else return p
  }
  const rememberFail=reason=>{
-  if(generation===cacheGeneration&&!(prewarm&&reason==='timeout')){
-   const ttl=reason==='timeout'?10*1000:5*60*1000
+  if(generation===cacheGeneration&&!prewarm){
+   const ttl=reason==='timeout'||failedUrl?10*1000:5*60*1000
    failCache.set(cacheKey,{until:Date.now()+ttl,reason})
    if(failCache.size>500)failCache.delete(failCache.keys().next().value)
   }
   return {url:null,reason}
  }
 
- const innerWork=(async()=>{
+ const activeEntries=new Map()
+ const work=resolveWithinBudget(async signal=>{
+  const stopped=()=>signal.aborted||generation!==cacheGeneration
   let missing='unavailable'
   const onTrace=trace=>{if(trace.err&&/timeout|abort/i.test(trace.err))missing='timeout'}
   const tryOne=async target=>{
    let oggHit=null,expiredHit=null
    const entries=enabledScripts(cfg,cfg.profile,target.source)
    for(const entry of sourceHealth.order(target.source,entries)){
+    if(stopped())return null
     const declared=entry.profile?.sources?.[target.source]
     if(target.source==='wy'&&!declared?.length)continue
     const qs=quality!=='auto'?[quality]:(Array.isArray(declared)&&declared.length?(declared.includes('128k')?['128k',...declared.filter(q=>q==='320k'||q==='flac')]:[declared[0]]):['128k'])
     for(let i=0;i<qs.length;i++){
      const q=qs[i]
      const started=Date.now()
-     const url=await resolveWasmLX(entry.script,target,{quality:q,maxRequests:20,timeoutMs:2500,onTrace}).catch(()=>null)
+     activeEntries.set(target.source,entry)
+     const url=await resolveWasmLX(entry.script,target,{quality:q,maxRequests:20,timeoutMs:2500,onTrace,signal}).catch(()=>null)
+     activeEntries.delete(target.source)
+     if(stopped())return null
+     if(failedUrl&&url===failedUrl)continue
      if(!url){if(quality==='auto'&&i===0)break;continue}
      const expired=isKuwoUrlExpired(url)
      if(!expired&&!isOggUrl(url)){
-      if(!prewarm&&generation===cacheGeneration)sourceHealth.record(target.source,entry,true)
+      if(!prewarm)sourceHealth.record(target.source,entry,true)
       return {url,quality:q}
      }
      history.record(target,started,{url,mode:'lx-wasm',ok:false,reason:expired?'expired':'ogg'})
      if(expired){expiredHit={url,quality:q,expired:true};continue}
      if(!oggHit)oggHit={url,quality:q,ogg:true}
     }
-    if(!prewarm&&generation===cacheGeneration)sourceHealth.record(target.source,entry,false)
+    if(!prewarm)sourceHealth.record(target.source,entry,false)
    }
    return oggHit||expiredHit
   }
   if(row.source==='kw'){
    const primary=await tryOne(row)
+   if(stopped())return {url:null,reason:'skipped'}
    if(primary?.url&&!primary.ogg&&!primary.expired){
     await saveCache(primary.url,primary.quality)
     return {url:primary.url,src:'lx-wasm'}
@@ -232,6 +242,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
    // If kw missed and merged search already attached alternate platforms, try them before giving up.
    for(const alt of storedFallbackTracks(row).slice(0,2)){
     const fb=await tryOne(alt)
+    if(stopped())return {url:null,reason:'skipped'}
     if(fb?.url&&!fb.ogg&&!fb.expired){
      await saveCache(fb.url,fb.quality)
      return {url:fb.url,src:'lx-wasm-'+alt.source}
@@ -263,6 +274,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
    return Promise.reject()
   })()
   const winner=await Promise.any([pPrimary,pKuwo]).catch(()=>null)
+  if(stopped())return {url:null,reason:'skipped'}
   if(winner?.url){
    await saveCache(winner.url,winner.quality)
    return {url:winner.url,src:winner.src}
@@ -270,13 +282,14 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false}={}){
   if(sawOgg)return rememberFail('ogg')
   if(sawExpired)return rememberFail('expired')
   return rememberFail(missing)
- })()
-
- let timer
- const work=Promise.race([
-  innerWork,
-  new Promise(resolve=>{timer=setTimeout(()=>resolve(rememberFail('timeout')),6500)})
- ]).finally(()=>{clearTimeout(timer);if(inflightResolve.get(cacheKey)===work)inflightResolve.delete(cacheKey)})
+ },()=>{
+  if(!prewarm&&generation===cacheGeneration){
+   for(const [source,entry] of activeEntries)sourceHealth.record(source,entry,false)
+  }
+  return rememberFail('timeout')
+ }).finally(()=>{
+  if(inflightResolve.get(cacheKey)===work)inflightResolve.delete(cacheKey)
+ })
 
  inflightResolve.set(cacheKey,work)
  return work

@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto'
 import {failure} from '../shared/diagnostics.js'
+import {resolveWithinBudget} from '../shared/playback-policy.js'
 import {enabledScripts} from './lx-scripts.js'
 import {selectScript} from './panel-library.mjs'
 import {openPublic,isOggStream} from './stream-http.mjs'
@@ -50,6 +51,10 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
   const cfg=getConfig?.()
   return [currentHash(),cfg?.quality||'auto',row.source,row.sourceId,row.refs?.hash||''].join(':')
  }
+ function evict(row,url){
+  const key=cacheKey(row)
+  if(cache.get(key)?.url===url)cache.delete(key)
+ }
 
  const qualityRank=['flac24bit','flac','320k','128k']
  function qualityCandidates(cfg,profile,source){
@@ -66,11 +71,12 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
   return ordered
  }
  async function resolveSingle(cfg,profile,row,quality){
-  const port=createLXPort(open,cfg.onFailure)
+  if(cfg.signal.aborted)return null
+  const port=createLXPort(open,cfg.onFailure,cfg.signal)
   const id=await selectScript(cfg.script,row,undefined,{quality,profile,port,maxRequests:32})
   if(id&&id.startsWith('lxurl-')){
    const url=port.lookup(id)
-   if(url)return {quality,url}
+   if(url&&url!==cfg.failedUrl)return {quality,url}
   }
   return null
  }
@@ -92,7 +98,7 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
    }
    return null
   }
-  let finished=false,hedgeTimer,graceTimer,deadlineTimer
+  let finished=false,hedgeTimer,graceTimer
   const pending=new Map()
   const tryOrder=[firstQuality,fallbackQuality]
   let fallbackWinner=null
@@ -102,10 +108,11 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
     finished=true
     clearTimeout(hedgeTimer)
     clearTimeout(graceTimer)
-    clearTimeout(deadlineTimer)
+    cfg.signal.removeEventListener('abort',stop)
     done(value)
    }
-   deadlineTimer=setTimeout(()=>{cfg.onFailure(Error('timeout'));settle(fallbackWinner)},9500)
+   const stop=()=>settle(null)
+   cfg.signal.addEventListener('abort',stop,{once:true})
    const launch=q=>{
     if(finished||pending.has(q))return
     const task=resolveSingle(cfg,profile,row,q).then(res=>{
@@ -188,12 +195,19 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
    // A speculative miss must not block playback. Concurrent listeners share the retry.
    return resolveUrl(row,{bypassCache,failedUrl},info)
   }
-  const work=(async()=>{
+  const miss=()=>{
+   if(prewarm||gen!==epoch)return null
+   if(failCache.size>=maxCacheEntries)failCache.delete(failCache.keys().next().value)
+   failCache.set(key,Date.now()+failTtlMs)
+   return null
+  }
+  let activeEntry
+  const work=resolveWithinBudget(async signal=>{
    // Domestic fast path for Kuwo (~50-120ms, zero QuickJS worker overhead).
    if(row.source==='kw'&&open===openPublic){
     const fast=await resolveKuwoDirect(row,cfg?.quality||'auto',open)
-    if(gen!==epoch)return null
-    if(fast?.url){
+    if(gen!==epoch||signal.aborted)return null
+    if(fast?.url&&fast.url!==failedUrl){
      failCache.delete(key)
      if((cfg?.quality||'auto')==='auto')lastQuality.set(row.source,fast.quality)
      cache.delete(key)
@@ -208,8 +222,10 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
    for(const entry of health.order(row.source,scripts)){
     const {script,profile}=entry
     const candidates=qualityCandidates(cfg,profile,row.source)
-    const hit=await resolveWithRace({...cfg,script,onFailure},profile,row,candidates).catch(onFailure)
-    if(gen!==epoch)return null
+    activeEntry=entry
+    const hit=await resolveWithRace({...cfg,script,onFailure,signal,failedUrl},profile,row,candidates).catch(onFailure)
+    activeEntry=null
+    if(gen!==epoch||signal.aborted)return null
     // Count the script once, even when multiple qualities were tried.
     if(!prewarm)health.record(row.source,entry,!!hit)
     if(!hit)continue
@@ -223,19 +239,18 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
    if(winner&&ogg)history.record(row,started,{url:ogg.url,mode:'resolve',reason:'ogg',ok:false})
    winner??=ogg
    if(gen!==epoch)return null
-   if(!winner){
-    if(prewarm)return null
-    if(failCache.size>=maxCacheEntries)failCache.delete(failCache.keys().next().value)
-    failCache.set(key,Date.now()+failTtlMs)
-    return null
-   }
+   if(!winner)return miss()
    failCache.delete(key)
    if((cfg?.quality||'auto')==='auto')lastQuality.set(row.source,winner.quality)
    cache.delete(key)
    if(cache.size>=maxCacheEntries)cache.delete(cache.keys().next().value)
    cache.set(key,{url:winner.url,until:Date.now()+urlTtlMs})
    return winner.url
-  })().finally(()=>{
+  },()=>{
+   info.reason='timeout'
+   if(activeEntry&&!prewarm&&gen===epoch)health.record(row.source,activeEntry,false)
+   return miss()
+  }).finally(()=>{
    warming.delete(work)
    if(inflight.get(key)===work)inflight.delete(key)
   })
@@ -256,5 +271,5 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
  function cacheStats(){
   return {cache:cache.size,failCache:failCache.size}
  }
- return {available,canResolve,reset,resolve,warm,cacheStats}
+ return {available,canResolve,reset,resolve,warm,cacheStats,evict}
 }

@@ -1,5 +1,6 @@
 import {spawn} from 'node:child_process'
 import {ffmpeg} from '../shared/ffmpeg.mjs'
+import {canRefreshUrl} from '../shared/playback-policy.js'
 import {followPublic,maxRedirects,isAudioMime,isHtmlLike,isOggStream,pickAudioContentType} from './stream-http.mjs'
 
 let activeTranscodes=0
@@ -93,13 +94,49 @@ function makeRangeHeader(req){
 }
 
 export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
- async function proxyOnce(req,targetUrl,{allowOgg=true,deferOgg=false}={}){
+ // Keep client cancellation active after the timer is cleared. This also covers
+ // DNS and redirects, without extending the deadline on each hop.
+ async function openAudio(req,url,headers,timeoutMs=8000){
+  req.signal.throwIfAborted()
+  const timeout=()=>new DOMException('Audio startup timed out','TimeoutError')
+  if(timeoutMs<=0)throw timeout()
+  const method=req.method==='HEAD'?'HEAD':'GET'
+  const deadline=new AbortController()
+  const signal=AbortSignal.any([req.signal,deadline.signal])
+  const timer=setTimeout(()=>deadline.abort(timeout()),Math.min(8000,timeoutMs))
+  let res
+  const cancelled=Promise.withResolvers()
+  const stop=()=>{res?.destroy();cancelled.reject(signal.reason)}
+  signal.addEventListener('abort',stop,{once:true})
+  async function start(){
+   const opened=await followPublic(url,{method,headers,signal,streaming:true,timeoutMs},maxRedirects,open)
+   res=opened.res
+   if(signal.aborted){res.destroy();throw signal.reason}
+   const type=res.headers['content-type']
+   if(method==='HEAD'||![200,206].includes(res.statusCode)||(type&&!isAudioMime(type)))return opened
+   const iter=res[Symbol.asyncIterator]()
+   let first=await iter.next()
+   while(!first.done&&!first.value.length)first=await iter.next()
+   return {...opened,iter,first}
+  }
+  try{return await Promise.race([start(),cancelled.promise])}
+  finally{clearTimeout(timer);signal.removeEventListener('abort',stop)}
+ }
+
+ async function transcodeFromStart(req,url,timeoutMs){
+  const {res,iter,first}=await openAudio(req,url,{Accept:'audio/*, application/ogg, */*;q=0.5'},timeoutMs)
+  if(!first?.value?.length||isHtmlLike(first.value)){res.destroy();return null}
+  return transcodeOggToMp3(res,first.value,{ffmpegPath,signal:req.signal,iter})
+ }
+
+ async function proxyOnce(req,targetUrl,{allowOgg=true,deferOgg=false,timeoutMs=8000}={}){
   const range=makeRangeHeader(req)
   if(range==='INVALID')return new Response(null,{status:416,headers:privateHeaders})
   const method=req.method==='HEAD'?'HEAD':'GET'
   const reqHeaders={Accept:'audio/*, application/ogg, application/octet-stream;q=0.9, */*;q=0.5'}
   if(range)reqHeaders.Range=range
-  const {res,finalUrl}=await followPublic(targetUrl,{method,headers:reqHeaders,timeoutMs:12000,signal:req.signal},maxRedirects,open)
+  const end=Date.now()+timeoutMs
+  const {res,finalUrl,iter,first}=await openAudio(req,targetUrl,reqHeaders,timeoutMs)
   if(res.statusCode===416){
    const h={...privateHeaders}
    if(res.headers['content-range'])h['Content-Range']=res.headers['content-range']
@@ -109,7 +146,7 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
   if(res.statusCode!==200&&res.statusCode!==206){
    const code=res.statusCode
    res.destroy()
-   return {retryable:[403,404,410,502,503,504].includes(code),status:code}
+   return {retryable:canRefreshUrl(code),status:code}
   }
   const rawType=res.headers['content-type']
   if(rawType&&!isAudioMime(rawType)){
@@ -139,8 +176,6 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
    return new Response(null,{status:res.statusCode,headers:outHeaders})
   }
   // Peek first chunk to reject silent HTML/JSON error pages disguised as 200 OK.
-  const iter=res[Symbol.asyncIterator]()
-  const first=await iter.next()
   if(first.done){
    res.destroy()
    return {retryable:true,status:502}
@@ -156,9 +191,7 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
     // Transcoding requires reading from byte 0; reopen without Range if client sent a partial range.
     if(range&&!/^bytes=0-/.test(range)){
      res.destroy()
-     const full=await followPublic(targetUrl,{method:'GET',headers:{Accept:'audio/*, application/ogg, */*;q=0.5'},timeoutMs:12000,signal:req.signal},maxRedirects,open)
-     const transcoded=transcodeOggToMp3(full.res,null,{ffmpegPath,signal:req.signal})
-     if(transcoded)return transcoded
+     return await transcodeFromStart(req,targetUrl,end-Date.now())||{retryable:false,status:502}
     }else{
      const transcoded=transcodeOggToMp3(res,firstBuf,{ffmpegPath,signal:req.signal,iter})
      if(transcoded)return transcoded
@@ -198,9 +231,7 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
    const range=makeRangeHeader(req)
    if(range&&!/^bytes=0-/.test(range)){
     deferred.res.destroy()
-    const full=await followPublic(deferred.targetUrl,{method:'GET',headers:{Accept:'audio/*, application/ogg, */*;q=0.5'},timeoutMs:12000,signal:req.signal},maxRedirects,open)
-    const transcoded=transcodeOggToMp3(full.res,null,{ffmpegPath,signal:req.signal})
-    if(transcoded)return transcoded
+    return transcodeFromStart(req,deferred.targetUrl)
    }else{
     const transcoded=transcodeOggToMp3(deferred.res,deferred.firstBuf,{ffmpegPath,signal:req.signal,iter:deferred.iter})
     if(transcoded)return transcoded

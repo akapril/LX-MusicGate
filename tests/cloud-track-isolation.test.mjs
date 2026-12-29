@@ -7,7 +7,7 @@ import {findTrack,rememberTracks,saveTrackIfNeeded,clearTrackCache,evictUserTrac
 import {fetchCoverUrl,clearCoverCache} from '../src/cloud/extras.js'
 
 const {default:worker}=await loadWorker('src/cloud/cloud-music-worker.js')
-const {resolveWithFallback,clearPlaybackCache,playbackCacheStats}=await loadWorker('src/cloud/playback.js')
+const {resolveWithFallback,clearPlaybackCache,playbackCacheStats,sourceHealth}=await loadWorker('src/cloud/playback.js')
 const script='lx.on("request",async()=>"https://example.org/current.mp3")'
 function database(t){
  const sql=new DatabaseSync(':memory:')
@@ -91,6 +91,106 @@ test('Cloud script health defers recent misses by platform and honors manual res
  assert.ok(health[0].remainingMs>0)
  assert.deepEqual((await diagnostics('resetCircuit')).health,[])
  assert.equal(await play(5),'https://example.org/main.mp3')
+})
+
+test('Cloud proxy retries only refreshable failures and preserves unsatisfied ranges',async t=>{
+ const {sql,DB,request,save,diagnostics}=database(t)
+ sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt,streamMode) VALUES('active',?,'retry','proxy')").run(script)
+ const queries=t.mock.method(DB,'prepare').mock
+ for(const status of [416,429,'timeout',403]){
+  const id='lx-status-'+status
+  save('lx',id,id,'测试')
+  const get=t.mock.method(globalThis,'fetch',async()=>{
+   if(status==='timeout')throw new DOMException('Timed out','TimeoutError')
+   return new Response('blocked',{status,headers:{'Content-Range':'bytes */321'}})
+  })
+  queries.resetCalls()
+  const res=await request('lx','stream',{id})
+  assert.equal(get.mock.callCount(),1)
+  get.mock.restore()
+  assert.equal(queries.calls.filter(c=>c.arguments[0].startsWith('DELETE FROM track_cache')).length,status===403?1:0)
+  if(status===416){
+   assert.equal(res.status,416)
+   assert.equal(res.headers.get('content-range'),'bytes */321')
+  }else assert.ok(res.status>=400)
+  if(status==='timeout')assert.equal(res.headers.get('x-lx-reason'),'timeout')
+  if(status===403)assert.equal(sql.prepare('SELECT count(*) AS n FROM track_cache WHERE key LIKE ?').get('%:'+id).n,0)
+ }
+ assert.equal((await diagnostics()).playback.retries,1)
+})
+
+test('Cloud rejects stale playback links and can refresh directly from a different script',async t=>{
+ const {sql,DB,request,save}=database(t)
+ const alt='lx.on("request",async()=>"https://example.org/next.mp3")'
+ const insert=sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt,streamMode) VALUES(?,?,'refresh','proxy')")
+ insert.run('active',script)
+ insert.run('scripts',JSON.stringify([script,alt].map((script,priority)=>({script,priority,id:String(priority)}))))
+ const urls=[]
+ t.mock.method(globalThis,'fetch',async url=>{
+  urls.push(url)
+  if(url.endsWith('current.mp3'))return new Response('blocked',{status:410})
+  return new Response('ID3test',{status:206,headers:{'Content-Type':'audio/mpeg'}})
+ })
+ save('lx','lx-refresh','306','测试')
+ const queries=t.mock.method(DB,'prepare').mock
+ const res=await request('lx','stream',{id:'lx-refresh'})
+ assert.equal(res.status,206)
+ assert.equal(await res.text(),'ID3test')
+ assert.deepEqual(urls,['https://example.org/current.mp3','https://example.org/next.mp3'])
+ assert.equal(queries.calls.filter(c=>c.arguments[0].startsWith('SELECT url,')).length,1)
+})
+
+test('Cloud stale link refresh cannot extend the proxy startup deadline',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','Date'],now:100000})
+ const {sql,request,save}=database(t)
+ const pending=Promise.withResolvers(),release=Promise.withResolvers()
+ let attempts=0
+ const slow='lx.on("request",()=>new Promise(resolve=>lx.request("https://example.org/api",{},(e,r,b)=>resolve(b))))'
+ sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt,streamMode) VALUES('active',?,'slow-refresh','proxy')").run(slow)
+ save('lx','lx-late','881','测试')
+ t.mock.method(globalThis,'fetch',async url=>{
+  if(url.endsWith('/api')){
+   if(++attempts===1)return new Response('https://example.org/expired.mp3')
+   pending.resolve()
+   await release.promise
+   return new Response('https://example.org/new.mp3')
+  }
+  t.mock.timers.tick(7900)
+  return new Response(null,{status:403})
+ })
+ const play=request('lx','stream',{id:'lx-late'})
+ await pending.promise
+ t.mock.timers.tick(101)
+ const result=await Promise.race([play,new Promise(resolve=>setImmediate(()=>resolve(null)))])
+ release.resolve()
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(result?.status,504)
+})
+
+test('Cloud resolution deadline aborts the outstanding host call and discards late success',async t=>{
+ const {sql,DB}=database(t)
+ clearPlaybackCache()
+ sourceHealth.reset()
+ t.after(clearPlaybackCache)
+ t.mock.timers.enable({apis:['setTimeout']})
+ const started=Promise.withResolvers(),release=Promise.withResolvers()
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  started.resolve(options.signal)
+  await release.promise
+  return new Response('https://example.org/late.mp3')
+ })
+ const slow='lx.on("request",()=>new Promise(resolve=>lx.request("https://example.org/url",{},(e,r,b)=>resolve(b))))'
+ sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('active',?,'deadline')").run(slow)
+ const pending=resolveWithFallback(DB,{source:'kw',sourceId:'923',title:'测试',artist:'甲'})
+ const signal=await started.promise
+ t.mock.timers.tick(6500)
+ release.resolve()
+ assert.equal((await pending).reason,'timeout')
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(signal.aborted,true)
+ assert.equal(playbackCacheStats().memUrlCache,0)
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM track_cache').get().n,0)
+ assert.equal(sourceHealth.snapshot()[0]?.failures,1)
 })
 
 test('overlapping lookups share only a matching database, user and track',async t=>{

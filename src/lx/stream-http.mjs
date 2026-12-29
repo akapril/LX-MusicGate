@@ -40,7 +40,7 @@ export function sanitizeHeaders(input={}){
 
 // Opens a single hop to a validated public HTTP/HTTPS address. DNS is resolved
 // once and pinned in the socket lookup callback to prevent DNS rebinding.
-export async function openPublic(value,{method='GET',headers={},body,timeoutMs=10000,signal}={}){
+export async function openPublic(value,{method='GET',headers={},body,timeoutMs=10000,signal,streaming=false}={}){
  const upper=String(method||'GET').toUpperCase()
  if(!allowedMethods.has(upper))throw Error('INVALID_METHOD')
  const {url,host}=parsePublicUrl(value)
@@ -52,8 +52,13 @@ export async function openPublic(value,{method='GET',headers={},body,timeoutMs=1
   payload=typeof body==='string'?Buffer.from(body,'utf8'):Buffer.isBuffer(body)?body:Buffer.from(body)
   out['content-length']=String(payload.byteLength)
  }
- const timeout=AbortSignal.timeout(Math.max(100,Math.min(30000,Math.floor(timeoutMs)||10000)))
- const limit=signal?AbortSignal.any([signal,timeout]):timeout
+ // Audio callers own a single deadline through the first block. A per-hop
+ // AbortSignal.timeout would also destroy a healthy song during playback.
+ let limit=signal
+ if(!streaming||!signal){
+  const timeout=AbortSignal.timeout(Math.max(100,Math.min(30000,Math.floor(timeoutMs)||10000)))
+  limit=signal?AbortSignal.any([signal,timeout]):timeout
+ }
  limit.throwIfAborted()
  const {address,family}=await addressFor(host,limit)
  if(!isPublic({address,family}))throw Error('BLOCKED_ADDRESS')

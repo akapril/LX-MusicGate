@@ -3,6 +3,7 @@ import {toDirectHttpsUrl} from '../shared/playback-url.js'
 import {sourceRank as rank,validPlatform} from '../shared/lx-platforms.js'
 import {createHistory,createPlaybackStats,probeTrack,audioDetails,failure} from '../shared/diagnostics.js'
 import {createSourceHealth} from '../shared/source-health.js'
+import {waitForLookup} from '../shared/playback-policy.js'
 import {enabledScripts} from './lx-scripts.js'
 import {openPublic,followPublic,maxRedirects,readLimited,isAudioMime,isHtmlLike,isOggStream,pickAudioContentType} from './stream-http.mjs'
 import {getHostCircuit,resetHostCircuit} from './stream-port.mjs'
@@ -19,7 +20,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
  const history=createHistory()
  const playback=createPlaybackStats()
  const health=createSourceHealth()
- const {available,canResolve,reset,resolve,warm:preload,cacheStats}=createStreamResolver({getConfig,getProfile,open,history,health})
+ const {available,canResolve,reset,resolve,warm:preload,cacheStats,evict}=createStreamResolver({getConfig,getProfile,open,history,health})
  const {proxyOnce,finalizeOgg}=createStreamProxy({open,transcodeOgg,ffmpegPath})
  function playableAlternatives(row){
   return storedFallbackTracks(row).filter(item=>canResolve(item.source))
@@ -79,12 +80,16 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
    return response
   }
   for(let attempt=0;attempt<2;attempt++){
-   if(finished?.())return null
+   if(finished?.()||(sample.audioDeadline!=null&&sample.audioDeadline<=Date.now()))return null
    if(req.signal?.aborted)return new Response(null,{status:499,headers:privateHeaders})
-   if(attempt)sample.retried=true
-   const targetUrl=await resolve(row,{details,bypassCache:attempt>0,failedUrl:lastUrl})
-   if(!targetUrl||finished?.())return null
+   if(attempt){
+    if(sample.retried)return null
+    sample.retried=true
+   }
+   const targetUrl=await waitForLookup(req.signal,sample.audioDeadline,()=>
+    resolve(row,{details,bypassCache:attempt>0,failedUrl:lastUrl}))
    if(req.signal?.aborted)return new Response(null,{status:499,headers:privateHeaders})
+   if(!targetUrl||targetUrl===lastUrl||finished?.())return null
    lastUrl=targetUrl
    const directHttps=toDirectHttpsUrl(targetUrl)
    if(streamMode==='redirect'&&canRedirect&&directHttps){
@@ -92,7 +97,8 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
    }
    const started=Date.now()
    try{
-    const result=await proxyOnce(req,targetUrl,{allowOgg,deferOgg})
+    sample.audioDeadline??=started+8000
+    const result=await proxyOnce(req,targetUrl,{allowOgg,deferOgg,timeoutMs:sample.audioDeadline-started})
     if(result instanceof Response){
      if(result.headers.get('X-LX-Source')!=='lx-stream-transcode')result.headers.set('X-LX-Source',sourceLabel)
      return selected(result)
@@ -102,9 +108,11 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
     if(result?.deferredOgg)return selected(result)
     if(result?.isOgg)return null
     if(!result.retryable)return null
+    evict(row,targetUrl)
    }catch(error){
-    history.record(row,started,{url:targetUrl,mode:'proxy',ok:false,reason:failure(error)})
     if(req.signal?.aborted)return new Response(null,{status:499,headers:privateHeaders})
+    history.record(row,started,{url:targetUrl,mode:'proxy',ok:false,reason:failure(error)})
+    return null
    }
   }
   return null
@@ -117,6 +125,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
 
  async function play(req,row,canRedirect,sample){
   const stored=playableAlternatives(row)
+  const alternatives=async()=>await waitForLookup(req.signal,sample.audioDeadline,()=>findFallbackRows(row,stored))||[]
   const skipPrimary=!enabledScripts(getConfig(),getProfile?.(),row.source).length
   const hedgeFallback=!skipPrimary&&row.source!=='kw'&&(stored.length>0||!!fallbackSearch)
   if(!hedgeFallback){
@@ -125,8 +134,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
    if(primary instanceof Response)return primary
    if(primary?.deferredOgg)deferredOgg=primary
    if(req.signal?.aborted){deferredOgg?.res?.destroy?.();return new Response(null,{status:499,headers:privateHeaders})}
-   const alternatives=await findFallbackRows(row,stored)
-   for(const alt of alternatives){
+   for(const alt of await alternatives()){
     if(req.signal?.aborted){deferredOgg?.res?.destroy?.();return new Response(null,{status:499,headers:privateHeaders})}
     const res=await tryPlayRow(req,alt,{sample,canRedirect,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:!deferredOgg})
     if(res instanceof Response){
@@ -163,8 +171,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
     clearTimeout(hedgeTimer)
     ;(async()=>{
      try{
-      const alternatives=await findFallbackRows(row,stored)
-      for(const alt of alternatives){
+      for(const alt of await alternatives()){
        if(settled||req.signal?.aborted)break
        const res=await tryPlayRow(req,alt,{sample,canRedirect,finished,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:!deferredOgg})
        if(res instanceof Response){
