@@ -140,6 +140,7 @@ const renderPool=bindPool(send)
 ${diagnosticsJs}
 bindDiagnostics(send,()=>version)
 const scriptEditor=code
+const scriptApi=send
 ${scriptControlsJs}
 function changeScript(action,fields){
  run('正在保存脚本列表…',()=>send(action,fields),response=>{

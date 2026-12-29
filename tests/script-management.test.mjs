@@ -8,6 +8,8 @@ import {DatabaseSync} from 'node:sqlite'
 import {createPanel} from '../src/settings/panel.mjs'
 import {loadWorker} from '../scripts/load-worker.mjs'
 import {createSourceHealth} from '../src/shared/source-health.js'
+import {settingsPage} from '../src/settings/settings-page.js'
+import {cloudSettingsHtml} from '../src/cloud/settings-html.js'
 
 const script=(version='1.0',name='Test')=>'/*\n @name '+name+'\n @version '+version+'\n */\n'+
  'lx.on("request",({info})=>info.type==="320k"?"https://example.org/demo.mp3?token=private":"");'+
@@ -27,7 +29,7 @@ async function fixture(t,cloud){
  t.after(()=>{sql?.close();rmSync(dir,{force:true,recursive:true})})
  if(!cloud){
   restart=()=>{
-   const panel=createPanel({dataDir:pathToFileURL(dir+'/'),pass:'demo',fallbackSearch:search,importer:get})
+   const panel=createPanel({dataDir:pathToFileURL(dir+'/'),pass:'demo',fallbackSearch:search,importer:get,localLibrary:{tracks:()=>[]}})
    panel.users.guest='demo'
    dispatch=req=>panel.handle(req)
    refresh=()=>panel.refreshScripts()
@@ -80,6 +82,70 @@ test('per-script stats use the latest 100 resolution attempts, protect request d
 
 for(const cloud of [false,true]){
  const side=cloud?'Cloud':'Node'
+ test(side+' browser manages probes, updates, rollback and drag order',async t=>{
+  let chromium
+  try{({chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright'))}
+  catch(error){
+   if(process.env.PLAYWRIGHT_MODULE||error.code!=='ERR_MODULE_NOT_FOUND')throw error
+   return t.skip('Provide a local Playwright installation')
+  }
+  const browser=await chromium.launch({channel:'chrome',headless:true})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:375,height:812}})
+  page.setDefaultTimeout(4500)
+  const {send,source}=await fixture(t,cloud)
+  if(!cloud)await send('save',{config:{mode:'lx',providers:['kw'],script:script('0.1','First')}})
+  else await send('addScript',{script:script('0.1','First')})
+  await send('addScript',{url})
+  const errors=[],probes=[]
+  page.on('pageerror',error=>errors.push(error.message))
+  page.on('dialog',dialog=>dialog.accept())
+  await page.route('**/*',async route=>{
+   const request=route.request()
+   if(request.url().endsWith('/settings'))return route.fulfill({contentType:'text/html',body:cloud?cloudSettingsHtml():settingsPage('test')})
+   if(!request.url().endsWith('/api/sources'))return route.abort()
+   const {action,...fields}=request.postDataJSON()
+   if(action==='probeScript')probes.push(fields.probeQuality)
+   const {status,...json}=await send(action,fields)
+   return route.fulfill({status,json})
+  })
+  await page.goto('https://example.org/settings')
+  await page.fill('input[autocomplete=username]','lx')
+  await page.fill('input[autocomplete^=current-]','demo')
+  await page.click(cloud?'#loginBtn':'#connect')
+  await page.waitForSelector('#logout')
+  if(!await page.isVisible('#tab-sources'))await page.click('#menuToggle')
+  await page.click('#tab-sources')
+  const rows=page.locator('#scriptList article')
+  await rows.first().waitFor()
+  assert.equal(await rows.count(),2)
+  assert.match(await rows.nth(1).innerText(),/320k/)
+  await page.click('#scriptTests summary')
+  await page.fill('#scriptQuery','demo')
+  await page.selectOption('#scriptPlatform','kw')
+  await page.selectOption('#scriptQuality','320k')
+  await page.click('#scriptBatch')
+  await page.getByText('检测完成，2/2 项解析成功').waitFor()
+  assert.deepEqual(probes,['320k','320k'])
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+  await page.selectOption('#scriptQuality','128k')
+  await rows.nth(1).getByRole('button',{name:'检测',exact:true}).click()
+  await page.getByText('检测完成，0/1 项解析成功').waitFor()
+  assert.deepEqual(probes,['320k','320k','128k'])
+  await page.setViewportSize({width:1280,height:940})
+  await rows.first().evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
+  await rows.nth(1).locator('strong').dragTo(rows.first().locator('strong'))
+  await rows.first().getByText('Test',{exact:false}).first().waitFor()
+  source.current=script('2.0')
+  await rows.first().getByRole('button',{name:'检查更新'}).click()
+  await rows.first().getByText('2.0',{exact:false}).first().waitFor()
+  await rows.first().getByRole('button',{name:'开启自动更新'}).click()
+  await rows.first().getByRole('button',{name:'关闭自动更新'}).waitFor()
+  await rows.first().getByRole('button',{name:'回退到 1.0'}).click()
+  await rows.first().getByRole('button',{name:'回退到 2.0'}).waitFor()
+  assert.match(await rows.first().innerText(),/开启自动更新/)
+  assert.deepEqual(errors,[])
+ })
  test(side+' guarded updates require previewed bytes, survive restart and roll back exactly one version',async t=>{
   const {send,source,restart}=await fixture(t,cloud)
   const initial=await send('addScript',{url})

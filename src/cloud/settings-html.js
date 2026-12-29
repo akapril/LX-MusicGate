@@ -128,9 +128,11 @@ $('loginCard').onsubmit=async event=>{
  finally{$('loginBtn').disabled=false}
 }
 const scriptEditor=$('script')
+const scriptApi=call
 ${scriptControlsJs}
 $('saveScript').onclick=()=>changeScript('saveScript',{script:scriptEditor.value})
 async function changeScript(action,fields){
+ $('scriptManager').disabled=true
  $('saveMsg').textContent='正在用 QuickJS WASM 识别脚本并写入 D1…'
  try{
   const d=await call(action,{...fields,quality:$('quality').value,streamMode:$('streamMode').value})
@@ -140,6 +142,7 @@ async function changeScript(action,fields){
   $('activeScript').textContent='音源脚本 · '+(d.profile?.name||'未配置')
   $('saveMsg').textContent=d.message
  }catch(e){$('saveMsg').textContent=e.message}
+ finally{$('scriptManager').disabled=false}
 }
 $('refreshCharts').onclick=async()=>{
  $('chartMsg').textContent='正在刷新已启用榜单…'

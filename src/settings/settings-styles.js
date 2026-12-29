@@ -1,4 +1,7 @@
+import {scriptControlsStyles} from './script-controls.js'
+
 export const settingsStyles=`
+${scriptControlsStyles}
 #neteaseList .line{margin:8px 0;gap:6px}
 #neteaseList span{flex:1;min-width:0}
 #neteaseList button{flex:none;padding:8px 12px;font-size:14px}
