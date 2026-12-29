@@ -13,7 +13,11 @@ export function localAccounts({dataDir,pass,testing,atomic}){
  function secret(create){
   if(key)return key
   if(testing)return key=randomBytes(32)
-  try{key=readFileSync(keyFile)}
+  try{
+   const bytes=readFileSync(keyFile)
+   if(bytes.length!==32)throw Error('Invalid user encryption key')
+   key=bytes
+  }
   catch(error){
    if(error.code!=='ENOENT')throw error
    if(!create)return null
@@ -21,7 +25,6 @@ export function localAccounts({dataDir,pass,testing,atomic}){
    writeFileSync(keyFile,value,{mode:0o600,flag:'wx',flush:true})
    key=value
   }
-  if(key.length!==32)throw Error('Invalid user encryption key')
   return key
  }
  function credential(name){
@@ -95,6 +98,10 @@ export function localAccounts({dataDir,pass,testing,atomic}){
     next={enabled:data.enabled,credential:legacy?seal(secret(true),username,legacy):current?.credential||null}
    }else if(action!=='deleteUser'){
     next={enabled:current?.enabled!==false,credential:seal(secret(true),username,newPassword)}
+   }
+   if(!next?.enabled){
+    // A damaged library cannot be a reason to leave a login enabled.
+    try{accountCollection(username)?.subscriptions?.revoke()}catch{console.warn('Subscription lease reset failed')}
    }
    if(!testing)atomic(file,{...saved,[username]:next})
    saved[username]=next

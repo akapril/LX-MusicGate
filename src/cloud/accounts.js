@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {validName,seal,unseal,validateUserChange,userRow,activityInterval} from '../shared/accounts.js'
 import {privateHeaders,parseUsers} from './auth.js'
+import {subscriptionSchema,revokeLeases} from '../shared/subscription-store.js'
 
 const schema=[
  `CREATE TABLE IF NOT EXISTS account_users (
@@ -108,11 +109,22 @@ export async function manageAccounts(env,data){
   }
   // An admin may edit an account in a second tab between the read and write.
   const revision=randomUUID()
-  const result=previous?
-   await db.prepare('UPDATE account_users SET state=?,credential=?,revision=? WHERE username=? AND revision=?')
-    .bind(state,value,revision,username,previous.revision).run():
-   await db.prepare('INSERT OR IGNORE INTO account_users(username,state,credential,revision) VALUES(?,?,?,?)')
-    .bind(username,state,value,revision).run()
+  const write=previous?
+   db.prepare('UPDATE account_users SET state=?,credential=?,revision=? WHERE username=? AND revision=?')
+    .bind(state,value,revision,username,previous.revision):
+   db.prepare('INSERT OR IGNORE INTO account_users(username,state,credential,revision) VALUES(?,?,?,?)')
+    .bind(username,state,value,revision)
+  let result
+  if(state==='active')result=await write.run()
+  else{
+   // Older databases may have no subscriptions yet. Commit the revocation
+   // and the account state together, conditional on winning the account edit.
+   await db.prepare(subscriptionSchema[0]).run()
+   const revoke=db.prepare(revokeLeases+' AND EXISTS(SELECT 1 FROM account_users WHERE username=? AND revision=?)')
+    .bind(randomUUID(),username,username,revision)
+   const results=await db.batch([write,revoke])
+   result=results[0]
+  }
   if(!(result.meta?.changes??result.changes))return fail('账号已被修改，请刷新后重试。',409)
   return respond({ok:true})
  }catch{return fail('账号操作暂时不可用，请稍后重试。',503)}

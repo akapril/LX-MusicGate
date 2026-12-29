@@ -111,6 +111,25 @@ async function fixture(t,cloud){
 
 for(const cloud of [false,true]){
  const side=cloud?'Cloud':'Node'
+ test(side+' disabling a user revokes pending publication while preserving the last completed playlist',async t=>{
+  const {send,source,titles}=await fixture(t,cloud)
+  const username='guest'
+  await send('subscribePlaylist',{input:'19'})
+  source.ids=[8,9]
+  source.started=Promise.withResolvers()
+  source.wait=Promise.withResolvers()
+  const late=send('syncSubscription',{id:'19'})
+  await source.started.promise
+  try{
+   assert.equal((await send('setUserEnabled',{username,enabled:false},'lx')).code,200)
+   assert.equal((await send('listSubscriptions')).code,401)
+   assert.equal((await send('setUserEnabled',{username,enabled:true},'lx')).code,200)
+  }finally{source.wait.resolve()}
+  await late
+  assert.deepEqual(await titles(),[['样本1','样本2','样本3']])
+  await send('syncSubscription',{id:'19'})
+  assert.deepEqual(await titles(),[['样本8','样本9']])
+ })
  test(side+' subscription owners can pause, resume and inspect bounded batch history',async t=>{
   const {send,scheduled,restart,source,titles}=await fixture(t,cloud)
   let now=Date.now()

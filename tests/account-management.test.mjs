@@ -30,7 +30,7 @@ function fixture(t,platform){
   sql.exec(readFileSync('cloud-schema.sql','utf8'))
   sql.exec('DROP TABLE IF EXISTS account_users; DROP TABLE IF EXISTS account_activity')
   sql.exec("INSERT INTO user_playlists(id,username,name,created,changed,entries) VALUES('p','guest','Example','','','[]')")
-  const DB={prepare(query){
+  const DB={batch:queries=>Promise.all(queries.map(q=>q.run())),prepare(query){
    const s=sql.prepare(query)
    function bind(...args){
     return {bind,first:async()=>s.get(...args),all:async()=>({results:s.all(...args)}),run:async()=>s.run(...args)}
@@ -81,6 +81,15 @@ function fixture(t,platform){
  }
  return {main,guest,env,send,ping,list,pair,reopen,stored,rotate,file,sql,users:()=>panel?.users}
 }
+
+test('Node rejects every attempt to write a new account with a damaged key',async t=>{
+ const {send,file,reopen}=fixture(t,'Node')
+ writeFileSync(file('users.key'),'broken')
+ reopen()
+ for(const username of ['first','second']){
+  assert.equal((await send('addUser',{username,newPassword:random()})).status,500)
+ }
+})
 
 for(const platform of ['Node','Cloud']){
  test(platform+' manages live accounts across restarts and preserves an environment account override after deletion',async t=>{

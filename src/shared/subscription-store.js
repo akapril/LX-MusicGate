@@ -18,6 +18,9 @@ export const subscriptionSchema=[
  'CREATE INDEX IF NOT EXISTS idx_playlist_sync_due ON playlist_subscriptions(dueAt)'
 ]
 const owner='username=? AND sourceId=?'
+// Invalidate pending writes even if the account is re-enabled before they return.
+export const revokeLeases=`UPDATE playlist_subscriptions SET leaseUntil=0,revision=? || ':' || sourceId
+ WHERE username=? AND leaseUntil>0`
 const ownsRevision='EXISTS(SELECT 1 FROM playlist_subscriptions WHERE '+owner+' AND revision=?)'
 const changes=result=>result.meta?.changes??result.changes
 
@@ -124,6 +127,7 @@ export function subscriptionStore(db,user,cloud,identify){
    album:track.album||'',duration:track.duration||0,refs:refsForStorage(track),coverUrl:coverUrl||track.coverUrl||null}
  }
  return {list,find,add,remove,pause,claim,save,snapshot,
+  revoke:()=>db.run(revokeLeases,[randomUUID(),user]),
   taskRows:()=>db.all('SELECT username,summary,revision,leaseUntil FROM playlist_subscriptions WHERE username=? ORDER BY rowid',[user]),
   has:id=>db.first('SELECT 1 FROM playlist_subscriptions WHERE '+owner,[user,id]),
   due:now=>db.all('SELECT sourceId,dueAt FROM playlist_subscriptions WHERE username=? AND dueAt<=? AND leaseUntil<=? ORDER BY dueAt LIMIT 4',[user,now,now])}
