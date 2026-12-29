@@ -18,10 +18,10 @@
 | `src/lx/` | LX 脚本运行、曲目解析、播放与转码 |
 | `src/providers/` | 音乐平台搜索、榜单、公开歌单及公版录音 |
 | `src/library/` | 收藏与歌单、本地曲库、WebDAV、授权曲库和导入 |
-| `src/shared/` | 平台定义、目录协议、诊断及字节范围等共用逻辑 |
+| `src/shared/` | 平台定义、目录协议、诊断、曲目匹配、歌词和播放地址处理 |
 | `tests/`、`scripts/`、`assets/` | 自动化测试、维护脚本和测试音频 |
 
-根目录保留兼容入口和 `cloud-schema.sql`，现有 Wrangler 配置可继续使用。修改业务逻辑请进入 `src/`。Node 构建会将服务和独立的 LX 执行线程一起写入 `dist/`，部署时需保留两个文件。运行数据仍存放在项目根目录的 `data/`。
+根目录保留兼容入口和 `cloud-schema.sql`，现有 Wrangler 配置可继续使用。修改业务逻辑请进入 `src/`。运行数据仍存放在项目根目录的 `data/`。
 
 ## 部署方式
 
@@ -53,6 +53,8 @@ Node.js 和 Docker 版的设置页使用与 Subsonic 客户端相同的用户名
 
 ### Node.js（Node 22+）
 
+从旧版升级时，请将单文件 `esbuild` 命令替换为 `npm run build`。部署时将 `dist/private.mjs` 和 `dist/lx-runtime.mjs` 放在同一目录，后者用于独立执行 LX 脚本。
+
 ```bash
 npm ci
 npm run build
@@ -62,12 +64,15 @@ MUSIC_PASS="your-password" LX_HOST=127.0.0.1 LX_TAILSCALE_SERVE=0 node dist/priv
 
 ### Cloudflare Workers + D1
 
+仓库锁定的 Wrangler 需要 Node.js 22.19.0 或更高版本。首次部署前运行 `npm ci`，下方命令使用云端音乐服务的配置文件。
+
 ```bash
 cp wrangler.cloud.example.jsonc wrangler.cloud.jsonc
-npx wrangler d1 create lx-subsonic-db
-npx wrangler d1 execute lx-subsonic-db --remote --file=cloud-schema.sql
-npx wrangler secret put MUSIC_PASS
-npx wrangler secret put USERS_JSON   # 可选
+npx wrangler d1 create lx-subsonic-db -c wrangler.cloud.jsonc
+# 在 wrangler.cloud.jsonc 中填入返回的 database_id，并按需修改或移除示例域名
+npx wrangler d1 execute lx-subsonic-db --remote --file=cloud-schema.sql -c wrangler.cloud.jsonc
+npx wrangler secret put MUSIC_PASS -c wrangler.cloud.jsonc
+npx wrangler secret put USERS_JSON -c wrangler.cloud.jsonc   # 可选
 npx wrangler deploy -c wrangler.cloud.jsonc
 ```
 
@@ -81,4 +86,4 @@ npm run check:build  # 构建并在独立目录验证服务及 LX 执行线程
 
 从仓库根目录执行命令。浏览器测试使用 Chrome 和 Playwright，可通过 `PLAYWRIGHT_MODULE` 指定模块入口。部分播放测试需将 `LX_AGGREGATE_FIXTURE` 指向本地聚合脚本。缺少这些可选依赖时，对应用例会跳过。
 
-`scripts/` 下的手动检查与歌单导入独立于自动化测试。`npm run import:lists` 仍向根目录 `data/` 写入数据。
+`scripts/` 下的手动检查与歌单导入独立于自动化测试。用 `npm run import:lists -- --file ./lists.json` 预览歌单，追加 `--commit` 才会写入根目录的 `data/music.db`。在 macOS 上直接运行 `npm run import:lists` 可打开导入对话框。
