@@ -33,7 +33,7 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
   define:{'import.meta.url':JSON.stringify(import.meta.url)},platform:'node',format:'esm',bundle:true,write:false,plugins:[{name:'wasm',setup(builder){
    builder.onLoad({filter:/\.wasm$/},({path})=>({contents:'export default new WebAssembly.Module(Buffer.from("'+readFileSync(path).toString('base64')+'","base64"))'}))
   }}]})
- const {resolveWithFallback,handleApi,cloudSettingsHtml}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+ const {default:worker,resolveWithFallback,handleApi,cloudSettingsHtml}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
  const html=cloudSettingsHtml()
  assert.match(html,/id="scriptList"/)
  new Function(html.match(/<script>([^]*?)<\/script>/)[1])
@@ -43,6 +43,27 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
  const old=script('https://example.org/a.ogg')
  sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('active',?,'old')").run(old)
  assert.equal((await api('read')).config.script,old)
+ const display={includeChartsInPlaylists:false,titleSuffix:true,enabledCharts:['chart-kw-new']}
+ assert.deepEqual((await api('setDisplaySettings',{display})).display,display)
+ assert.equal((await api('read')).config.script,old)
+ assert.deepEqual((await api('read')).display,display)
+ const env={DB,MUSIC_PASS:'test',USERS_JSON:JSON.stringify({lx:'ignored',guest:'guest-secret'})}
+ sql.exec("INSERT INTO user_playlists(id,username,name,created,changed,entries) VALUES('pl-1','guest','demo','','','[]')")
+ const list=await handleApi(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'lx',p:'test',action:'listUsers'})}),env)
+ assert.deepEqual((await list.json()).users,[{username:'lx',primary:true,playlists:0},{username:'guest',primary:false,playlists:1}])
+ for(const id of ['chart-kw-new','chart-kw-hot']){
+  sql.prepare("INSERT INTO charts(id,name,comment,source,updated,tracks,refreshedAt) VALUES(?,?,'','kw','',?,'')").run(id,id,JSON.stringify([{id:'lx-demo',source:'kw',sourceId:'1',title:'Demo',artist:'A'}]))
+ }
+ const rest=async(action,id='')=>{
+  const res=await worker.fetch(new Request('https://example.org/rest/'+action+'?u=guest&p=guest-secret&f=json&id='+id),env)
+  return (await res.json())['subsonic-response']
+ }
+ assert.deepEqual((await rest('getPlaylists')).playlists.playlist.map(p=>p.id),['pl-1'])
+ assert.equal((await rest('getPlaylist','chart-kw-hot')).error.code,70)
+ assert.equal((await rest('getPlaylist','chart-kw-new')).playlist.entry[0].title,'Demo 〔酷我 · LX 点播〕')
+ await api('setDisplaySettings',{display:{...display,titleSuffix:false,includeChartsInPlaylists:true}})
+ assert.deepEqual((await rest('getPlaylists')).playlists.playlist.map(p=>p.id),['pl-1','chart-kw-new'])
+ assert.equal((await rest('getPlaylist','chart-kw-new')).playlist.entry[0].title,'Demo')
  const stale='https://a.kuwo.cn/'+'a'.repeat(32)+'/65000000/song.mp3'
  const good='https://example.org/song.mp3?sig=hidden-value'
  assert.equal((await api('addScript',{script:script(stale)})).ok,true)

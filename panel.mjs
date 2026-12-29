@@ -1,3 +1,4 @@
+import {displaySettings,validDisplay} from './display-settings.js'
 import {readFileSync,renameSync,writeFileSync,rmSync} from 'node:fs'
 import {randomBytes} from 'node:crypto'
 import {recording,knownResults} from './lx-recordings.mjs'
@@ -41,7 +42,37 @@ function atomic(file,value){
   renameSync(temp,file)
  }finally{rmSync(temp,{force:true})}
 }
-export function createPanel({dataDir,pass,passes,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true}){
+export function createPanel({dataDir,pass,passes,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true}){
+ const users=Object.assign(Object.create(null),{lx:pass})
+ const usersFile=new URL('users.json',dataDir)
+ const displayFile=new URL('display-settings.json',dataDir)
+ const validName=name=>typeof name==='string'&&/^[a-zA-Z0-9_-]{1,32}$/.test(name)&&name!=='lx'
+ const environmentUsers=new Set()
+ let overrides=Object.create(null),usersWritable=true
+ let display=displaySettings({},process.env.LX_TITLE_SUFFIX==='1')
+ if(!testing){
+  try{display=displaySettings(JSON.parse(read(displayFile)),display.titleSuffix)}catch{}
+  try{
+   for(const [name,value] of Object.entries(JSON.parse(process.env.USERS_JSON||'{}'))){
+    if(validName(name)&&typeof value==='string'&&value.length>=4){users[name]=value;environmentUsers.add(name)}
+   }
+  }catch{}
+  try{
+   const saved=JSON.parse(readFileSync(usersFile,'utf8'))
+   if(!saved||typeof saved!=='object'||Array.isArray(saved))throw Error()
+   for(const [name,value] of Object.entries(saved)){
+    if(!validName(name))continue
+    // A null override keeps an environment account disabled after restart.
+    if(value===null)delete users[name]
+    else if(typeof value==='string'&&value.length>=4)users[name]=value
+    else continue
+    overrides[name]=value
+   }
+  }catch(e){usersWritable=e.code==='ENOENT'}
+ }
+ const listUsers=()=>Object.keys(users).map(username=>({
+  username,primary:username==='lx',playlists:(collectionsFor?.(username)||(username==='lx'?collections:null))?.playlistCount?.()||0
+ }))
  const target=new URL('source-settings.json',dataDir)
  const key=read(new URL('panel-key',dataDir))
  let cloudOrigin=read(new URL('panel-origin',dataDir))
@@ -81,12 +112,12 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
  const lxCharts=createLXCharts({primeCover:(row,url)=>lxExtras.primeCover(row,url)})
  const loadCharts=async({force=false}={})=>{
   if(!lxStream.enabled)return []
-  const list=await lxCharts.listCharts({force})
+  const list=await lxCharts.listCharts({force,enabledCharts:display.enabledCharts})
   for(const chart of list)collections?.registerTracks?.(chart.tracks)
   return list
  }
  const getChart=async id=>{
-  if(!lxStream.enabled)return null
+  if(!lxStream.enabled||!display.enabledCharts.includes(id))return null
   const chart=await lxCharts.getChart(id)
   if(chart)collections?.registerTracks?.(chart.tracks)
   return chart
@@ -181,7 +212,8 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
  async function handle(request){
   const pathname=new URL(request.url).pathname
   const activePrivateOrigin=testing?'http://127.0.0.1:18728':(defaultPrivateOrigin||read(new URL('private-origin',dataDir))||new URL(request.url).origin)
-  const {headers,allowed,check}=access(request,{privateOrigin:activePrivateOrigin,cloudOrigin,key,pass,passes})
+  const auth={privateOrigin:activePrivateOrigin,cloudOrigin,key,pass}
+  const {headers,allowed,check}=access(request,auth)
   const send=(body,status=200)=>Response.json(body,{status,headers})
   const fail=(message,status=400)=>send({ok:false,message},status)
   if(!allowed)return fail('不允许此来源',403)
@@ -195,12 +227,38 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
   if(request.method!=='POST'||!/^application\/json\b/i.test(request.headers.get('content-type')||''))return fail('仅接受 JSON 请求',415)
   let data
   try{data=await request.json()}catch{return fail('请求格式错误')}
-  if(!check(data?.password))return fail('登录已过期或密码错误，请刷新页面重试',401)
+  const admin=check(data?.password)
+  if(!admin&&!access(request,{...auth,passes:passes||Object.values(users)}).check(data?.password))return fail('登录已过期或密码错误，请刷新页面重试',401)
+  if(['listUsers','addUser','deleteUser','resetUserPassword','setDisplaySettings'].includes(data.action)){
+   if(pathname!=='/api/sources'||!admin)return fail('需要管理员权限',403)
+   if(data.action==='listUsers')return send({ok:true,users:listUsers()})
+   if(data.action==='setDisplaySettings'){
+    if(!validDisplay(data.display))return fail('显示设置无效')
+    const next=displaySettings(data.display)
+    try{if(!testing)atomic(displayFile,next)}catch{return fail('保存失败',500)}
+    display=next
+    return send({ok:true,display})
+   }
+   const {username,newPassword}=data
+   if(!validName(username))return fail('用户名无效或主账号受保护')
+   const exists=Object.hasOwn(users,username)
+   if(data.action==='addUser'?exists:!exists)return fail(exists?'用户已存在':'用户不存在')
+   const remove=data.action==='deleteUser'
+   if(!remove&&(typeof newPassword!=='string'||newPassword.length<6))return fail('密码至少 6 位')
+   if(!usersWritable)return fail('账号文件不可读，请检查后重启',500)
+   const next={...overrides,[username]:remove?null:newPassword}
+   if(remove&&!environmentUsers.has(username))delete next[username]
+   try{if(!testing)atomic(usersFile,next)}catch{return fail('账号保存失败',500)}
+   overrides=next
+   if(remove)delete users[username]
+   else users[username]=newPassword
+   return send({ok:true})
+  }
   if(data.action==='probeTrack')return send(await lxStream.probe(data.query))
   if(data.action==='resetCircuit')lxStream.resetHostCircuit()
   if(data.action==='clearCache')lxStream.clearCache()
   if(['diagnostics','resetCircuit','clearCache'].includes(data.action))return send({ok:true,...lxStream.diagnostics()})
-  if(data.action==='read')return send({ok:true,...panelState(),library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
+  if(data.action==='read')return send({ok:true,...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
   if(data.action==='listScripts')return send({ok:true,scripts:metadata(scriptList(current,profile))})
   if(scriptActions.includes(data.action)){
    try{
@@ -365,7 +423,7 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
    nextProfile=profile
   }
   try{save(next,nextProfile)}catch{return fail('Mac 未能写入配置，原设置未变',500)}
-  return send({ok:true,...panelState(),library:library.summary,message:'已保存，下一次搜索或播放立即生效。'})
+  return send({ok:true,...panelState(),admin,display,library:library.summary,message:'已保存，下一次搜索或播放立即生效。'})
  }
  function fallback(row,localId){
   if(!matching()||!row)return null
@@ -406,7 +464,7 @@ export function createPanel({dataDir,pass,passes,testing=false,collections,local
    return normalized
   }catch{return []}
  }
- return {handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
+ return {users,get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:row=>lxStream.enabled?lxExtras.getCover(row):null,
   lxCoverForId,

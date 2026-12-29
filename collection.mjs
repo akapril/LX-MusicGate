@@ -30,13 +30,13 @@ function readTrack(row){
   const {_alts,...refs}=parsed
   return {...row,refs,...(Array.isArray(_alts)&&_alts.length?{alts:_alts}:{})}
 }
-function lxSong(row,index,viaScript=false){
+function lxSong(row,index,viaScript=false,suffix=showTitleSuffix()){
   const local=index(row)
   const linked=viaScript?viaScript(row,local):local
   const source=platforms[row.source]
   const kind=linked?.id?.startsWith('svc-')?'授权曲库':linked?.pending?'LX 点播':linked?.id?.startsWith('live')?'在线公版':'本地'
   const label=[source,linked?kind:'仅记录'].filter(Boolean).join(' · ')
-  const title=showTitleSuffix()&&label?row.title+' 〔'+label+'〕':row.title
+  const title=suffix&&label?row.title+' 〔'+label+'〕':row.title
   const artistId='lxr-'+digest(row.artist),albumId='lxa-'+digest([row.artist,row.album])
   return {
     id:row.id,source:row.source,title,artist:row.artist,artistId,
@@ -145,7 +145,9 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       if(transient.size>3000)transient.delete(transient.keys().next().value)
     }
   }
-  function handle(action,p,local,method,scope,viaScript=false,charts=[]){
+  function handle(action,p,local,method,scope,viaScript=false,charts=[],display){
+    if(display)charts=action==='getPlaylists'&&!display.includeChartsInPlaylists?[]:
+      charts.filter(c=>!c.id.startsWith('chart-')||display.enabledCharts.includes(c.id))
     const get=k=>p.get(k)||''
     const multi=k=>[...p.getAll(k),...p.getAll(k+'[]')]
     if(['ping','stream','download','getUser','getLicense','probe','lxProbe'].includes(action))return null
@@ -203,7 +205,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       const known=new Set(saved.map(row=>row.id))
       const shown=saved.concat([...selected.values()].filter(row=>!known.has(row.id)))
       let songs=local.concat(shown.map(row=>{
-        const song=lxSong(row,idx,viaScript)
+        const song=lxSong(row,idx,viaScript,display?.titleSuffix)
         if(scope&&selected.has(row.id))song.remoteHit=true
         return song
       }))
@@ -394,5 +396,5 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     }
     return null
   }
-  return {handle,resolve,identify,registerTracks,coverFor,importLists,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
+  return {playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,coverFor,importLists,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
 }

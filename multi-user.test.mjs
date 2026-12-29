@@ -80,3 +80,56 @@ test('panel-auth accepts any configured password on private origin',()=>{
  assert.equal(check('p2'),true)
  assert.equal(check('wrong'),false)
 })
+
+test('mobile admin changes immediately affect Subsonic and display settings',async t=>{
+ let chromium
+ try{({chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright'))}
+ catch(e){
+  if(process.env.PLAYWRIGHT_MODULE||e.code!=='ERR_MODULE_NOT_FOUND')throw e
+  return t.skip('Provide a local Playwright installation')
+ }
+ const {createPanel}=await import('./panel.mjs')
+ const pass=randomBytes(12).toString('hex')
+ const panel=createPanel({testing:true,pass,dataDir:new URL('./test-fixture/',import.meta.url)})
+ const env={users:panel.users}
+ const ping=async p=>{
+  const response=await worker.fetch(new Request('http://localhost/rest/ping?'+new URLSearchParams({u:'member',p,f:'json'})),env)
+  return (await response.json())['subsonic-response'].status
+ }
+ const browser=await chromium.launch({channel:'chrome',headless:true})
+ t.after(()=>browser.close())
+ const page=await browser.newPage({viewport:{width:375,height:812}})
+ page.setDefaultTimeout(6000)
+ await page.route('**/*',async route=>{
+  const req=route.request()
+  const res=await panel.handle(new Request(req.url(),{method:req.method(),headers:req.headers(),body:req.postData()}))
+  await route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:await res.text()})
+ })
+ await page.goto('http://127.0.0.1:18728/settings')
+ await page.fill('#signin input',pass)
+ await page.click('#connect')
+ await page.click('#tab-overview')
+ await page.fill('#extraName','member')
+ await page.fill('#extraPass','first-key')
+ await page.click('#saveUser')
+ await page.getByRole('button',{name:'重置密码'}).click()
+ assert.equal(await ping('first-key'),'ok')
+ await page.fill('#extraPass','second-key')
+ await page.click('#saveUser')
+ await page.waitForFunction(()=>!document.getElementById('extraName').readOnly)
+ assert.equal(await ping('first-key'),'failed')
+ assert.equal(await ping('second-key'),'ok')
+ page.once('dialog',dialog=>dialog.accept())
+ await page.getByRole('button',{name:'删除'}).click()
+ await page.waitForFunction(()=>!document.getElementById('userList').textContent.includes('member'))
+ assert.equal(await ping('second-key'),'failed')
+ await page.click('#tab-playlists')
+ assert.equal(await page.locator('.chartOptions input').count(),8)
+ await page.click('#chart-kw-new + span')
+ await page.click('#includeChartsInPlaylists + span')
+ await page.click('#saveDisplay')
+ await page.waitForFunction(()=>document.getElementById('displayMessage').textContent.includes('已保存'))
+ assert.equal(panel.display.includeChartsInPlaylists,false)
+ assert.equal(panel.display.enabledCharts.includes('chart-kw-new'),false)
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+})

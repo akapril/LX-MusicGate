@@ -150,3 +150,36 @@ test('diagnostic actions require authentication and share the stream state',asyn
  assert.deepEqual((await send('clearCache')).body.cache,{cache:0,failCache:0})
  assert.deepEqual((await send('resetCircuit')).body.circuit,[])
 })
+
+test('admin manages live accounts and persists private display preferences',async t=>{
+ const {panel,send,options}=panelFixture(t)
+ const username='member-1',newPassword='user-first',next='user-second'
+ const manage=async(action,fields={},status=200)=>{
+  const result=await send(action,fields)
+  assert.equal(result.status,status)
+  for(const value of [pass,newPassword,next])assert.equal(JSON.stringify(result.body).includes(value),false)
+  return result.body
+ }
+ for(const action of ['addUser','deleteUser','resetUserPassword'])await manage(action,{username:'lx',newPassword},400)
+ await manage('addUser',{username:'../member',newPassword},400)
+ await manage('addUser',{username,newPassword:'short'},400)
+ await manage('addUser',{username,newPassword})
+ assert.equal(panel.users[username],newPassword)
+ assert.equal((await send('read',{password:newPassword})).status,200)
+ await manage('listUsers',{password:newPassword},403)
+ assert.deepEqual((await manage('listUsers')).users.find(u=>u.username===username),{username,primary:false,playlists:0})
+ await manage('resetUserPassword',{username,newPassword:next})
+ assert.equal(panel.users[username],next)
+ assert.equal((await send('read',{password:newPassword})).status,401)
+ assert.equal((await send('read',{password:next})).status,200)
+ const display={includeChartsInPlaylists:false,titleSuffix:true,enabledCharts:[]}
+ await manage('setDisplaySettings',{display})
+ for(const file of ['display-settings.json','users.json'])assert.equal(statSync(new URL(file,options.dataDir)).mode&0o777,0o600)
+ const reopened=createPanel(options)
+ assert.equal(reopened.users[username],next)
+ assert.deepEqual(reopened.display,display)
+ await manage('deleteUser',{username})
+ assert.equal(Object.hasOwn(panel.users,username),false)
+ assert.equal((await send('read',{password:next})).status,401)
+ assert.equal(createPanel(options).users[username],undefined)
+})

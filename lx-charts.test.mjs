@@ -42,6 +42,9 @@ test('createLXCharts parses Kuwo and QQ toplists, primes covers and caches resul
  assert.equal(refreshed.length,8)
  assert(calls>firstCalls)
  assert(charts.lastRefreshedAt)
+ const before=calls
+ assert.deepEqual((await charts.listCharts({force:true,enabledCharts:['chart-kw-hot']})).map(c=>c.id),['chart-kw-hot'])
+ assert.equal(calls,before+1)
 })
 
 test('collection exposes read-only chart playlists with coverArt and resolves album/playlist covers',t=>{
@@ -68,6 +71,16 @@ test('collection exposes read-only chart playlists with coverArt and resolves al
  assert.equal(blocked.error.code,50)
 
  const created=db.handle('createPlaylist',new URLSearchParams({name:'我的歌单',songId:'lx-test-1'}),[],'POST',null,binding,[chart])
+ const display={includeChartsInPlaylists:false,titleSuffix:true,enabledCharts:[chart.id]}
+ const request=(action,params={})=>db.handle(action,new URLSearchParams(params),[],'GET',null,binding,[chart],display)
+ assert.deepEqual(request('getPlaylists').playlists.playlist.map(p=>p.id),[created.playlist.id])
+ assert.match(request('getPlaylist',{id:chart.id}).playlist.entry[0].title,/测试热歌 〔酷我.* · LX 点播〕/)
+ display.titleSuffix=false
+ assert.equal(request('getPlaylist',{id:chart.id}).playlist.entry[0].title,'测试热歌')
+ display.includeChartsInPlaylists=true
+ display.enabledCharts=[]
+ assert.equal(request('getPlaylist',{id:chart.id}).error.code,70)
+ assert.deepEqual(request('getPlaylists').playlists.playlist.map(p=>p.id),[created.playlist.id])
  assert.equal(created.playlist.coverArt,'lx-test-1')
  assert.equal(db.coverFor(created.playlist.id,[])?.sourceId,'1001')
  assert.equal(db.coverFor(detail.playlist.entry[0].albumId,[])?.sourceId,'1001')
@@ -107,6 +120,9 @@ test('online playable chart tracks populate similar songs, top songs, newest and
  assert(randomSongs.randomSongs.song.every(s=>s.id.startsWith('lx-')))
 
  const frequent=db.handle('getAlbumList2',new URLSearchParams({type:'frequent',size:'5'}),[],'GET',null,binding,[chart])
+ const filtered=db.handle('getAlbumList2',new URLSearchParams({type:'frequent'}),[],'GET',null,binding,
+  [{...chart,id:'chart-kw-hot',tracks:[chart.tracks[0]]},chart],{enabledCharts:[chart.id],includeChartsInPlaylists:false})
+ assert.equal(filtered.albumList2.album.length,3)
  assert.equal(frequent.albumList2.album.length,3)
  assert(frequent.albumList2.album.every(a=>a.coverArt))
 })

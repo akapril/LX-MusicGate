@@ -1,3 +1,112 @@
+import {chartNames} from './display-settings.js'
+
+const toggle=(id,title)=>`<label class="choice">${title}<input type="checkbox" role="switch" id="${id}"><span class="switch"></span></label>`
+export const displayCard=`<div class="card" id="displayCard" hidden>
+ <h2>显示设置</h2>
+ ${toggle('includeChartsInPlaylists','在歌单列表显示排行榜')}
+ ${toggle('titleSuffix','显示歌曲来源后缀')}
+ <p class="note">仅勾选的榜单会刷新并用于专辑推荐。设置对所有账号生效。</p>
+ <div class="chartOptions">${Object.entries(chartNames).map(([id,title])=>toggle(id,title)).join('')}</div>
+ <button type="button" class="primary" id="saveDisplay">保存显示设置</button>
+ <p role="status" id="displayMessage"></p>
+</div>`
+
+export const userCard=cloud=>`<div class="card" id="userCard" hidden>
+ <h2>用户管理</h2>
+ <div id="userList"></div>
+ ${cloud?'<p class="note">云端账号只读。新增或修改额外用户请运行 <code>wrangler secret put USERS_JSON</code>，提交完整账号配置。</p>':`
+ <p class="note">用户名限 1–32 位字母、数字、下划线或短横线。主账号由服务配置管理。</p>
+ <div class="tools">
+  <input id="extraName" aria-label="用户名" placeholder="用户名" maxlength="32" autocomplete="off">
+  <input id="extraPass" aria-label="新密码" placeholder="新密码（至少 6 位）" type="password" autocomplete="new-password">
+  <button type="button" id="saveUser" class="primary">新增用户</button>
+  <button type="button" id="cancelReset" hidden>取消</button>
+ </div>`}
+ <p role="status" id="userMessage"></p>
+</div>`
+
+export const managementJs=`
+function bindManagement(api,cloud=false){
+ const el=id=>document.getElementById(id)
+ const charts=${JSON.stringify(Object.keys(chartNames))}
+ let generation=0
+ const reset=name=>{
+  el('extraName').value=name
+  el('extraName').readOnly=!!name
+  el('extraPass').value=''
+  el('cancelReset').hidden=!name
+  el('saveUser').textContent=name?'重置密码':'新增用户'
+ }
+ async function users(action='listUsers',fields={}){
+  const current=++generation
+  const msg=el('userMessage')
+  msg.textContent=''
+  try{
+   if(action!=='listUsers'){
+    await api(action,fields)
+    if(current!==generation)return
+    reset('')
+    msg.textContent='已更新账号'
+   }
+   const result=await api('listUsers')
+   if(current!==generation)return
+   el('userList').replaceChildren()
+   for(const {username,primary,playlists} of result.users){
+    const row=document.createElement('div')
+    row.className='tools'
+    row.textContent=username+(primary?'（主账号）':'')+' · '+playlists+' 张歌单'
+    if(!primary&&!cloud){
+     const button=(text,click)=>{
+      const b=document.createElement('button')
+      b.type='button'
+      b.textContent=text
+      b.onclick=click
+      row.append(b)
+     }
+     button('重置密码',()=>{reset(username);el('extraPass').focus()})
+     button('删除',()=>{
+      if(confirm('删除账号 '+username+'？歌单将保留，同名账号可重新访问。'))users('deleteUser',{username})
+     })
+    }
+    el('userList').append(row)
+   }
+  }catch(e){if(current===generation)msg.textContent=e.publicMessage||'账号操作失败，请重试。'}
+ }
+ if(!cloud){
+  el('cancelReset').onclick=()=>reset('')
+  el('saveUser').onclick=()=>{
+   const name=el('extraName')
+   users(name.readOnly?'resetUserPassword':'addUser',{username:name.value,newPassword:el('extraPass').value})
+   el('extraPass').value=''
+  }
+ }
+ el('saveDisplay').onclick=async()=>{
+  const display={
+   includeChartsInPlaylists:el('includeChartsInPlaylists').checked,
+   titleSuffix:el('titleSuffix').checked,
+   enabledCharts:charts.filter(id=>el(id).checked)
+  }
+  const msg=el('displayMessage')
+  el('saveDisplay').disabled=true
+  try{await api('setDisplaySettings',{display});msg.textContent='设置已保存'}
+  catch{msg.textContent='保存失败，请重试。'}
+  finally{el('saveDisplay').disabled=false}
+ }
+ return ({admin,display}={})=>{
+  generation++
+  el('userList').replaceChildren()
+  el('userCard').hidden=!display||(!cloud&&!admin)
+  el('displayCard').hidden=!display||!admin
+  el('displayMessage').textContent=''
+  if(!cloud)reset('')
+  if(!display)return
+  for(const key of ['includeChartsInPlaylists','titleSuffix'])el(key).checked=display[key]
+  for(const id of charts)el(id).checked=display.enabledCharts.includes(id)
+  if(cloud||admin)users()
+ }
+}
+`
+
 import {scriptControls,scriptControlsJs} from './script-controls.js'
 export const diagnosticsHtml=`
 <div class="card" id="health">
@@ -132,6 +241,9 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:.92}
 #loginmsg{margin-top:14px}
 fieldset{border:0;padding:0;min-width:0}
 .search-note{padding-top:5px;margin-bottom:10px}
+.chartOptions{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));column-gap:20px;margin-bottom:16px}
+#userList .tools,#userCard .tools{flex-wrap:wrap;overflow-wrap:anywhere}
+#userCard input{flex:1 1 160px;min-width:0}
 .choice{position:relative;min-height:55px;cursor:pointer;padding:8px 0}
 .choice + .choice{border-top:1px solid var(--rule)}
 .choice:last-child{margin-bottom:-9px}
@@ -292,8 +404,10 @@ ${settingsHeader}
       <p id="sourceSummary"></p>
       <small id="searchSummary"></small>
     </div>
+    ${userCard(false)}
   </section>
   <section role="tabpanel" id="playlists" aria-labelledby="tab-playlists" hidden>
+    ${displayCard}
     <fieldset id="playlistEditing">
     <details class="card" id="neteasePanel" open>
       <summary>导入网易云公开歌单<span id="neteaseStatus">粘贴歌单链接 / ID 或用户 UID，免登录导入</span></summary>
@@ -539,6 +653,7 @@ function clear(secretMessage){
  reveal(false)
  busy(false)
  for(const id of [...platforms,...modes])byId(id).checked=false
+ management()
  panel.hidden=logout.hidden=true
  login.hidden=false
  byId('session').removeAttribute('data-on')
@@ -583,6 +698,8 @@ async function request(path,body){
 function send(action,fields={}){
  return request(origin+'/api/sources',{password:key,action,...fields})
 }
+${managementJs}
+const management=bindManagement(send)
 ${diagnosticsJs}
 bindDiagnostics(send,()=>version)
 const scriptEditor=code
@@ -641,6 +758,7 @@ async function signin(secret){
   key=secret
   const response=await send('read')
   if(id!==version)return
+  management(response)
   showScripts(response.scripts);render(response.config)
   publicRedirect.checked=response.publicRedirect===true
   renderLXRedirect(response)

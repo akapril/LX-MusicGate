@@ -146,7 +146,7 @@ export default {async fetch(req,env){
  let charts=[]
  const discoverNeedsCharts=new Set(['getSimilarSongs','getSimilarSongs2','getTopSongs','getRandomSongs','getAlbumList','getAlbumList2','getAlbum','getArtist','getArtistInfo','getArtistInfo2','getSong'])
  if(env.panel?.lxStreamEnabled){
-  if(action==='getPlaylists'||discoverNeedsCharts.has(action)){
+  if((action==='getPlaylists'&&env.panel.display?.includeChartsInPlaylists!==false)||discoverNeedsCharts.has(action)){
    charts=await env.panel.lxCharts?.()||[]
   }else if(action==='getPlaylist'&&get('id').startsWith('chart-')){
    const chart=await env.panel.lxChart?.(get('id'))
@@ -174,7 +174,7 @@ export default {async fetch(req,env){
  }
  const songs=[song,...origins.values(),trial,...localSongs,...(env.panel?.serviceTracks?.()||[])]
  const routed=action==='startScan'?'getScanStatus':action
- const result=userCollections?userCollections.handle(routed,p,songs,req.method,scope,env.panel?.binding(),charts):catalog(songs,routed,get)
+ const result=userCollections?userCollections.handle(routed,p,songs,req.method,scope,env.panel?.binding(),charts,env.panel?.display):catalog(songs,routed,get)
  if(action==='getRandomSongs'&&env.panel?.lxStreamEnabled&&Array.isArray(result?.randomSongs?.song)){
   const picked=result.randomSongs.song.map(s=>userCollections?.identify?.(s.id)||env.panel.lxFindTrack?.(s.id)).filter(Boolean)
   if(picked.length){

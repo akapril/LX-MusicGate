@@ -130,8 +130,8 @@ export function createLXCharts({open=openPublic,primeCover,limit=30}={}){
   return task
  }
 
- async function listCharts({force=false}={}){
-  const results=await Promise.all(chartDefs.map(def=>getChart(def.id,{force})))
+ async function listCharts({force=false,enabledCharts}={}){
+  const results=await Promise.all(chartDefs.filter(def=>!enabledCharts||enabledCharts.includes(def.id)).map(def=>getChart(def.id,{force})))
   const list=results.filter(Boolean)
   if(list.length)lastRefreshedAt=new Date().toISOString()
   return list

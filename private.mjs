@@ -23,18 +23,6 @@ setInterval(()=>localLibrary.refresh(),60000).unref()
 const testing=process.argv[2]==='--test'
 const dataDir=new URL('../data/',import.meta.url)
 mkdirSync(dataDir,{recursive:true,mode:0o700})
-const users=Object.create(null)
-users.lx=MUSIC_PASS
-if(!testing){
- const loadExtra=raw=>{
-  if(!raw||typeof raw!=='object')return
-  for(const [name,secret] of Object.entries(raw)){
-   if(/^[a-zA-Z0-9_-]{1,32}$/.test(name)&&typeof secret==='string'&&secret.length>=4)users[name]=secret
-  }
- }
- if(process.env.USERS_JSON){try{loadExtra(JSON.parse(process.env.USERS_JSON))}catch{}}
- try{loadExtra(JSON.parse(readFileSync(new URL('users.json',dataDir),'utf8')))}catch{}
-}
 const usersDir=new URL('users/',dataDir)
 mkdirSync(usersDir,{recursive:true,mode:0o700})
 const collections=collection(testing?':memory:':fileURLToPath(new URL('music.db',dataDir)),{recommendations:false,username:'lx'})
@@ -48,7 +36,8 @@ const collectionsFor=user=>{
 }
 const rawProviderSearch=process.env.LX_CATALOG_SEARCH==='0'?null:createProviderSearch()
 const transcodeOgg=process.env.LX_OGG_TRANSCODE!=='0'
-const panel=createPanel({dataDir,pass:MUSIC_PASS,passes:Object.values(users),testing,localLibrary,publicTrack,streamPublic,collections,fallbackSearch:rawProviderSearch,transcodeOgg})
+const panel=createPanel({dataDir,pass:MUSIC_PASS,collectionsFor,testing,localLibrary,publicTrack,streamPublic,collections,fallbackSearch:rawProviderSearch,transcodeOgg})
+const users=panel.users
 const chartRefreshMs=Math.max(5*60*1000,Number(process.env.LX_CHART_REFRESH_MS)||30*60*1000)
 if(!testing&&panel.lxStreamEnabled){
  void panel.refreshCharts?.().then(list=>{if(list?.length)console.log(new Date().toISOString(),'CHARTS refreshed:',list.length,'playlists')}).catch(()=>{})

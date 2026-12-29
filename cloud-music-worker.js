@@ -1,3 +1,4 @@
+import {displaySettings,validDisplay} from './display-settings.js'
 import {createHistory,probeTrack,audioDetails,failure} from './diagnostics.js'
 import {scriptControls,scriptControlsJs} from './script-controls.js'
 import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from './lx-scripts.js'
@@ -5,7 +6,7 @@ import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSour
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
 import {Buffer} from 'node:buffer'
 import {createHash,timingSafeEqual} from 'node:crypto'
-import {settingsStyles,settingsHeader,settingsTabs,settingsNavigation,diagnosticsHtml,diagnosticsJs} from './settings-page.js'
+import {userCard,displayCard,managementJs,settingsStyles,settingsHeader,settingsTabs,settingsNavigation,diagnosticsHtml,diagnosticsJs} from './settings-page.js'
 import {catalog,publicSong} from './catalog.js'
 import {mergeSearchRows} from './merge-tracks.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
@@ -50,7 +51,7 @@ function parseUsers(env){
    const extra=JSON.parse(env.USERS_JSON)
    if(extra&&typeof extra==='object'){
     for(const [k,v] of Object.entries(extra)){
-     if(/^[a-zA-Z0-9_-]{1,32}$/.test(k)&&typeof v==='string'&&v.length>=4)users[k]=v
+     if(/^[a-zA-Z0-9_-]{1,32}$/.test(k)&&k!=='lx'&&typeof v==='string'&&v.length>=4)users[k]=v
     }
    }
   }catch{}
@@ -158,10 +159,17 @@ const chartDefs=[
  {id:'chart-tx-new',name:'QQ音乐新歌榜',comment:'QQ音乐最新上榜新歌（Cloudflare 定时刷新）',source:'tx',topId:'27',time:'T23:50:00.000Z'}
 ]
 
-async function refreshChartsInD1(db){
+async function preferences(env){
+ const row=await env.DB.prepare("SELECT script FROM lx_scripts WHERE id='preferences'").first()
+ return displaySettings(JSON.parse(row?.script||'{}'),env.LX_TITLE_SUFFIX==='1')
+}
+
+async function refreshChartsInD1(env){
+ const db=env.DB
+ const {enabledCharts}=await preferences(env)
  const nowIso=new Date().toISOString()
  let okCount=0
- await Promise.all(chartDefs.map(async def=>{
+ await Promise.all(chartDefs.filter(def=>enabledCharts.includes(def.id)).map(async def=>{
   try{
    const url=def.source==='kw'
     ?'http://kbangserver.kuwo.cn/ksong.s?from=pc&fmt=json&pn=0&rn=30&type=bang&data=content&id='+def.bangId+'&show_copyright_off=0'
@@ -231,8 +239,7 @@ async function rememberTracks(rows,db){
  }
 }
 
-let cloudTitleSuffix=false
-function toSong(row,added){
+function formatSong(row,added,cloudTitleSuffix){
  const label=[platforms[row.source],'LX 点播'].filter(Boolean).join(' · ')
  const title=cloudTitleSuffix&&label?row.title+' 〔'+label+'〕':row.title
  const artistId='lxr-'+digest32(row.artist),albumId='lxa-'+digest32([row.artist,row.album||''])
@@ -573,6 +580,7 @@ ${settingsHeader}
   <p id="account"></p>
   <small id="activeScript"></small>
   <small id="chartCount"></small>
+  ${userCard(true)}
  </section>
  <section class="card" role="tabpanel" id="sources" aria-labelledby="tab-sources">
   <h2><label for="script">洛雪音源脚本</label></h2>
@@ -587,6 +595,7 @@ ${settingsHeader}
   <pre class="result" role="status" id="saveMsg"></pre>
  </section>
  <section role="tabpanel" id="playlists" aria-labelledby="tab-playlists" hidden>
+  ${displayCard}
   <div class="card">
    <h2><label for="wyInput">导入网易云公开歌单</label></h2>
    <p class="note">歌单将保存到当前账号。</p>
@@ -596,7 +605,7 @@ ${settingsHeader}
   </div>
   <div class="card">
    <h2>公开榜单</h2>
-   <div class="tools"><button id="refreshCharts">立即刷新 8 张榜单</button></div>
+   <div class="tools"><button id="refreshCharts">立即刷新已启用榜单</button></div>
    <pre class="result" role="status" id="chartMsg"></pre>
   </div>
  </section>
@@ -616,6 +625,8 @@ ${settingsNavigation}
 let auth={u:'',p:''}
 const $=id=>document.getElementById(id)
 const call=(action,extra={})=>fetch('/api/sources',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,...auth,...extra})}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.message||'请求失败');return d})
+${managementJs}
+const management=bindManagement(call,true)
 ${diagnosticsJs}
 bindDiagnostics(call)
 $('logout').onclick=()=>location.reload()
@@ -625,6 +636,7 @@ $('loginCard').onsubmit=async event=>{
  auth={u:$('u').value.trim(),p:$('p').value}
  try{
   const d=await call('read')
+  management(d)
   $('loginCard').hidden=true;$('main').hidden=false
   $('quality').value=d.config?.quality||'auto'
   $('streamMode').value=d.config?.streamMode||'redirect'
@@ -655,7 +667,7 @@ async function changeScript(action,fields){
  }catch(e){$('saveMsg').textContent=e.message}
 }
 $('refreshCharts').onclick=async()=>{
- $('chartMsg').textContent='正在刷新 8 张公开榜单…'
+ $('chartMsg').textContent='正在刷新已启用榜单…'
  try{
   const d=await call('refreshCharts')
   $('chartMsg').textContent=d.message
@@ -709,6 +721,19 @@ async function handleApi(req,env){
  const u=String(data?.u||''),p=String(data?.p||'')
  if(!users[u]||!safeEq(p,users[u]))return Response.json({ok:false,message:'账号或密码错误'},{status:401})
  const db=env.DB
+ if(data.action==='listUsers'){
+  const {results}=await db.prepare('SELECT username,COUNT(*) AS n FROM user_playlists GROUP BY username').all()
+  const counts=new Map(results.map(r=>[r.username,r.n]))
+  return Response.json({ok:true,users:Object.keys(users).map(username=>({username,primary:username==='lx',playlists:counts.get(username)||0}))},{headers:privateHeaders})
+ }
+ if(data.action==='setDisplaySettings'){
+  if(u!=='lx')return Response.json({ok:false,message:'需要管理员权限'},{status:403})
+  if(!validDisplay(data.display))return Response.json({ok:false,message:'显示设置无效'},{status:400})
+  const display=displaySettings(data.display)
+  await db.prepare("INSERT OR REPLACE INTO lx_scripts(id,script,updatedAt) VALUES('preferences',?,?)")
+   .bind(JSON.stringify(display),new Date().toISOString()).run()
+  return Response.json({ok:true,display})
+ }
  if(data.action==='probeTrack')return Response.json(await probeTrack(data.query,searchAll,row=>checkAudio(db,row),history),{headers:privateHeaders})
  if(['diagnostics','resetCircuit','clearCache'].includes(data.action)){
   if(data.action==='resetCircuit'){
@@ -727,8 +752,9 @@ async function handleApi(req,env){
  }
  if(data.action==='read'){
   const cfg=await getActiveScript(db,true)
-  const cc=await db.prepare('SELECT COUNT(*) as n FROM charts').first()
-  return Response.json({ok:true,user:u,chartCount:cc?.n||0,scripts:metadata(scriptList(cfg)),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null})
+  const display=await preferences(env)
+  const {results}=await db.prepare('SELECT id FROM charts').all()
+  return Response.json({ok:true,user:u,admin:u==='lx',display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:metadata(scriptList(cfg)),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null})
  }
  if(data.action==='listScripts')return Response.json({ok:true,scripts:metadata(scriptList(await getActiveScript(db,true)))})
  if(scriptActions.includes(data.action)){
@@ -763,9 +789,9 @@ async function handleApi(req,env){
   }
  }
  if(data.action==='refreshCharts'){
-  const n=await refreshChartsInD1(db)
+  const n=await refreshChartsInD1(env)
   chartsCache={val:null,until:0}
-  return Response.json({ok:true,count:n,message:'已刷新 '+n+'/8 张榜单写入 D1。'})
+  return Response.json({ok:true,count:n,message:'已刷新 '+n+' 张榜单写入 D1。'})
  }
  if(data.action==='probe'){
   const t0=Date.now()
@@ -898,10 +924,9 @@ async function saveTrackIfNeeded(db,username,row){
 
 export default {
  async scheduled(event,env,ctx){
-  if(env?.DB)ctx.waitUntil(refreshChartsInD1(env.DB))
+  if(env?.DB)ctx.waitUntil(refreshChartsInD1(env))
  },
  async fetch(req,env,ctx){
-  cloudTitleSuffix=env?.LX_TITLE_SUFFIX==='1'
   const u=new URL(req.url.replace(/^([^:]+:\/\/[^/]+)\/{2,}/,'$1/'))
   const p=u.searchParams
   if(req.method==='POST'&&req.headers.get('content-type')?.includes('application/x-www-form-urlencoded')){
@@ -951,14 +976,17 @@ export default {
    return reply({user:{username:currentUser,streamRole:true,downloadRole:true,adminRole:false,settingsRole:false,uploadRole:false,playlistRole:true,coverArtRole:false,commentRole:false,podcastRole:false,jukeboxRole:false,shareRole:false,videoConversionRole:false,scrobblingEnabled:true,folder:[1]}})
   }
   if(action==='getMusicFolders')return reply({musicFolders:{musicFolder:[{id:1,name:'云端曲库'}]}})
+  const display=['stream','download'].includes(action)?null:await preferences(env)
+  const toSong=(row,added)=>formatSong(row,added,display.titleSuffix)
+  const visibleCharts=async()=>(await loadCharts(db)).filter(c=>display.enabledCharts.includes(c.id))
   if(action==='getScanStatus'||action==='startScan'){
-   const charts=await loadCharts(db)
+   const charts=await visibleCharts()
    const count=charts.reduce((n,c)=>n+c.tracks.length,0)
    return reply({scanStatus:{scanning:false,count}})
   }
 
   let _charts=null,_savedRows=null,_stars=null,_chartSongs=null,_baseSongs=null
-  const ensureCharts=async()=>{if(!_charts)_charts=await loadCharts(db);return _charts}
+  const ensureCharts=async()=>{if(!_charts)_charts=await visibleCharts();return _charts}
   const ensureChartSongs=async()=>{if(!_chartSongs){const cs=await ensureCharts();_chartSongs=cs.flatMap(c=>c.tracks.map(t=>toSong(t,c.updated)))}return _chartSongs}
   const ensureStars=async()=>{
    if(!_stars){
@@ -1006,7 +1034,7 @@ export default {
 
   if(action==='getPlaylists'){
    const [charts,plRes]=await Promise.all([
-    ensureCharts(),
+    display.includeChartsInPlaylists?ensureCharts():[],
     db.prepare('SELECT * FROM user_playlists WHERE username=? ORDER BY rowid').bind(currentUser).all()
    ])
    const userPls=(plRes.results||[]).map(r=>{
