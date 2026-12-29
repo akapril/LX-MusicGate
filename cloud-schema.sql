@@ -148,3 +148,15 @@ CREATE TABLE IF NOT EXISTS playlist_sync_pending (
  );
 
 CREATE INDEX IF NOT EXISTS idx_playlist_sync_due ON playlist_subscriptions(dueAt);
+
+CREATE TABLE IF NOT EXISTS account_users (
+  username TEXT PRIMARY KEY,
+  state TEXT NOT NULL CHECK(state IN ('active','disabled','deleted')),
+  credential TEXT,
+  revision TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS account_activity (
+  username TEXT PRIMARY KEY,
+  lastMs INTEGER NOT NULL
+);

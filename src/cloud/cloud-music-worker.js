@@ -16,7 +16,8 @@ import {routeSearch} from '../providers/search-routing.js'
 import {cloudSettingsHtml} from './settings-html.js'
 import {clean,formatSong} from './track.js'
 import {isSafePublicHttpUrl} from './cloud-lx-wasm.js'
-import {privateHeaders,md5Hex,safeEq,parseUsers} from './auth.js'
+import {privateHeaders,md5Hex,safeEq} from './auth.js'
+import {extraCredential,recordActivity} from './accounts.js'
 import {syncCloudSubscriptions} from './subscriptions.js'
 import {handleApi} from './settings-api.js'
 import {queueSelection,restoreQueue} from '../shared/play-queue.js'
@@ -107,7 +108,7 @@ export default {
   if(u.pathname==='/'||u.pathname==='/settings'){
    return new Response(cloudSettingsHtml(),{headers:{...privateHeaders,'Content-Type':'text/html; charset=utf-8'}})
   }
-  if(u.pathname==='/api/sources')return handleApi(req,env)
+  if(u.pathname==='/api/sources')return handleApi(req,env,ctx)
 
   const get=k=>p.get(k)||''
   const multi=k=>[...p.getAll(k),...p.getAll(k+'[]')]
@@ -118,9 +119,10 @@ export default {
     :new Response('<?xml version="1.0" encoding="UTF-8"?>'+toXml('subsonic-response',{xmlns:'http://subsonic.org/restapi',...v}),{status,headers:{...privateHeaders,...extraHeaders,'Content-Type':'application/xml; charset=utf-8'}})
   }
 
-  const users=parseUsers(env)
   const currentUser=get('u')
-  const pass=Object.hasOwn(users,currentUser)?users[currentUser]:''
+  let pass
+  try{pass=currentUser==='lx'?env.MUSIC_PASS:await extraCredential(env,currentUser)}
+  catch{return reply({error:{code:0,message:'Account service unavailable'}},{},503)}
   let pw=get('p')
   if(/^enc:(?:[\da-f]{2})+$/i.test(pw))pw=Buffer.from(pw.slice(4),'hex').toString()
   if(!pass||!(get('t')?get('s')&&safeEq(get('t'),md5Hex(pass+get('s'))):safeEq(pw,pass))){
@@ -130,6 +132,7 @@ export default {
   const action=u.pathname.match(/^\/rest\/(\w+)(?:\.view)?$/)?.[1]
   if(!action)return new Response(null,{status:404})
   const db=env.DB
+  recordActivity(db,currentUser,ctx)
   const missing={error:{code:70,message:'Not found'}}
   if(ctx?.waitUntil&&req.method==='GET'&&['getSong','getLyrics','getLyricsBySongId'].includes(action)){
    const wid=get('id')

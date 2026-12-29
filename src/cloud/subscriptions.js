@@ -1,4 +1,4 @@
-import {parseUsers} from './auth.js'
+import {activeUsers} from './accounts.js'
 import {readJson} from './netease-import.js'
 import {searchAll} from './search.js'
 import {evictUserTrack} from './track-store.js'
@@ -32,7 +32,7 @@ export async function cloudSubscriptions(db,user){
 }
 
 export async function syncCloudSubscriptions(env){
- const users=Object.keys(parseUsers(env))
+ const users=await activeUsers(env)
  if(!users.length)return
  const db=env.DB
  await prepare(db)

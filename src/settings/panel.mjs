@@ -1,3 +1,5 @@
+import {localAccounts} from './accounts.mjs'
+import {userActions} from '../shared/accounts.js'
 import {subscriptionActions,subscriptionRequest,runDueSubscriptions,subscribed} from '../providers/subscriptions.js'
 import {accountBackup,backupActions} from '../shared/account-backup.js'
 import {lyricScorer} from '../shared/lyrics.js'
@@ -49,32 +51,11 @@ function atomic(file,value){
  }finally{rmSync(temp,{force:true})}
 }
 export function createPanel({dataDir,pass,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true}){
- const users=Object.assign(Object.create(null),{lx:pass})
- const usersFile=new URL('users.json',dataDir)
+ const {users,recordActivity,manage}=localAccounts({dataDir,pass,testing,atomic})
  const displayFile=new URL('display-settings.json',dataDir)
- const validName=name=>typeof name==='string'&&/^[a-zA-Z0-9_-]{1,32}$/.test(name)&&name!=='lx'
- const environmentUsers=new Set()
- let overrides=Object.create(null),usersWritable=true
  let display=displaySettings({},process.env.LX_TITLE_SUFFIX==='1')
  if(!testing){
   try{display=displaySettings(JSON.parse(read(displayFile)),display.titleSuffix)}catch{}
-  try{
-   for(const [name,value] of Object.entries(JSON.parse(process.env.USERS_JSON||'{}'))){
-    if(validName(name)&&typeof value==='string'&&value.length>=4){users[name]=value;environmentUsers.add(name)}
-   }
-  }catch{}
-  try{
-   const saved=JSON.parse(readFileSync(usersFile,'utf8'))
-   if(!saved||typeof saved!=='object'||Array.isArray(saved))throw Error()
-   for(const [name,value] of Object.entries(saved)){
-    if(!validName(name))continue
-    // A null override keeps an environment account disabled after restart.
-    if(value===null)delete users[name]
-    else if(typeof value==='string'&&value.length>=4)users[name]=value
-    else continue
-    overrides[name]=value
-   }
-  }catch(e){usersWritable=e.code==='ENOENT'}
  }
  const accountCollection=username=>collectionsFor?.(username)??(username==='lx'?collections:null)
  function subscriptions(username){
@@ -95,9 +76,6 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   rows.sort((a,b)=>a.dueAt-b.dueAt)
   await runDueSubscriptions(rows,username=>users[username]?subscriptions(username):null,8)
  }
- const listUsers=()=>Object.keys(users).map(username=>({
-  username,primary:username==='lx',playlists:accountCollection(username)?.playlistCount?.()||0
- }))
  const target=new URL('source-settings.json',dataDir)
  const key=read(new URL('panel-key',dataDir))
  let cloudOrigin=read(new URL('panel-origin',dataDir))
@@ -310,6 +288,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   let data
   try{data=await request.json()}catch{return fail('请求格式错误')}
   if(!check(data?.u,data?.p))return fail('用户名或密码错误，或登录已过期',401)
+  recordActivity(data.u)
   const admin=data.u==='lx'
   if(subscriptionActions.includes(data.action)){
    const {body,status}=await subscriptionRequest(data,subscriptions(data.u))
@@ -359,30 +338,14 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    const {counts,hours}=nodeTotals(names,accountCollection)
    return send({ok:true,dashboard:dashboard('Node.js',names.length,counts,hours,scriptList(current,profile),poolStatus(),lxStream.diagnostics())})
   }
-  if(['listUsers','addUser','deleteUser','resetUserPassword','setDisplaySettings'].includes(data.action)){
+  if(userActions.includes(data.action)||data.action==='setDisplaySettings'){
    if(pathname!=='/api/sources')return fail('需要管理员权限',403)
-   if(data.action==='listUsers')return send({ok:true,users:listUsers()})
-   if(data.action==='setDisplaySettings'){
-    if(!validDisplay(data.display))return fail('显示设置无效')
-    const next=displaySettings(data.display)
-    try{if(!testing)atomic(displayFile,next)}catch{return fail('保存失败',500)}
-    display=next
-    return send({ok:true,display})
-   }
-   const {username,newPassword}=data
-   if(!validName(username))return fail('用户名无效或主账号受保护')
-   const exists=Object.hasOwn(users,username)
-   if(data.action==='addUser'?exists:!exists)return fail(exists?'用户已存在':'用户不存在')
-   const remove=data.action==='deleteUser'
-   if(!remove&&(typeof newPassword!=='string'||newPassword.length<6))return fail('密码至少 6 位')
-   if(!usersWritable)return fail('账号文件不可读，请检查后重启',500)
-   const next={...overrides,[username]:remove?null:newPassword}
-   if(remove&&!environmentUsers.has(username))delete next[username]
-   try{if(!testing)atomic(usersFile,next)}catch{return fail('账号保存失败',500)}
-   overrides=next
-   if(remove)delete users[username]
-   else users[username]=newPassword
-   return send({ok:true})
+   if(data.action!=='setDisplaySettings')return manage(data,accountCollection,send,fail)
+   if(!validDisplay(data.display))return fail('显示设置无效')
+   const next=displaySettings(data.display)
+   try{if(!testing)atomic(displayFile,next)}catch{return fail('保存失败',500)}
+   display=next
+   return send({ok:true,display})
   }
   if(data.action==='probeTrack')return send(await lxStream.probe(data.query))
   if(data.action==='diagnostics')return send({ok:true,...lxStream.diagnostics()})
@@ -599,7 +562,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   const res=await lxExtras.getLyrics('getLyrics',match,username)
   return res?.lyrics?.value?{lyrics:{artist:artist||res.lyrics.artist,title:title||res.lyrics.title,value:res.lyrics.value}}:null
  }
- return {users,syncSubscriptions,get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
+ return {users,recordActivity,syncSubscriptions,get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,
   lxCoverForId,

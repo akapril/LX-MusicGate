@@ -10,7 +10,9 @@ import {probeTrack,failure} from '../shared/diagnostics.js'
 import {scriptList,enabledScripts,metadata,scriptActions,updateScripts,checkSource,importAddress,readSource} from '../lx/lx-scripts.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
 import {searchProvider,searchAll,clearSearchCache} from './search.js'
-import {privateHeaders,parseUsers,safeEq} from './auth.js'
+import {privateHeaders,safeEq} from './auth.js'
+import {activeUsers,extraCredential,recordActivity,manageAccounts} from './accounts.js'
+import {userActions} from '../shared/accounts.js'
 import {clearTrackCache,trackCacheSize} from './track-store.js'
 import {clearCoverCache} from './extras.js'
 import {preferences,poolStatus,refreshPool,refreshChartsInD1,hasFreshCharts,clearChartCache} from './discovery.js'
@@ -23,15 +25,18 @@ async function importCloudScript(value){
  finally{if(response.body&&!response.body.locked)await response.body.cancel().catch(()=>{})}
 }
 
-export async function handleApi(req,env){
+export async function handleApi(req,env,ctx){
  if(req.method!=='POST')return Response.json({ok:false,message:'Method not allowed'},{status:405})
- const users=parseUsers(env)
  let data
  try{data=await req.json()}catch{return Response.json({ok:false,message:'Invalid JSON'},{status:400})}
  const {u,p}=data||{}
- if(typeof u!=='string'||typeof p!=='string'||!users[u]||!safeEq(p,users[u]))return Response.json({ok:false,message:'账号或密码错误'},{status:401})
+ let pass
+ try{pass=u==='lx'?env.MUSIC_PASS:await extraCredential(env,u)}
+ catch{return Response.json({ok:false,message:'账号服务暂时不可用'},{status:503,headers:privateHeaders})}
+ if(typeof u!=='string'||typeof p!=='string'||!pass||!safeEq(p,pass))return Response.json({ok:false,message:'账号或密码错误'},{status:401})
  const db=env.DB
  const admin=u==='lx'
+ await recordActivity(db,u,ctx)
  if(subscriptionActions.includes(data.action)){
   const service=await cloudSubscriptions(db,u).catch(()=>null)
   const {body,status}=await subscriptionRequest(data,service)
@@ -60,14 +65,10 @@ export async function handleApi(req,env){
  }
  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
  if(data.action==='dashboard'){
-  const dashboard=await cloudDashboard(db,Object.keys(users))
+  const dashboard=await cloudDashboard(db,await activeUsers(env))
   return Response.json({ok:true,dashboard},{headers:privateHeaders})
  }
- if(data.action==='listUsers'){
-  const {results}=await db.prepare('SELECT username,COUNT(*) AS n FROM user_playlists GROUP BY username').all()
-  const counts=new Map(results.map(r=>[r.username,r.n]))
-  return Response.json({ok:true,users:Object.keys(users).map(username=>({username,primary:username==='lx',playlists:counts.get(username)||0}))},{headers:privateHeaders})
- }
+ if(userActions.includes(data.action))return manageAccounts(env,data)
  if(data.action==='setDisplaySettings'){
   if(!validDisplay(data.display))return Response.json({ok:false,message:'显示设置无效'},{status:400})
   const display=displaySettings(data.display)

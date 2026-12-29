@@ -4,9 +4,9 @@ const same=(a,b)=>{
  const hash=s=>createHash('sha256').update(s).digest()
  return timingSafeEqual(hash(a),hash(b))
 }
-export function panelGrant(key,username,time=Date.now()){
- const stamp='panel2.'+time
- return stamp+'.'+createHmac('sha256',key).update(stamp+'.'+username).digest('hex')
+export function panelGrant(key,username,time=Date.now(),proof){
+ const stamp=(proof?'panel3.':'panel2.')+time
+ return stamp+'.'+createHmac('sha256',key).update(stamp+'.'+username+(proof?'.'+proof:'')).digest('hex')
 }
 export function access(request,{privateOrigin,cloudOrigin,key,users}){
  const origin=request.headers.get('origin')
@@ -24,10 +24,11 @@ export function access(request,{privateOrigin,cloudOrigin,key,users}){
   if(!allowed||typeof username!=='string'||!Object.hasOwn(users,username)||!users[username])return false
   if(typeof value!=='string'||!value||value.length>1024)return false
   if(!cloud)return same(value,users[username])
-  const m=/^panel2\.(\d{13})\.[a-f0-9]{64}$/.exec(value)
+  const m=/^panel[23]\.(\d{13})\.[a-f0-9]{64}$/.exec(value)
   if(!key||!m)return false
   const age=Date.now()-Number(m[1])
   if(age< -60000||age>15*60000)return false
-  return same(value,panelGrant(key,username,m[1]))
+  const proof=username==='lx'?null:createHash('sha256').update(username+':'+users[username]).digest('hex')
+  return same(value,panelGrant(key,username,m[1],proof))
  }}
 }

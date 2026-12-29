@@ -29,17 +29,17 @@ function authorized(value,expected,extraHashes){
  if(sep<=0||sep>=text.length-1)return null
  const user=text.slice(0,sep)
  const digest=createHash('sha256').update(input).digest()
- if(user==='lx')return timingSafeEqual(digest,Buffer.from(expected,'hex'))?'lx':null
+ if(user==='lx')return timingSafeEqual(digest,Buffer.from(expected,'hex'))?{username:'lx'}:null
  if(typeof extraHashes==='string'&&extraHashes.trim()&&/^[a-zA-Z0-9_-]{1,32}$/.test(user)){
   for(const item of extraHashes.split(/[,\s]+/)){
-   if(/^[a-f0-9]{64}$/i.test(item)&&timingSafeEqual(digest,Buffer.from(item,'hex')))return user
+   if(/^[a-f0-9]{64}$/i.test(item)&&timingSafeEqual(digest,Buffer.from(item,'hex')))return {username:user,proof:digest.toString('hex')}
   }
  }
  return null
 }
-function initScript(env,nonce,username){
+function initScript(env,nonce,{username,proof}){
  // The private service checks the HMAC and expiry against its own clock.
- const pair=JSON.stringify({u:username,p:panelGrant(env.PANEL_KEY,username)})
+ const pair=JSON.stringify({u:username,p:panelGrant(env.PANEL_KEY,username,Date.now(),proof)})
  return '<script nonce="'+nonce+'">window.SETTINGS_BASE='+JSON.stringify(env.PRIVATE_ORIGIN)+
   ';window.SETTINGS_AUTH='+pair+';</script>'
 }

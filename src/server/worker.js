@@ -134,6 +134,7 @@ export default {async fetch(req,env){
  if(/^enc:(?:[\da-f]{2})+$/i.test(pw))pw=Buffer.from(pw.slice(4),'hex').toString()
  if(!pass||!(get('t')?get('s')&&equal(get('t'),createHash('md5').update(pass+get('s')).digest('hex')):equal(pw,pass)))return reply({error:{code:40,message:'Authentication failed'}})
  const currentUser=reqUser
+ env.panel?.recordActivity?.(currentUser)
  const userCollections=env.collectionsFor?.(currentUser)??(currentUser==='lx'?env.collections:null)
  const action=u.pathname.match(/^\/rest\/(\w+)(?:\.view)?$/)?.[1]
  const local=env.localLibrary
