@@ -1,0 +1,187 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {DatabaseSync} from 'node:sqlite'
+import {readFileSync} from 'node:fs'
+import {build} from 'esbuild'
+import {readSource} from '../lx-scripts.js'
+
+test('source import refuses redirects and enforces the byte limit without Content-Length',async()=>{
+ await assert.rejects(readSource([],302))
+ await assert.rejects(readSource([Buffer.alloc(262144),Buffer.alloc(1)],200))
+ assert.equal(await readSource([Buffer.from('lx')],200),'lx')
+})
+
+test('Worker migrates active D1 row and falls through stale and Ogg URLs in QuickJS',async t=>{
+ const sql=new DatabaseSync(':memory:')
+ t.after(()=>sql.close())
+ sql.exec(readFileSync('cloud-schema.sql','utf8'))
+ const DB={
+  prepare(query){
+   const stmt=sql.prepare(query)
+   let values=[]
+   return {
+    bind(...args){values=args;return this},
+    async first(){return stmt.get(...values)},
+    async all(){return {results:stmt.all(...values)}},
+    async run(){return stmt.run(...values)}
+   }
+  },
+  batch:statements=>Promise.all(statements.map(s=>s.run()))
+ }
+ // Load the Worker with the same precompiled WASM binding as workerd.
+ const bundle=await build({stdin:{contents:readFileSync('cloud-music-worker.js','utf8')+'\nexport {resolveWithFallback,handleApi,cloudSettingsHtml,describeWasmLX,searchProvider}',resolveDir:process.cwd()},
+  define:{'import.meta.url':JSON.stringify(import.meta.url)},platform:'node',target:'node22',format:'esm',bundle:true,write:false,plugins:[{name:'wasm',setup(builder){
+   builder.onLoad({filter:/\.wasm$/},({path})=>({contents:'export default new WebAssembly.Module(Buffer.from("'+readFileSync(path).toString('base64')+'","base64"))'}))
+  }}]})
+ const {default:worker,resolveWithFallback,handleApi,cloudSettingsHtml,describeWasmLX,searchProvider}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+ const profile=await describeWasmLX(`lx.on('request',()=>{});const a={actions:['musicUrl'],qualitys:['flac','invalid']};
+ lx.send('inited',{sources:{wy:a,mg:a,custom_src:a,['__proto__']:a,constructor:a,prototype:a}})`)
+ assert.deepEqual(profile.sources,{wy:['flac'],mg:['flac'],custom_src:['flac']})
+ const originalFetch=globalThis.fetch
+ try{
+  globalThis.fetch=async()=>Response.json({result:{songs:[{id:45,name:'测试',artists:[{name:'甲'}],duration:90000}]},
+   songResultData:{result:[{copyrightId:'M1',contentId:'C2',name:'测试',singers:[{name:'乙'}]}]}})
+  assert.deepEqual((await searchProvider('wy','测试'))[0].refs,{wyId:'45'})
+  assert.deepEqual((await searchProvider('mg','测试'))[0].refs,{copyrightId:'M1',contentId:'C2'})
+ }finally{globalThis.fetch=originalFetch}
+ const html=cloudSettingsHtml()
+ assert.match(html,/id="scriptList"/)
+ new Function(html.match(/<script>([^]*?)<\/script>/)[1])
+ const api=async(action,fields={})=>(await handleApi(new Request('https://example.org/api/sources',{method:'POST',
+  body:JSON.stringify({u:'lx',p:'test',action,...fields})}),{DB,MUSIC_PASS:'test'})).json()
+ const script=url=>'lx.on("request",async()=>'+JSON.stringify(url)+');lx.send("inited",{status:true,sources:{kw:{actions:["musicUrl"],qualitys:["128k"]}}})'
+ const old=script('https://example.org/a.ogg')
+ sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('active',?,'old')").run(old)
+ assert.equal((await api('read')).config.script,old)
+ const display={includeChartsInPlaylists:false,titleSuffix:true,enabledCharts:['chart-kw-new']}
+ assert.deepEqual((await api('setDisplaySettings',{display})).display,display)
+ assert.equal((await api('read')).config.script,old)
+ assert.deepEqual((await api('read')).display,display)
+ const env={DB,MUSIC_PASS:'test',USERS_JSON:JSON.stringify({lx:'ignored',guest:'guest-secret'})}
+ sql.exec("INSERT INTO user_playlists(id,username,name,created,changed,entries) VALUES('pl-1','guest','demo','','','[]')")
+ const list=await handleApi(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'lx',p:'test',action:'listUsers'})}),env)
+ assert.deepEqual((await list.json()).users,[{username:'lx',primary:true,playlists:0},{username:'guest',primary:false,playlists:1}])
+ for(const action of ['listUsers','saveScript','addScript','refreshCharts','refreshPool','clearCache','resetCircuit','probe']){
+  const denied=await handleApi(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'guest',p:'guest-secret',action})}),env)
+  assert.equal(denied.status,403,action)
+ }
+ const guestRead=await (await handleApi(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({u:'guest',p:'guest-secret',action:'read'})}),env)).json()
+ assert.equal(guestRead.admin,false)
+ assert.equal(guestRead.config?.script,undefined)
+ assert.deepEqual(guestRead.scripts,[])
+ for(const id of ['chart-kw-new','chart-kw-hot']){
+  sql.prepare("INSERT INTO charts(id,name,comment,source,updated,tracks,refreshedAt) VALUES(?,?,'','kw','',?,'')").run(id,id,JSON.stringify([{id:'lx-demo',source:'kw',sourceId:'1',title:'Demo',artist:'A'}]))
+ }
+ const rest=async(action,id='')=>{
+  const res=await worker.fetch(new Request('https://example.org/rest/'+action+'?u=guest&p=guest-secret&f=json&id='+id),env)
+  return (await res.json())['subsonic-response']
+ }
+ assert.deepEqual((await rest('getPlaylists')).playlists.playlist.map(p=>p.id),['pl-1'])
+ assert.equal((await rest('getPlaylist','chart-kw-hot')).error.code,70)
+ assert.equal((await rest('getPlaylist','chart-kw-new')).playlist.entry[0].title,'Demo 〔酷我 · LX 点播〕')
+ await api('setDisplaySettings',{display:{...display,titleSuffix:false,includeChartsInPlaylists:true}})
+ assert.deepEqual((await rest('getPlaylists')).playlists.playlist.map(p=>p.id),['pl-1','chart-kw-new'])
+ assert.equal((await rest('getPlaylist','chart-kw-new')).playlist.entry[0].title,'Demo')
+ const stale='https://a.kuwo.cn/'+'a'.repeat(32)+'/65000000/song.mp3'
+ const good='https://example.org/song.mp3?sig=hidden-value'
+ assert.equal((await api('addScript',{script:script(stale)})).ok,true)
+ const calls=[]
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  if(url===good)return new Response('ID3demo',{status:206,headers:{'content-type':'audio/mpeg; extra=private'}})
+  if(String(url).includes('search.kuwo.cn'))return Response.json({abslist:[{MUSICRID:'MUSIC_123',SONGNAME:'Demo',ARTIST:'A',DURATION:180}]})
+  calls.push([url,options.redirect])
+  return new Response(script(good))
+ })
+ for(const url of ['http://127.1','https://foo.ts.net','http://[fd00::1]','http://100.100.100.100','ftp://example.org'])
+  assert.equal((await api('addScript',{url})).ok,false)
+ const url='https://example.org/source.js'
+ assert.equal((await api('addScript',{url})).ok,true)
+ assert.deepEqual(calls,[[url,'manual']])
+ const items=(await api('listScripts')).scripts
+ assert.equal(items.length,3)
+ assert.ok(items.every(s=>!('script' in s)))
+ const resolve=()=>resolveWithFallback(DB,{source:'kw',sourceId:'123',title:'Demo',artist:'A',duration:180})
+ assert.equal((await api('diagnostics',{p:'wrong'})).ok,false)
+ sql.prepare("INSERT INTO track_cache VALUES(?,?,?,?)").run('__circuit__:cdn.example.org','1','hard',Date.now()+60000)
+ assert.equal((await resolve()).url,good)
+ const result=await api('probeTrack',{query:'Demo'})
+ assert.equal(result.ok,true)
+ assert.equal(result.status,206)
+ assert.equal(result.host,'example.org')
+ assert.equal(result.ext,'mp3')
+ assert.equal(result.contentType,'audio/mpeg')
+ assert.doesNotMatch(JSON.stringify(result),/https:|hidden-value|private|[?]/)
+ for(let i=0;i<55;i++)await resolve()
+ const diag=await api('diagnostics')
+ assert.equal(diag.logs.length,50)
+ assert.equal(diag.logs[0].mode,'lx-mem')
+ assert.doesNotMatch(JSON.stringify(diag),/https:|hidden-value|[?]/)
+ assert.equal(diag.cache.memUrlCache,1)
+ assert.equal(diag.circuit[0].host,'cdn.example.org')
+ assert.ok(diag.circuit[0].remainingMs>0)
+ const cleared=await api('clearCache')
+ assert.equal(cleared.cache.memUrlCache,0)
+ assert.equal(cleared.circuit.length,1)
+ const keys=()=>sql.prepare('SELECT key FROM track_cache').all().map(r=>r.key)
+ assert.deepEqual(keys(),['__circuit__:cdn.example.org'])
+ await resolve()
+ assert.deepEqual((await api('resetCircuit')).circuit,[])
+ assert.equal(keys().length,1)
+ assert.ok(!keys()[0].startsWith('__circuit__:'))
+ await api('toggleScript',{id:items[2].id,enabled:false})
+ assert.equal((await resolve()).reason,'ogg')
+ await api('deleteScript',{id:'active'})
+ assert.equal((await resolve()).reason,'expired')
+ const failed=await api('diagnostics')
+ assert.ok(failed.logs.some(r=>r.reason==='ogg'))
+ assert.ok(failed.logs.some(r=>r.reason==='expired'))
+ assert.equal(failed.cache.failCache,1)
+ assert.equal((await api('clearCache')).cache.failCache,0)
+})
+
+test('diagnostics on mobile and desktop render plain text and handle a failed track probe',async t=>{
+ let chromium
+ try{({chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright'))}
+ catch(error){
+  if(process.env.PLAYWRIGHT_MODULE||error.code!=='ERR_MODULE_NOT_FOUND')throw error
+  return t.skip('Provide a local Playwright installation for this browser test')
+ }
+ const {settingsPage}=await import('../settings-page.js')
+ const browser=await chromium.launch({channel:'chrome',headless:true})
+ t.after(()=>browser.close())
+ const page=await browser.newPage()
+ page.setDefaultTimeout(5000)
+ const mock=`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-test'; script-src 'nonce-test'">
+ <script nonce="test">
+ window.SETTINGS_BASE='https://test.demo.ts.net:10443'
+ window.SETTINGS_AUTH={u:'lx',p:'mock-session'}
+ window.fetch=async(_,opts)=>{
+  const {action}=JSON.parse(opts.body)
+  if(action==='read')return Response.json({ok:true,scripts:[{name:'test',sources:['wy','mg','custom_src','constructor','__proto__']}],config:{providers:['kw','custom_src'],mode:'lx',quality:'128k',script:'saved'}})
+  if(action==='probeTrack')return Response.json({ok:false,matchedCount:0,mode:'probe',reason:'no-match',ms:5})
+  const circuit=action==='resetCircuit'?[]:[{host:'cdn.example.org',fails:3,remainingMs:5000}]
+  return Response.json({ok:true,circuit,cache:{cache:action==='clearCache'?0:2,failCache:1},
+   logs:[{at:1,title:'<b>Demo</b>',source:'kw',ok:true,mode:'cache',ms:20,host:'cdn.example.org'}]})
+ }
+ </script>`
+ const html=settingsPage('test').replace('<head>','<head>'+mock)
+ for(const width of [375,1280]){
+  await page.setViewportSize({width,height:800})
+  await page.goto('data:text/html;base64,'+Buffer.from(html).toString('base64'))
+  await page.waitForSelector('#provider-custom_src',{state:'attached'})
+  assert.equal(await page.isChecked('#provider-custom_src'),true)
+  assert.equal(await page.locator('#wy,#mg').count(),2)
+  assert.equal(await page.locator('#provider-constructor,#provider-__proto__').count(),0)
+  await page.click('#tab-diagnostics')
+  await page.waitForSelector('#resolveLogs td')
+  assert.match(await page.innerText('#resolveLogs'),/<b>Demo<\/b>/)
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+  await page.click('#clearCache')
+  await page.getByText('播放地址 0',{exact:false}).waitFor()
+  await page.click('#resetCircuit')
+  await page.getByText('当前无熔断域名').waitFor()
+  await page.fill('#probeQuery','Demo')
+  await page.click('#probeTrack')
+  await page.getByText('未找到歌曲',{exact:false}).waitFor()
+ }
+})

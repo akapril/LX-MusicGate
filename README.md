@@ -59,5 +59,11 @@ npx wrangler deploy -c wrangler.cloud.jsonc
 ## 测试
 
 ```bash
-node --test panel.test.mjs lx-stream.test.mjs lx-charts.test.mjs multi-user.test.mjs netease-import.test.mjs
+npm run test:core  # CI 核心测试
+npm test           # 完整测试集
+npm run check:build  # 构建并在独立目录验证服务及 LX 执行线程
 ```
+
+从仓库根目录执行命令。浏览器测试使用 Chrome 和 Playwright，可通过 `PLAYWRIGHT_MODULE` 指定模块入口。部分播放测试需将 `LX_AGGREGATE_FIXTURE` 指向本地聚合脚本。缺少这些可选依赖时，对应用例会跳过。
+
+`scripts/` 下的手动检查与歌单导入独立于自动化测试。`npm run import:lists` 仍向根目录 `data/` 写入数据。

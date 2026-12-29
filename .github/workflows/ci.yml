@@ -18,11 +18,6 @@ jobs:
           node-version: 22
       - run: npm ci
       - name: Run core tests
-        # esbuild's binary loader uses Uint8Array.fromBase64, unavailable in Node 22.
-        run: >-
-          node --import "data:text/javascript,if(!Uint8Array.fromBase64)Uint8Array.fromBase64=s=>Buffer.from(s,'base64')"
-          --test panel.test.mjs lx-stream.test.mjs lx-charts.test.mjs
-          multi-user.test.mjs netease-import.test.mjs merge-tracks.test.mjs
-          provider-search.test.mjs custom-stream.test.mjs
+        run: npm run test:core
       - name: Check server and isolated LX worker
         run: npm run check:build
