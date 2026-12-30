@@ -11,7 +11,7 @@ const endpoints={
 }
 const maxBytes=512*1024, maxTracks=20, maxActive=9, maxQueued=6, maxCached=90, ttl=180000
 const defaultTimeout=1800
-function keyword(input){
+export function keyword(input){
  if(typeof input!=='string'||input.length>180||/[\p{Cc}\p{Cf}]/u.test(input))return ''
  const q=input.normalize('NFKC').trim().replace(/\s+/gu,' ')
  if(q.length>120||!/[\p{L}\p{N}]/u.test(q))return ''
@@ -101,7 +101,7 @@ function track(source,r){
  if(!row.name||!row.singer||!/^\d{1,6}$/.test(row.duration)||Number(row.duration)<=0)return
  return parseRows([{name:'Search',list:[{source,...row}]}])[0].tracks[0]
 }
-function collect(source,text,decorate){
+export function collect(source,text,decorate){
  const data=source==='kw'?parseKuwo(text):JSON.parse(text)
  const rows=source==='wy'?data.result?.songs:source==='mg'?data.songResultData?.result??data.songResultData?.songs??data.musics:
   source==='kw'?data.abslist:source==='tx'?data.data?.song?.list:data.data?.lists
@@ -131,6 +131,15 @@ async function readBody(response){
   text+=decoder.decode(bytes,{stream:true})
  }
  return text+decoder.decode()
+}
+
+export async function readProviderText(source,q,fetchImpl,signal){
+ if(!Object.hasOwn(endpoints,source)||!q||keyword(q)!==q)throw Error('Invalid search')
+ const response=await fetchImpl(endpoints[source]+encodeURIComponent(q),{
+  ...(source==='wy'?{headers:{Referer:'https://music.163.com/'}}:{}),
+  redirect:'error',credentials:'omit',signal
+ })
+ return readBody(response)
 }
 
 // Only promote exact matches. Preserve source order for ties and don't fold
@@ -174,13 +183,7 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defau
    const expire=new Promise((_,reject)=>{
     timer=setTimeout(()=>{ctl.abort();reject(Error('Timeout'))},remaining)
    })
-   const load=async()=>{
-    const response=await fetchImpl(endpoints[source]+encodeURIComponent(q),{
-     ...(source==='wy'?{headers:{Referer:'https://music.163.com/'}}:{}),
-     redirect:'error',credentials:'omit',signal:ctl.signal
-    })
-    return readBody(response)
-   }
+   const load=()=>readProviderText(source,q,fetchImpl,ctl.signal)
    return collect(source,await Promise.race([load(),expire]),decorate)
   }finally{
    clearTimeout(timer)

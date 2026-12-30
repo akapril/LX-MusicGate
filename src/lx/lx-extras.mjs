@@ -4,7 +4,7 @@ import {normalizeLrc,structuredLyrics,kuwoLrc,decodeLyricText} from '../shared/l
 import {defaultHeaders,readNeteaseLyrics} from '../providers/netease-core.js'
 // Optional online cover art and lyrics lookup for search/playlist tracks.
 // Uses SSRF-safe public requests with bounded size, timeouts and memory cache.
-import {followPublic,openPublic} from './lx-stream.mjs'
+import {followPublic,openPublic} from './stream-http.mjs'
 
 const maxImageBytes=4*1024*1024
 const maxTextBytes=256*1024
@@ -153,15 +153,18 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
   lrc=lrc?decodeLyricText(lrc):null
   return lrc
  }
- async function getLyrics(action,row,user){
+ function getLyricText(row,user){
   if(!row)return null
-  const text=await lyrics.load(metadataKey(row,user),()=>fetchLrc(row))
+  return lyrics.load(metadataKey(row,user),()=>fetchLrc(row))
+ }
+ async function getLyrics(action,row,user){
+  const text=await getLyricText(row,user)
   if(!text)return null
   if(action==='getLyrics')return {lyrics:{artist:row.artist,title:row.title,value:normalizeLrc(text)}}
   if(action==='getLyricsBySongId')return structuredLyrics(text,row.artist,row.title)
   return null
  }
 
- return {getCover,getCoverByUrl:url=>fetchImage(url),primeCover,getLyrics,
+ return {getCover,getCoverByUrl:url=>fetchImage(url),primeCover,getLyrics,getLyricText,
   clear(){meta.clear();images.clear();lyrics.clear()}}
 }

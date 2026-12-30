@@ -46,7 +46,7 @@ function recordHostOutcome(host,{hard=false,soft=false,ok=false}={}){
 }
 
 export async function resolveKuwoDirect(row,quality='auto',open=openPublic){
- if(open!==openPublic||row?.source!=='kw')return null
+ if(row?.source!=='kw')return null
  const rid=row?.refs?.rid||row?.sourceId
  if(!/^\d+$/.test(String(rid||'')))return null
  if(circuitBlocked('nmobi.kuwo.cn'))return null
