@@ -156,7 +156,7 @@ function rank(rows,query){
  return exact.concat(other)
 }
 
-export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defaultTimeout,decorate}={}){
+export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defaultTimeout,decorate,helper}={}){
  const cache=new Map(),pending=new Map(),waiting=new Set()
  const timeout=Number.isFinite(timeoutMs)?Math.max(1,Math.min(10000,timeoutMs)):defaultTimeout
  let active=0
@@ -183,8 +183,13 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defau
    const expire=new Promise((_,reject)=>{
     timer=setTimeout(()=>{ctl.abort();reject(Error('Timeout'))},remaining)
    })
-   const load=()=>readProviderText(source,q,fetchImpl,ctl.signal)
-   return collect(source,await Promise.race([load(),expire]),decorate)
+   const parse=text=>collect(source,text,decorate)
+   if(helper){
+    const rows=await Promise.race([helper.search(source,q,ctl.signal,remaining,parse),expire])
+    if(rows)return rows
+    ctl.signal.throwIfAborted()
+   }
+   return parse(await Promise.race([readProviderText(source,q,fetchImpl,ctl.signal),expire]))
   }finally{
    clearTimeout(timer)
    const [next]=waiting
