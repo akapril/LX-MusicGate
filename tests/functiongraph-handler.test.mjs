@@ -114,3 +114,11 @@ test('the deployable ZIP contains a self-contained index.handler entry and no de
  const res=await handler(event({op:'ping'}),context)
  assert.equal(JSON.parse(res.body).data,'pong')
 })
+
+test('malformed gateway headers fail closed and extra headers never reach a provider',async()=>{
+ const call=createHandler()
+ const e=event({op:'ping'})
+ assert.equal((await call({...e,headers:{'x-lx-signature':'invalid\nheader'}},context)).statusCode,401)
+ const response=await call({...e,headers:{...e.headers,'X-Comment':'测试'}},context)
+ assert.equal(response.statusCode,200)
+})

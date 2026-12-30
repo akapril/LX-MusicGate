@@ -1,4 +1,4 @@
-// A Node.js event function behind an HTTPS APIG trigger.
+// The same event shape is used by InvokeFunction and an HTTPS APIG trigger.
 import {timingSafeEqual} from 'node:crypto'
 import {validKey,signature,maxReply,validOperation,playbackAddress} from '../shared/functiongraph-protocol.js'
 import {readProviderText,collect} from '../providers/provider-search.mjs'
@@ -41,8 +41,13 @@ export function createHandler({open=openPublic,fetchImpl=globalThis.fetch}={}){
   if(event.body.length>8192)return reply(413)
   const body=event.isBase64Encoded?Buffer.from(event.body,'base64').toString('utf8'):event.body
   if(Buffer.byteLength(body)>4096)return reply(413)
-  const headers=new Headers(event.headers)
-  const time=headers.get('x-lx-time'),mac=headers.get('x-lx-signature')
+  // Ignore unrelated HTTP headers. Duplicated or non-string credentials fail closed.
+  const fields=Object.entries(event.headers||{})
+  const get=name=>{
+   const matches=fields.filter(([key])=>key.toLowerCase()===name)
+   if(matches.length===1&&typeof matches[0][1]==='string')return matches[0][1]
+  }
+  const time=get('x-lx-time'),mac=get('x-lx-signature')
   if(!/^\d{13}$/.test(time)||Math.abs(Date.now()-Number(time))>60000||
    !/^[a-f0-9]{64}$/.test(mac)||!timingSafeEqual(Buffer.from(mac),Buffer.from(signature(key,time,body))))return reply(401)
   let operation
@@ -53,7 +58,9 @@ export function createHandler({open=openPublic,fetchImpl=globalThis.fetch}={}){
   try{
    const signal=AbortSignal.timeout(3500)
    const data=await execute(operation,(url,opts)=>open(url,{...opts,signal}),fetchImpl)
-   return reply(data?200:502,data)
+   // Empty search results and missing lyrics are ordinary provider misses.
+   const miss=operation.op==='search'||operation.op==='lyrics'
+   return reply(data||miss?200:502,data)
   }catch{return reply(502)}
  }
 }

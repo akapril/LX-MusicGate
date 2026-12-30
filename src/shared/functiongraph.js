@@ -14,6 +14,7 @@ function endpoint(value){
  }catch{return null}
 }
 
+const noMatch=Symbol('no match')
 async function readReply(res,invocation){
  const limit=invocation?maxReply*2+4096:maxReply
  const code=res.headers.get('x-func-err-code')
@@ -32,7 +33,8 @@ async function readReply(res,invocation){
  }
  const raw=JSON.parse(text+decoder.decode())
  const reply=invocation?invocationBody(raw):raw
- return reply?.v===1?reply.data:null
+ if(reply?.v!==1)return null
+ return reply.data===null?noMatch:reply.data
 }
 
 const label=v=>typeof v==='string'&&v.length<=512&&!/[\x00-\x1f\x7f]/.test(v)?v.trim():''
@@ -92,10 +94,12 @@ export function createFunctionGraph(env,fetchImpl=(url,opts)=>fetch(url,opts)){
     const response=await fetchImpl(url,{method:'POST',redirect:'manual',signal:ctl.signal,
      body:payload,headers:invocation?invocation.sign(payload,time):headers})
     const data=await readReply(response,invocation)
+    if(data===noMatch)return noMatch
     return data!=null&&!ctl.signal.aborted?parse(data):null
    }
    const result=await Promise.race([load().catch(()=>null),expired])
    if(signal?.aborted)return null
+   if(result===noMatch){failures=0;fallbacks++;return null}
    if(result!=null){
     hits++
     failures=0

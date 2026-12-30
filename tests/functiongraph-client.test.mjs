@@ -176,3 +176,17 @@ test('an administrator can retest and restore a cooling node immediately',async(
  assert.equal(helper.stats().remainingMs,0)
  assert.equal(await helper.ping(),'pong')
 })
+
+test('a three-platform search with no matches cannot disable otherwise healthy lyric lookups',async()=>{
+ const handler=createHandler({fetchImpl:async url=>Response.json(
+  url.includes('kuwo')?{abslist:[]}:url.includes('qq.com')?{data:{song:{list:[]}}}:{data:{lists:[]}})})
+ const helper=createFunctionGraph(env,async(url,{body,headers})=>{
+  if(JSON.parse(body).op==='lyrics')return answer('歌词测试')
+  const result=await handler({body,headers,httpMethod:'POST'},{getUserData:k=>env[k]})
+  return new Response(result.body,{status:result.statusCode,headers:result.headers})
+ })
+ const search=createProviderSearch({helper,fetchImpl:async()=>Response.json(raw)})
+ assert.equal((await search('无结果'))[0]?.sourceId,'55')
+ assert.equal(helper.stats().fallbacks,3)
+ assert.equal(await helper.lyrics(row),'歌词测试')
+})
