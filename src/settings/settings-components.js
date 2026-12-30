@@ -297,7 +297,7 @@ export const settingsHeader=`<header>
 <noscript><p class="card">请启用 JavaScript 来管理音源。</p></noscript>
 `
 
-const sections={overview:'仪表盘',users:'用户管理',sources:'音源管理',playlists:'歌单与榜单',tasks:'任务管理',diagnostics:'播放诊断'}
+const sections={overview:'仪表盘',users:'用户管理',sources:'音源管理',playlists:'歌单与榜单',tasks:'任务管理',audit:'操作日志',diagnostics:'播放诊断'}
 export const settingsTabs=`<nav aria-label="管理导航">
  <button type="button" id="menuToggle" aria-controls="settingsMenu" aria-expanded="false">${icon('menu')}<span>管理菜单</span>${icon('arrow')}</button>
  <div id="settingsMenu" role="tablist" aria-orientation="vertical" aria-label="管理设置">${Object.entries(sections).map(([id,label])=>

@@ -4,6 +4,7 @@ const paths={
  sources:'M3 10v4 M7.5 6v12 M12 2v20 M16.5 7v10 M21 9v6',
  playlists:'M3 5h12 M3 10h9 M3 15h6 M18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M18 17V7l4 1',
  tasks:'M20 12a9 9 0 1 1-6-8 M12 7v5l3 2 M17 6l2 2 4-5',
+ audit:'M4 3h16v18H4z M8 8h8 M8 12h8 M8 16h5',
  diagnostics:'M2 12h5l3-8 4 16 3-8h5',
  plays:'M7 4l13 8-13 8z',
  theme:'M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z',

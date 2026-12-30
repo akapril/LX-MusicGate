@@ -196,6 +196,12 @@ nav{position:sticky;top:20px;grid-area:1/1/3;z-index:4}
 .card,.console{border-radius:16px}
 .card .card{box-shadow:none}
 #lxSetup .note{margin-top:8px}
+#auditRows article{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--rule);padding:15px 0}
+#auditRows{margin-top:16px}
+#auditRows small{display:block;margin-top:4px;font-variant-numeric:tabular-nums}
+#auditRows .tag{flex:none;background:var(--tint);color:var(--brand);border-radius:8px;padding:4px 9px}
+#auditRows .failed{color:var(--danger);background:var(--entry)}
+#auditFilter{width:auto}
 .dashBar,.metric,.hourly,.tag,#serviceSnapshot,#dashboardIssues,.dashLink{font-variant-numeric:tabular-nums}
 .dashBar{display:flex;align-items:center;gap:12px;justify-content:flex-end;margin:-62px 0 16px;color:var(--muted);font-size:13px}
 .dashBar button{font-size:14px}

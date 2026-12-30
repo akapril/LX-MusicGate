@@ -1,3 +1,5 @@
+import {audited} from '../shared/admin-audit.js'
+import {localAudit} from './admin-audit.mjs'
 import {localAccounts} from './accounts.mjs'
 import {userActions} from '../shared/accounts.js'
 import {subscriptionActions,subscriptionRequest,runDueSubscriptions,subscribed} from '../providers/subscriptions.js'
@@ -56,6 +58,7 @@ function atomic(file,value){
 }
 export function createPanel({dataDir,pass,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true}){
  const {users,recordActivity,manage}=localAccounts({dataDir,pass,testing,atomic})
+ const audit=localAudit(dataDir,testing,atomic)
  const displayFile=new URL('display-settings.json',dataDir)
  let display=displaySettings({},process.env.LX_TITLE_SUFFIX==='1')
  if(!testing){
@@ -322,6 +325,9 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   try{data=await request.json()}catch{return fail('请求格式错误')}
   if(!check(data?.u,data?.p))return fail('用户名或密码错误，或登录已过期',401)
   recordActivity(data.u)
+  return audited(audit,data,()=>dispatch(data,pathname,send,fail),send)
+ }
+ async function dispatch(data,pathname,send,fail){
   const admin=data.u==='lx'
   if(subscriptionActions.includes(data.action)){
    const {body,status}=await subscriptionRequest(data,subscriptions(data.u))

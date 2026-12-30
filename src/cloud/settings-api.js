@@ -1,3 +1,5 @@
+import {audited} from '../shared/admin-audit.js'
+import {cloudAudit} from './admin-audit.js'
 import {subscriptionActions,subscriptionRequest,subscribed} from '../providers/subscriptions.js'
 import {cloudSubscriptions} from './subscriptions.js'
 import {taskActions} from '../shared/maintenance.js'
@@ -43,9 +45,14 @@ export async function handleApi(req,env,ctx){
  try{pass=u==='lx'?env.MUSIC_PASS:await extraCredential(env,u)}
  catch{return Response.json({ok:false,message:'账号服务暂时不可用'},{status:503,headers:privateHeaders})}
  if(typeof u!=='string'||typeof p!=='string'||!pass||!safeEq(p,pass))return Response.json({ok:false,message:'账号或密码错误'},{status:401})
- const db=env.DB
+ await recordActivity(env.DB,u,ctx)
+ const send=(body,status=200)=>Response.json(body,{status,headers:privateHeaders})
+ return audited(cloudAudit(env.DB),data,()=>dispatch(env,data),send)
+}
+
+async function dispatch(env,data){
+ const db=env.DB,u=data.u
  const admin=u==='lx'
- await recordActivity(db,u,ctx)
  if(subscriptionActions.includes(data.action)){
   const service=await cloudSubscriptions(db,u).catch(()=>null)
   const {body,status}=await subscriptionRequest(data,service)

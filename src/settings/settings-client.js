@@ -1,3 +1,4 @@
+import {auditJs} from './audit-ui.js'
 import {subscriptionJs} from './subscription-ui.js'
 import {platforms as platformNames} from '../shared/lx-platforms.js'
 import {settingsNavigation,managementJs,poolJs,diagnosticsJs} from './settings-components.js'
@@ -82,6 +83,7 @@ function clear(secretMessage){
  for(const id of [...platforms,...modes])byId(id).checked=false
  management()
  resetDashboard()
+ resetAudit()
  resetTasks(false)
  backupSession()
  subscriptions.reset()
@@ -133,6 +135,8 @@ ${managementJs}
 const management=bindManagement(send)
 ${dashboardJs}
 const resetDashboard=bindDashboard(send)
+${auditJs}
+const resetAudit=bindAudit(send)
 ${taskJs}
 const resetTasks=bindTasks(send)
 ${backupJs}
@@ -206,6 +210,7 @@ async function signin(u,p){
   backupSession(u,isAdmin)
   subscriptions.reset(true)
   resetDashboard(isAdmin,response.dashboard)
+  resetAudit(isAdmin)
   resetTasks(isAdmin)
   configureTabs(isAdmin)
   if(isAdmin){
