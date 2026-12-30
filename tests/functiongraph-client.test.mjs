@@ -109,3 +109,59 @@ test('caller cancellation stops pending work, repeated failures back off and rec
  assert.equal(await helper.ping(),'pong')
  assert.equal(helper.stats().remainingMs,0)
 })
+
+const project='0123456789abcdef0123456789abcdef'
+const urn='urn:fss:cn-north-4:'+project+':function:default:lx-music:latest'
+const direct={LX_FG_URN:urn,LX_FG_AK:'A'.repeat(20),LX_FG_SK:'b'.repeat(40),LX_FG_KEY:env.LX_FG_KEY}
+
+test('direct invocation only signs the function in the configured region and unwraps its APIG response',async()=>{
+ const handler=createHandler()
+ const sent=[]
+ let format=0
+ const helper=createFunctionGraph(direct,async(url,init)=>{
+  sent.push({url,init})
+  const output=await handler(JSON.parse(init.body),{getUserData:k=>direct[k]})
+  if(format++===0)return Response.json(output)
+  return Response.json({status:200,result:JSON.stringify(output)})
+ })
+ assert.ok(helper)
+ for(let i=0;i<2;i++)assert.equal(await helper.ping(),'pong')
+ const {url,init}=sent[0]
+ assert.equal(url,'https://functiongraph.cn-north-4.myhuaweicloud.com/v2/'+project+'/fgs/functions/'+urn+'/invocations')
+ assert.equal(init.redirect,'manual')
+ assert.equal(init.method,'POST')
+ const headers=new Headers(init.headers)
+ assert.match(headers.get('Authorization'),/^SDK-HMAC-SHA256 Access=A{20}, SignedHeaders=content-type;host;x-cff-request-version;x-sdk-date, Signature=[0-9a-f]{64}$/)
+ assert.equal(headers.get('x-cff-request-version'),'v1')
+ assert.doesNotMatch(JSON.stringify(sent),/b{40}|5a5a5a5a5a5a/)
+ assert.doesNotMatch(init.body,/A{20}|authorization/i)
+})
+
+test('invalid URNs, incomplete credentials and conflicting endpoints do not send IAM headers',()=>{
+ for(const patch of [
+  {LX_FG_URL:env.LX_FG_URL},{LX_FG_AK:''},{LX_FG_SK:''},{LX_FG_KEY:''},
+  {LX_FG_URN:urn.replace('cn-north-4','attacker.example/')},{LX_FG_URN:urn+'?x=1'},{LX_FG_URN:urn.replace(project,'x')}])
+  assert.equal(createFunctionGraph({...direct,...patch}),null)
+})
+
+test('HTTP 200 does not disguise invocation, authentication or handler errors',async()=>{
+ const good={statusCode:200,isBase64Encoded:false,body:JSON.stringify({v:1,data:'pong'})}
+ for(const response of [
+  Response.json(good,{headers:{'X-Func-Err-Code':'1'}}),
+  Response.json(good,{headers:{'X-Is-Func-Err':'true'}}),
+  Response.json({...good,statusCode:401}),Response.json({status:500,result:JSON.stringify(good)}),
+  Response.json({...good,isBase64Encoded:true}),Response.json({status:200,result:'broken'}),
+ ]){
+  const helper=createFunctionGraph(direct,async()=>response)
+  assert.equal(await helper.ping(),null)
+ }
+})
+
+// Generated offline with @huaweicloud/huaweicloud-sdk-core 3.1.228, AKSKSigner.
+test('direct mode matches the official Huawei Cloud SDK signature for the exact POST bytes',async()=>{
+ const {createInvocation}=await import('../src/shared/functiongraph-invoke.js')
+ const {sign}=createInvocation(direct)
+ const headers=sign('{"op":"ping"}',Date.parse('2026-12-30T08:15:00Z'))
+ assert.equal(headers['x-sdk-date'],'20261230T081500Z')
+ assert.equal(headers.authorization.split('Signature=')[1],'8c1b3caf606fc293b9aa851c8350b4957139304dbe8cce066a1c58456afd69f2')
+})

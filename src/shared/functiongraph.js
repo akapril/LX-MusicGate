@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {createInvocation,invocationBody} from './functiongraph-invoke.js'
 import {importAddress} from '../lx/lx-scripts.js'
 import {validKey,signature,maxReply,validOperation,playbackAddress} from './functiongraph-protocol.js'
 
@@ -13,9 +14,12 @@ function endpoint(value){
  }catch{return null}
 }
 
-async function readReply(res){
+async function readReply(res,invocation){
+ const limit=invocation?maxReply*2+4096:maxReply
+ const code=res.headers.get('x-func-err-code')
+ const failed=invocation&&((code&&code!=='0')||/^(true|1)$/i.test(res.headers.get('x-is-func-err')))
  const mime=res.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
- if(res.status!==200||res.redirected||mime!=='application/json'||!res.body||Number(res.headers.get('content-length'))>maxReply){
+ if(failed||res.status!==200||res.redirected||mime!=='application/json'||!res.body||Number(res.headers.get('content-length'))>limit){
   await res.body?.cancel()
   return null
  }
@@ -23,10 +27,11 @@ async function readReply(res){
  let text='',size=0
  for await(const chunk of res.body){
   size+=chunk.byteLength
-  if(size>maxReply)return null
+  if(size>limit)return null
   text+=decoder.decode(chunk,{stream:true})
  }
- const reply=JSON.parse(text+decoder.decode())
+ const raw=JSON.parse(text+decoder.decode())
+ const reply=invocation?invocationBody(raw):raw
  return reply?.v===1?reply.data:null
 }
 
@@ -65,7 +70,9 @@ function songId(row){
 }
 
 export function createFunctionGraph(env,fetchImpl=(url,opts)=>fetch(url,opts)){
- const url=endpoint(env?.LX_FG_URL),key=env?.LX_FG_KEY
+ const direct=env?.LX_FG_URN||env?.LX_FG_AK||env?.LX_FG_SK
+ const invocation=direct?createInvocation(env):null
+ const url=direct?invocation?.url:endpoint(env?.LX_FG_URL),key=env?.LX_FG_KEY
  if(!url||!validKey(key))return null
  let requests=0,hits=0,fallbacks=0,failures=0,until=0
  async function request(operation,ms,parse,signal){
@@ -80,9 +87,11 @@ export function createFunctionGraph(env,fetchImpl=(url,opts)=>fetch(url,opts)){
   requests++
   try{
    const load=async()=>{
-    const response=await fetchImpl(url,{method:'POST',redirect:'manual',signal:ctl.signal,body,
-     headers:{'Content-Type':'application/json','X-LX-Time':time,'X-LX-Signature':signature(key,time,body)}})
-    const data=await readReply(response)
+    const headers={'Content-Type':'application/json','X-LX-Time':time,'X-LX-Signature':signature(key,time,body)}
+    const payload=invocation?JSON.stringify({httpMethod:'POST',isBase64Encoded:false,body,headers}):body
+    const response=await fetchImpl(url,{method:'POST',redirect:'manual',signal:ctl.signal,
+     body:payload,headers:invocation?invocation.sign(payload,time):headers})
+    const data=await readReply(response,invocation)
     return data!=null&&!ctl.signal.aborted?parse(data):null
    }
    const result=await Promise.race([load().catch(()=>null),expired])
