@@ -111,6 +111,43 @@ async function fixture(t,cloud){
 
 for(const cloud of [false,true]){
  const side=cloud?'Cloud':'Node'
+ test(side+' revoking subscription access cancels pending and scheduled sync while preserving the playlist',async t=>{
+  const {send,source,scheduled,titles}=await fixture(t,cloud)
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  const permissions={import:true,subscriptions:false,backup:true,download:true}
+  const change=()=>send('setUserPermissions',{username:'guest',permissions},'lx')
+  await send('subscribePlaylist',{input:'19'})
+  source.ids=[8,9]
+  source.started=Promise.withResolvers()
+  source.wait=Promise.withResolvers()
+  const pending=send('syncSubscription',{id:'19'})
+  await source.started.promise
+  try{assert.equal((await change()).code,200)}finally{source.wait.resolve()}
+  await pending
+  now+=48*3600000
+  const reads=source.reads
+  await scheduled()
+  assert.equal(source.reads,reads)
+  assert.deepEqual(await titles(),[['样本1','样本2','样本3']])
+  permissions.subscriptions=true
+  assert.equal((await change()).code,200)
+  await scheduled()
+  assert.deepEqual(await titles(),[['样本8','样本9']])
+ })
+ test(side+' an earlier manual import cannot publish after its permission is revoked',async t=>{
+  const {send,source,importAction,titles}=await fixture(t,cloud)
+  source.wait=Promise.withResolvers()
+  source.started=Promise.withResolvers()
+  const manual=send(importAction,{input:'27'})
+  await source.started.promise
+  const permissions={import:false,subscriptions:true,backup:true,download:true}
+  try{
+   assert.equal((await send('setUserPermissions',{username:'guest',permissions},'lx')).code,200)
+  }finally{source.wait.resolve()}
+  assert.equal((await manual).ok,false)
+  assert.deepEqual(await titles(),[])
+ })
  test(side+' disabling a user revokes pending publication while preserving the last completed playlist',async t=>{
   const {send,source,titles}=await fixture(t,cloud)
   const username='guest'
@@ -423,4 +460,19 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' manages anonymous 
  assert.equal((await manage()).tasks.find(j=>j.id===job.id).history.length,2)
  await send('unsubscribePlaylist',{id:input})
  assert.equal((await manage('runTask',job.id)).code,404)
+})
+
+for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' account recreation invalidates a pending playlist import even with the same password',async t=>{
+ const {send,source,importAction,titles}=await fixture(t,cloud)
+ source.wait=Promise.withResolvers()
+ source.started=Promise.withResolvers()
+ const pending=send(importAction,{input:'27'})
+ await source.started.promise
+ try{
+  assert.equal((await send('deleteUser',{username:'guest'},'lx')).code,200)
+  assert.equal((await send('addUser',{username:'guest',newPassword:'fixture'},'lx')).code,200)
+ }finally{source.wait.resolve()}
+ assert.equal((await pending).ok,false)
+ assert.deepEqual(await titles(),[])
+ assert.equal((await send(importAction,{input:'27'})).ok,true)
 })

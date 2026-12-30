@@ -2,12 +2,14 @@ import {randomUUID} from 'node:crypto'
 import {validName,seal,unseal,validateUserChange,userRow,activityInterval} from '../shared/accounts.js'
 import {privateHeaders,parseUsers} from './auth.js'
 import {subscriptionSchema,revokeLeases} from '../shared/subscription-store.js'
+import {defaults,validPermissions,restricted,stalePermissions} from '../shared/permissions.js'
 
 const schema=[
  `CREATE TABLE IF NOT EXISTS account_users (
   username TEXT PRIMARY KEY,
   state TEXT NOT NULL CHECK(state IN ('active','disabled','deleted')),
   credential TEXT,
+  permissions TEXT,
   revision TEXT NOT NULL
 )`,
  `CREATE TABLE IF NOT EXISTS account_activity (
@@ -21,8 +23,13 @@ const activity=new WeakMap()
 async function query(db,run){
  try{return await run()}
  catch(e){
-  if(!/no such table: (?:main\.)?account_(?:users|activity)\b/i.test(String(e.message)))throw e
-  for(const sql of schema)await db.prepare(sql).run()
+  if(/no such column: permissions\b/i.test(String(e.message))){
+   try{await db.prepare('ALTER TABLE account_users ADD COLUMN permissions TEXT').run()}
+   catch(error){if(!/duplicate column name: permissions\b/i.test(String(error.message)))throw error}
+  }else{
+   if(!/no such table: (?:main\.)?account_(?:users|activity)\b/i.test(String(e.message)))throw e
+   for(const sql of schema)await db.prepare(sql).run()
+  }
   return run()
  }
 }
@@ -33,33 +40,40 @@ function credential(env,username,row,base){
  return unseal(env.USERS_KEY||env.MUSIC_PASS,username,row.credential)
 }
 function account(db,user){
- return query(db,()=>db.prepare('SELECT state,credential,revision FROM account_users WHERE username=?').bind(user).first())
+ return query(db,()=>db.prepare('SELECT state,credential,revision,permissions FROM account_users WHERE username=?').bind(user).first())
+}
+function permissions(row){
+ if(row?.permissions==null)return defaults
+ const value=JSON.parse(row.permissions)
+ if(!validPermissions(value))throw Error('Invalid account permissions')
+ return value
 }
 
 // Re-read the single override on every extra-user request. A disabled user
 // must not keep access through an isolate-local cache or USERS_JSON fallback.
-export async function extraCredential(env,username){
+export async function accountIdentity(env,username){
+ if(username==='lx')return {pass:env.MUSIC_PASS,permissions:defaults}
  if(!validName(username))return null
  const row=await account(env.DB,username)
  if(row&&row.state!=='active')return null
- return credential(env,username,row,parseUsers(env))
+ return {pass:credential(env,username,row,parseUsers(env)),permissions:permissions(row),revision:row?.revision??null}
 }
 
 async function directory(env){
  const db=env.DB,base=parseUsers(env)
- const {results}=await query(db,()=>db.prepare('SELECT username,state,credential FROM account_users').all())
+ const {results}=await query(db,()=>db.prepare('SELECT username,state,credential,permissions FROM account_users').all())
  const users=new Map(Object.keys(base).map(username=>[username,{enabled:true,needsReset:false}]))
  for(const row of results){
   if(!validName(row.username))continue
   if(row.state==='deleted')users.delete(row.username)
-  else users.set(row.username,{enabled:row.state==='active',needsReset:!credential(env,row.username,row,base)})
+  else users.set(row.username,{enabled:row.state==='active',needsReset:!credential(env,row.username,row,base),permissions:permissions(row)})
  }
  return users
 }
 
-export async function activeUsers(env){
+export async function activeUsers(env,capability){
  const rows=await directory(env)
- return [...rows].filter(([,row])=>row.enabled&&!row.needsReset).map(([username])=>username)
+ return [...rows].filter(([,row])=>row.enabled&&!row.needsReset&&row.permissions?.[capability]!==false).map(([username])=>username)
 }
 
 export function recordActivity(db,user,ctx){
@@ -84,7 +98,7 @@ async function list(env,details){
   const {results}=await query(db,()=>db.prepare('SELECT username,lastMs FROM account_activity').all())
   for(const r of results)last.set(r.username,r.lastMs)
  }
- return [...users].map(([name,{enabled,needsReset}])=>userRow(name,counts.get(name)||0,details,enabled,needsReset,last.get(name)))
+ return [...users].map(([name,{enabled,needsReset,permissions}])=>userRow(name,counts.get(name)||0,details,enabled,needsReset,last.get(name),permissions))
 }
 
 export async function manageAccounts(env,data){
@@ -98,10 +112,11 @@ export async function manageAccounts(env,data){
   const exists=previous?previous.state!=='deleted':!!parseUsers(env)[username]
   const error=validateUserChange(data,exists)
   if(error)return fail(error)
+  if(stalePermissions(data,permissions(previous)))return fail('权限已变更，请刷新列表后重试。',409)
   let state='active',value=null
   if(action==='deleteUser')state='deleted'
-  else if(action==='setUserEnabled'){
-   state=data.enabled?'active':'disabled'
+  else if(action==='setUserEnabled'||action==='setUserPermissions'){
+   state=action==='setUserEnabled'?(data.enabled?'active':'disabled'):(previous?.state??'active')
    value=previous?.credential??null
   }else{
    if(previous?.state==='disabled')state='disabled'
@@ -109,13 +124,17 @@ export async function manageAccounts(env,data){
   }
   // An admin may edit an account in a second tab between the read and write.
   const revision=randomUUID()
+  let rights=defaults
+  if(action==='setUserPermissions')rights=data.permissions
+  else if(action!=='deleteUser'&&action!=='addUser')rights=permissions(previous)
+  const stored=JSON.stringify(restricted(rights).permissions)??null
   const write=previous?
-   db.prepare('UPDATE account_users SET state=?,credential=?,revision=? WHERE username=? AND revision=?')
-    .bind(state,value,revision,username,previous.revision):
-   db.prepare('INSERT OR IGNORE INTO account_users(username,state,credential,revision) VALUES(?,?,?,?)')
-    .bind(username,state,value,revision)
+   db.prepare('UPDATE account_users SET state=?,credential=?,revision=?,permissions=? WHERE username=? AND revision=?')
+    .bind(state,value,revision,stored,username,previous.revision):
+   db.prepare('INSERT OR IGNORE INTO account_users(username,state,credential,revision,permissions) VALUES(?,?,?,?,?)')
+    .bind(username,state,value,revision,stored)
   let result
-  if(state==='active')result=await write.run()
+  if(state==='active'&&rights.subscriptions)result=await write.run()
   else{
    // Older databases may have no subscriptions yet. Commit the revocation
    // and the account state together, conditional on winning the account edit.

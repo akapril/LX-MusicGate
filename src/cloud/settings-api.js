@@ -17,7 +17,8 @@ import {changeCloudScripts} from './script-store.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
 import {searchProvider,searchAll,clearSearchCache} from './search.js'
 import {privateHeaders,safeEq} from './auth.js'
-import {activeUsers,extraCredential,recordActivity,manageAccounts} from './accounts.js'
+import {activeUsers,accountIdentity,recordActivity,manageAccounts} from './accounts.js'
+import {denied,restricted} from '../shared/permissions.js'
 import {userActions} from '../shared/accounts.js'
 import {clearTrackCache,trackCacheSize} from './track-store.js'
 import {clearCoverCache} from './extras.js'
@@ -41,18 +42,21 @@ export async function handleApi(req,env,ctx){
  let data
  try{data=await req.json()}catch{return Response.json({ok:false,message:'Invalid JSON'},{status:400})}
  const {u,p}=data||{}
- let pass
- try{pass=u==='lx'?env.MUSIC_PASS:await extraCredential(env,u)}
+ let identity
+ try{identity=await accountIdentity(env,u)}
  catch{return Response.json({ok:false,message:'账号服务暂时不可用'},{status:503,headers:privateHeaders})}
+ const pass=identity?.pass
  if(typeof u!=='string'||typeof p!=='string'||!pass||!safeEq(p,pass))return Response.json({ok:false,message:'账号或密码错误'},{status:401})
  await recordActivity(env.DB,u,ctx)
  const send=(body,status=200)=>Response.json(body,{status,headers:privateHeaders})
- return audited(cloudAudit(env.DB),data,()=>dispatch(env,data),send)
+ return audited(cloudAudit(env.DB),data,()=>dispatch(env,data,identity),send)
 }
 
-async function dispatch(env,data){
+async function dispatch(env,data,identity){
  const db=env.DB,u=data.u
  const admin=u==='lx'
+ const reason=denied(data,identity.permissions)
+ if(reason)return Response.json({ok:false,message:reason},{status:403,headers:privateHeaders})
  if(subscriptionActions.includes(data.action)){
   const service=await cloudSubscriptions(db,u).catch(()=>null)
   const {body,status}=await subscriptionRequest(data,service)
@@ -64,7 +68,7 @@ async function dispatch(env,data){
  }
  if(data.action==='read'){
   const display=await preferences(env)
-  if(!admin)return Response.json({ok:true,user:u,admin,display,scripts:[]},{headers:privateHeaders})
+  if(!admin)return Response.json({ok:true,user:u,admin,display,scripts:[],...restricted(identity.permissions)},{headers:privateHeaders})
   const cfg=await getActiveScript(db,true)
   const {results}=await db.prepare('SELECT id FROM charts').all()
   return Response.json({ok:true,dashboard:true,pool:await poolStatus(db),user:u,admin,display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:metadata(scriptList(cfg),sourceHealth.summary),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null},{headers:privateHeaders})
@@ -75,7 +79,7 @@ async function dispatch(env,data){
   try{
    const {store}=await cloudSubscriptions(db,u)
    if(await store.has(parsed.id))return Response.json({ok:false,message:subscribed},{status:409,headers:privateHeaders})
-   const result=await importCloudPlaylist(db,u,parsed.id,data.next)
+   const result=await importCloudPlaylist(db,u,parsed.id,data.next,identity.revision)
    return Response.json(result,{status:result.ok?200:400,headers:privateHeaders})
   }catch{return Response.json({ok:false,message:'导入网易云歌单失败，请确认歌单已公开并重新导入。'},{status:502})}
  }

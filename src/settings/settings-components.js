@@ -57,6 +57,7 @@ export const userCard=cloud=>`<div class="card" id="userCard" hidden>
 </div>`
 
 export const managementJs=`
+const accessLabels={import:'歌单导入',subscriptions:'歌单订阅',backup:'备份与恢复',download:'下载'}
 function bindManagement(api,cloud=false){
  const el=id=>document.getElementById(id)
  const charts=${JSON.stringify(Object.keys(chartNames))}
@@ -76,7 +77,7 @@ function bindManagement(api,cloud=false){
  function renderUsers(rows){
   const list=el('userList')
   list.replaceChildren()
-  for(const {username,primary,playlists,lastActive,enabled=true,needsReset} of rows){
+  for(const {username,primary,playlists,lastActive,enabled=true,needsReset,permissions={}} of rows){
    const row=document.createElement('article')
    row.className='userRow'
    row.dataset.state=!enabled?'disabled':needsReset?'reset':'active'
@@ -94,13 +95,48 @@ function bindManagement(api,cloud=false){
    if(!primary){
     const tools=document.createElement('div')
     tools.className='tools'
+    const rights=document.createElement('fieldset')
+    rights.className='userRights'
+    rights.hidden=true
+    rights.setAttribute('aria-label',username+' 的账号权限')
+    const options=document.createElement('div')
+    options.className='chartOptions'
+    for(const [key,title] of Object.entries(accessLabels)){
+     const choice=document.createElement('label'),name=document.createElement('span')
+     choice.className='choice'
+     name.textContent=title
+     const input=document.createElement('input'),slider=document.createElement('span')
+     input.type='checkbox'
+     input.setAttribute('role','switch')
+     input.name=key
+     input.checked=permissions[key]!==false
+     slider.className='switch'
+     choice.append(name,input,slider)
+     options.append(choice)
+    }
+    const hint=document.createElement('small')
+    hint.textContent='关闭订阅会暂停后台同步，保留已有歌单。关闭导入也会限制恢复含曲目或歌单的备份。下载权限只控制 Subsonic 下载接口。'
+    const save=document.createElement('button')
+    save.type='button'
+    save.textContent='保存权限'
+    save.className='primary'
+    const expectedPermissions=Object.fromEntries(Object.keys(accessLabels).map(key=>[key,permissions[key]!==false]))
+    save.onclick=()=>users('setUserPermissions',{username,expectedPermissions,permissions:Object.fromEntries(
+     Array.from(options.querySelectorAll('input'),input=>[input.name,input.checked]))})
+    rights.append(options,hint,save)
     const button=(text,click)=>{
      const b=document.createElement('button')
      b.type='button'
      b.textContent=text
      b.onclick=click
      tools.append(b)
+     return b
     }
+    const edit=button('权限',()=>{
+     rights.hidden=!rights.hidden
+     edit.setAttribute('aria-expanded',String(!rights.hidden))
+    })
+    edit.setAttribute('aria-expanded','false')
     button('重置密码',()=>{reset(username);el('extraPass').focus()})
     button(enabled?'禁用':'恢复',()=>{
      if(!enabled||confirm('禁用账号 '+username+'？将暂停访问和订阅同步。'))users('setUserEnabled',{username,enabled:!enabled})
@@ -108,7 +144,7 @@ function bindManagement(api,cloud=false){
     button('删除',()=>{
      if(confirm('删除账号 '+username+'？歌单和订阅将保留，同名账号可重新访问。'))users('deleteUser',{username})
     })
-    row.append(tools)
+    row.append(tools,rights)
    }
    list.append(row)
   }

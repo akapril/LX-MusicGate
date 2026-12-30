@@ -17,7 +17,7 @@ import {cloudSettingsHtml} from './settings-html.js'
 import {clean,formatSong} from './track.js'
 import {isSafePublicHttpUrl} from './cloud-lx-wasm.js'
 import {privateHeaders,md5Hex,safeEq} from './auth.js'
-import {extraCredential,recordActivity} from './accounts.js'
+import {accountIdentity,recordActivity} from './accounts.js'
 import {syncCloudSubscriptions} from './subscriptions.js'
 import {handleApi,refreshCloudScripts} from './settings-api.js'
 import {queueSelection,restoreQueue} from '../shared/play-queue.js'
@@ -136,9 +136,10 @@ export default {
   }
 
   const currentUser=get('u')
-  let pass
-  try{pass=currentUser==='lx'?env.MUSIC_PASS:await extraCredential(env,currentUser)}
+  let identity
+  try{identity=currentUser==='lx'?{pass:env.MUSIC_PASS}:await accountIdentity(env,currentUser)}
   catch{return reply({error:{code:0,message:'Account service unavailable'}},{},503)}
+  const pass=identity?.pass
   let pw=get('p')
   if(/^enc:(?:[\da-f]{2})+$/i.test(pw))pw=Buffer.from(pw.slice(4),'hex').toString()
   if(!pass||!(get('t')?get('s')&&safeEq(get('t'),md5Hex(pass+get('s'))):safeEq(pw,pass))){
@@ -149,6 +150,8 @@ export default {
   if(!action)return new Response(null,{status:404})
   const db=env.DB
   recordActivity(db,currentUser,ctx)
+  const downloadRole=identity.permissions?.download!==false
+  if(action==='download'&&!downloadRole)return reply({error:{code:50,message:'Not authorized'}})
   const missing={error:{code:70,message:'Not found'}}
   if(ctx?.waitUntil&&req.method==='GET'&&['getSong','getLyrics','getLyricsBySongId'].includes(action)){
    const wid=get('id')
@@ -162,7 +165,7 @@ export default {
   if(action==='getOpenSubsonicExtensions')return reply({openSubsonicExtensions:['formPost','songLyrics','indexBasedQueue','topSongsByArtistId'].map(name=>({name,versions:[1]}))})
   if(action==='getUser'){
    if(get('username')&&get('username')!==currentUser)return reply({error:{code:50,message:'Not authorized'}})
-   return reply({user:{username:currentUser,streamRole:true,downloadRole:true,adminRole:false,settingsRole:false,uploadRole:false,playlistRole:true,coverArtRole:false,commentRole:false,podcastRole:false,jukeboxRole:false,shareRole:false,videoConversionRole:false,scrobblingEnabled:true,folder:[1]}})
+   return reply({user:{username:currentUser,streamRole:true,downloadRole,adminRole:false,settingsRole:false,uploadRole:false,playlistRole:true,coverArtRole:false,commentRole:false,podcastRole:false,jukeboxRole:false,shareRole:false,videoConversionRole:false,scrobblingEnabled:true,folder:[1]}})
   }
   if(action==='getMusicFolders')return reply({musicFolders:{musicFolder:[{id:1,name:'云端曲库'}]}})
   const display=['stream','download'].includes(action)?null:await preferences(env)

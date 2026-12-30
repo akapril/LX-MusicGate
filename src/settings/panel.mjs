@@ -2,6 +2,7 @@ import {audited} from '../shared/admin-audit.js'
 import {localAudit} from './admin-audit.mjs'
 import {localAccounts} from './accounts.mjs'
 import {userActions} from '../shared/accounts.js'
+import {denied,restricted} from '../shared/permissions.js'
 import {subscriptionActions,subscriptionRequest,runDueSubscriptions,subscribed} from '../providers/subscriptions.js'
 import {nodeMaintenance} from './maintenance.mjs'
 import {taskActions} from '../shared/maintenance.js'
@@ -57,7 +58,7 @@ function atomic(file,value){
  }finally{rmSync(temp,{force:true})}
 }
 export function createPanel({dataDir,pass,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true}){
- const {users,recordActivity,manage}=localAccounts({dataDir,pass,testing,atomic})
+ const {users,recordActivity,manage,permissions,guardImport}=localAccounts({dataDir,pass,testing,atomic})
  const audit=localAudit(dataDir,testing,atomic)
  const displayFile=new URL('display-settings.json',dataDir)
  let display=displaySettings({},process.env.LX_TITLE_SUFFIX==='1')
@@ -66,8 +67,11 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
  }
  const accountCollection=username=>collectionsFor?.(username)??(username==='lx'?collections:null)
  function subscriptions(username){
-  const store=accountCollection(username)?.subscriptions
-  if(!store)return null
+  const allowed=()=>users[username]&&permissions(username).subscriptions
+  if(!allowed())return null
+  const source=accountCollection(username)?.subscriptions
+  if(!source)return null
+  const store=source.withAccess(allowed)
   return {store,search:fallbackSearch,readJson:url=>readPlaylistJson(url,open)}
  }
  async function syncSubscriptions(available=()=>true){
@@ -329,6 +333,8 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
  }
  async function dispatch(data,pathname,send,fail){
   const admin=data.u==='lx'
+  const rights=permissions(data.u),reason=denied(data,rights)
+  if(reason)return fail(reason,403)
   if(subscriptionActions.includes(data.action)){
    const {body,status}=await subscriptionRequest(data,subscriptions(data.u))
    return send(body,status)
@@ -340,7 +346,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    return send(body,status)
   }
   if(data.action==='read'){
-   if(!admin)return send({ok:true,user:data.u,admin,display,scripts:[]})
+   if(!admin)return send({ok:true,user:data.u,admin,display,scripts:[],...restricted(rights)})
    return send({ok:true,dashboard:true,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
   }
   if(data.action==='listNeteasePlaylists'){
@@ -358,12 +364,13 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    try{
     const target=accountCollection(data.u)
     if(!target)return fail('当前账号的歌单库不可用。',503)
+    const stillAllowed=guardImport(data.u)
     const store=target.netease
     if(await target.subscriptions?.has(parsed.id))return fail(subscribed,409)
     const result=await importNeteasePlaylist(parsed.id,data.next,{open,search:fallbackSearch,store:{
      load:store.load,
      save:batch=>{
-      if(!store.save(batch))return false
+      if(!stillAllowed()||!store.save(batch))return false
       for(const {track,coverUrl} of batch.hits)if(coverUrl)lxExtras.primeCover(track,coverUrl,data.u)
       return true
      }
@@ -608,7 +615,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   const res=await lxExtras.getLyrics('getLyrics',match,username)
   return res?.lyrics?.value?{lyrics:{artist:artist||res.lyrics.artist,title:title||res.lyrics.title,value:res.lyrics.value}}:null
  }
- return {users,recordActivity,syncSubscriptions,refreshScripts:async()=>!!await editScripts(null),get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
+ return {users,recordActivity,permissions,syncSubscriptions,refreshScripts:async()=>!!await editScripts(null),get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,
   lxCoverForId,

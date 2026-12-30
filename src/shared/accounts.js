@@ -1,7 +1,8 @@
 import {createCipheriv,createDecipheriv,hkdfSync,randomBytes} from 'node:crypto'
 import {Buffer} from 'node:buffer'
+import {validPermissions,restricted} from './permissions.js'
 
-export const userActions=['listUsers','addUser','deleteUser','resetUserPassword','setUserEnabled']
+export const userActions=['listUsers','addUser','deleteUser','resetUserPassword','setUserEnabled','setUserPermissions']
 export const validName=name=>typeof name==='string'&&/^[a-z0-9_-]{1,32}$/i.test(name)&&name!=='lx'
 export const activityInterval=5*60*1000
 
@@ -28,16 +29,17 @@ export function unseal(secret,username,value){
  }catch{return null}
 }
 
-export function validateUserChange({action,username,newPassword,enabled},exists){
+export function validateUserChange({action,username,newPassword,enabled,permissions},exists){
  if(!validName(username))return '用户名无效或主账号受保护'
  if(action==='addUser'?exists:!exists)return exists?'用户已存在':'用户不存在'
  if(action==='setUserEnabled'&&typeof enabled!=='boolean')return '账号状态无效'
+ if(action==='setUserPermissions'&&!validPermissions(permissions))return '账号权限无效'
  if(['addUser','resetUserPassword'].includes(action)&&
    (typeof newPassword!=='string'||newPassword.length<6||newPassword.length>1024))return '密码长度应为 6 至 1024 位'
 }
 
-export function userRow(username,playlists,details,enabled,needsReset,lastMs){
+export function userRow(username,playlists,details,enabled,needsReset,lastMs,permissions){
  const row={username,primary:username==='lx',playlists}
- if(details)Object.assign(row,{enabled,needsReset,lastActive:lastMs?new Date(lastMs).toISOString():null})
+ if(details)Object.assign(row,{enabled,needsReset,lastActive:lastMs?new Date(lastMs).toISOString():null,...restricted(permissions)})
  return row
 }

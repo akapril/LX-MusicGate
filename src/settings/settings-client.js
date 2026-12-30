@@ -207,8 +207,8 @@ async function signin(u,p){
   if(id!==version)return
   management(response)
   const isAdmin=response.admin===true||(response.admin===undefined&&u==='lx')
-  backupSession(u,isAdmin)
-  subscriptions.reset(true)
+  backupSession(response.permissions?.backup===false?'':u,isAdmin)
+  subscriptions.reset(true,response.permissions)
   resetDashboard(isAdmin,response.dashboard)
   resetAudit(isAdmin)
   resetTasks(isAdmin)

@@ -53,7 +53,7 @@ ${settingsHeader}
   ${displayCard}
   <div class="card">
    <h2><label for="wyInput">网易云公开歌单</label></h2>
-   <p class="note">导入时分批保存到「我的歌单」，再次导入只补齐缺失曲目。</p>
+   <p class="note" id="importHint">导入时分批保存到「我的歌单」，再次导入只补齐缺失曲目。</p>
    <fieldset id="subscriptionControls" disabled>
    <div class="tools"><input type="text" id="wyInput" placeholder="粘贴歌单链接 / 歌单 ID"></div>
    <div class="tools"><button class="primary" id="wyBtn">导入歌单</button>${subscribeButton}</div>
@@ -114,8 +114,8 @@ $('loginCard').onsubmit=async event=>{
   const d=await call('read')
   management(d)
   const isAdmin=d.admin===true
-  backupSession(auth.u,isAdmin)
-  subscriptions.reset(true)
+  backupSession(d.permissions?.backup===false?'':auth.u,isAdmin)
+  subscriptions.reset(true,d.permissions)
   resetDashboard(isAdmin,d.dashboard)
   resetAudit(isAdmin)
   resetTasks(isAdmin)

@@ -135,8 +135,10 @@ export default {async fetch(req,env){
  if(!pass||!(get('t')?get('s')&&equal(get('t'),createHash('md5').update(pass+get('s')).digest('hex')):equal(pw,pass)))return reply({error:{code:40,message:'Authentication failed'}})
  const currentUser=reqUser
  env.panel?.recordActivity?.(currentUser)
- const userCollections=env.collectionsFor?.(currentUser)??(currentUser==='lx'?env.collections:null)
  const action=u.pathname.match(/^\/rest\/(\w+)(?:\.view)?$/)?.[1]
+ const downloadRole=env.panel?.permissions?.(currentUser)?.download!==false
+ if(action==='download'&&!downloadRole)return reply({error:{code:50,message:'Not authorized'}})
+ const userCollections=env.collectionsFor?.(currentUser)??(currentUser==='lx'?env.collections:null)
  const local=env.localLibrary
  // Keep the original English tags for matching imported lists. Give clients
  // that only index the track title the Chinese name of the public MP3 too.
@@ -245,7 +247,7 @@ export default {async fetch(req,env){
  case 'getLicense':return reply({license:{valid:true}})
  case 'getUser':{
   if(get('username')&&get('username')!==currentUser)return reply({error:{code:50,message:'Not authorized'}})
-  return reply({user:{username:currentUser,streamRole:true,downloadRole:true,adminRole:false,settingsRole:false,
+  return reply({user:{username:currentUser,streamRole:true,downloadRole,adminRole:false,settingsRole:false,
    uploadRole:false,playlistRole:true,coverArtRole:false,commentRole:false,podcastRole:false,
    jukeboxRole:false,shareRole:false,videoConversionRole:false,scrobblingEnabled:!!userCollections,folder:[1]}})
  }

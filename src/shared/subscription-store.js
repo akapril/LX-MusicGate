@@ -24,10 +24,15 @@ export const revokeLeases=`UPDATE playlist_subscriptions SET leaseUntil=0,revisi
 const ownsRevision='EXISTS(SELECT 1 FROM playlist_subscriptions WHERE '+owner+' AND revision=?)'
 const changes=result=>result.meta?.changes??result.changes
 
-export function subscriptionStore(db,user,cloud,identify){
+export function subscriptionStore(db,user,cloud,identify,allowed=()=>true){
  const lists=cloud?'user_playlists':'playlists'
  const owned=cloud?'username=? AND ':''
  const who=cloud?[user]:[]
+ // Scheduled work or a task button may hold a service created before revocation.
+ // Node checks current permissions just before SQLite. D1 guards the statement itself.
+ const gate=cloud&&user!=='lx'?` AND NOT EXISTS(SELECT 1 FROM account_users WHERE username=?
+  AND (state<>'active' OR json_extract(permissions,'$.subscriptions')=0))`:''
+ const account=gate?[user]:[]
  const find=id=>db.first('SELECT id,entries,importKey FROM '+lists+' WHERE '+owned+'importKey GLOB ?',
   [...who,'wy:'+id+':*'])
  async function list(){
@@ -39,37 +44,43 @@ export function subscriptionStore(db,user,cloud,identify){
   const before=await find(id)
   const summary={id,taskId:randomUUID(),name:'歌单 '+id,playlistId:before?.id||null,matched:0,total:0,processed:0,status:'syncing',
    message:'等待首次同步',lastSync:null,nextSync:new Date(now).toISOString()}
-  return changes(await db.run('INSERT OR IGNORE INTO playlist_subscriptions(username,sourceId,revision,dueAt,summary,progress) VALUES(?,?,?,?,?,?)',
-   [user,id,randomUUID(),now,JSON.stringify(summary),JSON.stringify({importKey:before?.importKey})]))
+  if(!allowed())return 0
+  return changes(await db.run('INSERT OR IGNORE INTO playlist_subscriptions(username,sourceId,revision,dueAt,summary,progress) SELECT ?,?,?,?,?,? WHERE 1'+gate,
+   [user,id,randomUUID(),now,JSON.stringify(summary),JSON.stringify({importKey:before?.importKey}),...account]))
  }
  async function remove(id,token){
-  await db.run('DELETE FROM playlist_subscriptions WHERE '+owner+(token?' AND revision=?':''),token?[user,id,token]:[user,id])
+  if(!allowed())return
+  await db.run('DELETE FROM playlist_subscriptions WHERE '+owner+(token?' AND revision=?':'')+gate,
+   [user,id,...(token?[token]:[]),...account])
  }
  // Rotate the claim token when pausing. An in-flight match can finish its
  // network requests, but cannot publish or advance the saved checkpoint.
  async function pause(id,paused,revision){
+  if(!allowed())return 0
   const now=Date.now()
   const q=`UPDATE playlist_subscriptions SET leaseUntil=0,revision=?,dueAt=?,
    summary=json_set(summary,'$.paused',json(?),'$.nextSync',?,
      '$.taskId',coalesce(json_extract(summary,'$.taskId'),?))
    WHERE ${owner} AND coalesce(json_extract(summary,'$.paused'),0)<>?
     AND json_extract(summary,'$.status')<>'conflict' AND (? IS NULL OR revision=?)`
-  return changes(await db.run(q,[randomUUID(),paused?null:now,JSON.stringify(paused),
-   paused?null:new Date(now).toISOString(),randomUUID(),user,id,Number(paused),revision??null,revision??null]))
+  return changes(await db.run(q+gate,[randomUUID(),paused?null:now,JSON.stringify(paused),
+   paused?null:new Date(now).toISOString(),randomUUID(),user,id,Number(paused),revision??null,revision??null,...account]))
  }
  // A lease covers one bounded network batch. No DB transaction remains
  // open while fetching the catalog, and an expired writer loses its token.
  async function claim(id,scheduled,continuation,revision){
+  if(!allowed())return null
   const token=randomUUID(),now=Date.now()
   const guard=scheduled?' AND dueAt<=?':continuation?" AND json_extract(summary,'$.status')='syncing'":''
   const row=await db.first(`UPDATE playlist_subscriptions SET revision=?,leaseUntil=? WHERE ${owner}
-   AND leaseUntil<=? AND (? IS NULL OR revision=?) AND coalesce(json_extract(summary,'$.paused'),0)=0${guard}
-   RETURNING summary,progress`,[token,now+90000,user,id,now,revision??null,revision??null,...(scheduled?[now]:[])])
+   AND leaseUntil<=? AND (? IS NULL OR revision=?) AND coalesce(json_extract(summary,'$.paused'),0)=0${guard}${gate}
+   RETURNING summary,progress`,[token,now+90000,user,id,now,revision??null,revision??null,...(scheduled?[now]:[]),...account])
   if(!row)return null
   return {id,token,summary:JSON.parse(row.summary),progress:JSON.parse(row.progress)}
  }
 
  async function save(job,summary,progress,batch){
+  if(!allowed())return false
   const {id,token}=job
   const revision=randomUUID(),guard=[user,id,revision]
   const sql=[]
@@ -127,6 +138,7 @@ export function subscriptionStore(db,user,cloud,identify){
    album:track.album||'',duration:track.duration||0,refs:refsForStorage(track),coverUrl:coverUrl||track.coverUrl||null}
  }
  return {list,find,add,remove,pause,claim,save,snapshot,
+  withAccess:check=>subscriptionStore(db,user,cloud,identify,check),
   revoke:()=>db.run(revokeLeases,[randomUUID(),user]),
   taskRows:()=>db.all('SELECT username,summary,revision,leaseUntil FROM playlist_subscriptions WHERE username=? ORDER BY rowid',[user]),
   has:id=>db.first('SELECT 1 FROM playlist_subscriptions WHERE '+owner,[user,id]),

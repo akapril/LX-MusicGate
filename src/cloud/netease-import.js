@@ -17,7 +17,7 @@ export async function readJson(url){
  return JSON.parse(text+decoder.decode())
 }
 
-export function importCloudPlaylist(db,user,id,next){
+export function importCloudPlaylist(db,user,id,next,revision){
  const store={
   load:prefix=>db.prepare('SELECT id,entries,importKey FROM user_playlists WHERE username=? AND importKey GLOB ?')
    .bind(user,prefix+'*').first(),
@@ -27,14 +27,18 @@ export function importCloudPlaylist(db,user,id,next){
    const {entries,importKey}=assemble(hits.map(hit=>hit.track.id))
    // Conditional writes in the same D1 batch prevent simultaneous retries
    // from creating copies, replacing user edits or saving orphan tracks.
-   const manual=' AND NOT EXISTS(SELECT 1 FROM playlist_subscriptions WHERE username=? AND sourceId=?)'
+   // Permissions can change while matching a remote playlist. Check the current
+   // account in the same transaction that writes the playlist.
+   const guard=user==='lx'?'':' AND (SELECT revision FROM account_users WHERE username=?) IS ?'
+   const manual=' AND NOT EXISTS(SELECT 1 FROM playlist_subscriptions WHERE username=? AND sourceId=?)'+guard
+   const authorized=guard?[user,revision]:[]
    const write=before
     ?db.prepare('UPDATE user_playlists SET entries=?,importKey=?,changed=? WHERE username=? AND id=? AND entries=? AND importKey=?'+manual)
-      .bind(entries,importKey,now,user,listId,before.entries,before.importKey,user,id)
+      .bind(entries,importKey,now,user,listId,before.entries,before.importKey,user,id,...authorized)
     :db.prepare(`INSERT INTO user_playlists(id,username,name,comment,shared,created,changed,entries,importKey)
       SELECT ?,?,?,'网易云公开歌单导入',0,?,?,?,?
       WHERE NOT EXISTS(SELECT 1 FROM user_playlists WHERE username=? AND importKey GLOB ?)`+manual)
-      .bind(listId,user,name,now,now,entries,importKey,user,prefix+'*',user,id)
+      .bind(listId,user,name,now,now,entries,importKey,user,prefix+'*',user,id,...authorized)
    const tracks=hits.map(({track:r,coverUrl})=>db.prepare(`INSERT OR IGNORE INTO user_tracks
      (username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added)
      SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(

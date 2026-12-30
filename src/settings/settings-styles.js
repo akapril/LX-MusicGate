@@ -243,6 +243,9 @@ nav{position:sticky;top:20px;grid-area:1/1/3;z-index:4}
 #userList article:not([data-state=active]) strong{color:var(--muted)}
 #userList article [data-danger]{color:var(--danger)}
 #userList button{min-height:40px}
+#userList .userRights{width:100%;padding:14px;border-radius:12px;background:var(--entry)}
+#userList .userRights button{margin-top:12px}
+#userList .userRights .chartOptions{margin:0 0 12px}
 #userCard>p{margin:12px 0}
 #userList .userDetails span,.taskStatus{display:inline-block;padding:3px 9px;font-size:12px;border-radius:16px;color:var(--brand);background:var(--tint);white-space:nowrap}
 #userList [data-state=disabled] .userDetails span,.taskRow[data-status=paused] .taskStatus{background:var(--entry);color:var(--muted)}

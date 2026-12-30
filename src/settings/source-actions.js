@@ -148,7 +148,8 @@ byId('listNetease').onclick=async()=>{
     sub.type='button'
     sub.textContent='订阅'
     sub.onclick=()=>subscriptions.subscribe(pl.id)
-    row.append(label,btn,sub)
+    row.append(label,btn)
+    if(!byId('subscribePlaylist').hidden)row.append(sub)
     box.append(row)
    }
    box.hidden=false

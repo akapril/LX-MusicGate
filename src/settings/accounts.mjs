@@ -1,5 +1,6 @@
 import {readFileSync,writeFileSync} from 'node:fs'
 import {randomBytes} from 'node:crypto'
+import {defaults,validPermissions,restricted,stalePermissions} from '../shared/permissions.js'
 import {validName,activityInterval,seal,unseal,validateUserChange,userRow} from '../shared/accounts.js'
 
 export function localAccounts({dataDir,pass,testing,atomic}){
@@ -9,6 +10,7 @@ export function localAccounts({dataDir,pass,testing,atomic}){
  const users=Object.assign(Object.create(null),{lx:pass})
  const saved=Object.create(null),environment=Object.create(null)
  const last=new Map()
+ const permissions=name=>saved[name]?.permissions??defaults
  let writable=true,key
  function secret(create){
   if(key)return key
@@ -52,7 +54,8 @@ export function localAccounts({dataDir,pass,testing,atomic}){
    for(const [name,value] of Object.entries(rows)){
     if(!validName(name))continue
     if(value===null||typeof value==='string'&&value.length>=4||
-      typeof value?.enabled==='boolean'&&(value.credential===null||typeof value.credential==='string'&&value.credential)){
+      typeof value?.enabled==='boolean'&&(value.permissions===undefined||validPermissions(value.permissions))&&
+       (value.credential===null||typeof value.credential==='string'&&value.credential)){
      saved[name]=value
     }else throw Error('Invalid user record')
    }
@@ -82,7 +85,7 @@ export function localAccounts({dataDir,pass,testing,atomic}){
     let playlists=null
     try{playlists=accountCollection(username)?.playlistCount?.()||0}catch{}
     const enabled=saved[username]?.enabled!==false
-    rows.push(userRow(username,playlists,data.includeActivity===true,enabled,enabled&&!users[username],last.get(username)))
+    rows.push(userRow(username,playlists,data.includeActivity===true,enabled,enabled&&!users[username],last.get(username),permissions(username)))
    }
    return send({ok:true,users:rows})
   }
@@ -90,16 +93,19 @@ export function localAccounts({dataDir,pass,testing,atomic}){
   const exists=!!users[username]||saved[username]!=null
   const error=validateUserChange(data,exists)
   if(error)return fail(error)
+  if(stalePermissions(data,permissions(username)))return fail('权限已变更，请刷新列表后重试。',409)
   try{
    const current=saved[username]
    let next=null
-   if(action==='setUserEnabled'){
+   if(action==='setUserEnabled'||action==='setUserPermissions'){
     const legacy=typeof current==='string'?current:!current&&!environment[username]?users[username]:null
-    next={enabled:data.enabled,credential:legacy?seal(secret(true),username,legacy):current?.credential||null}
+    next={enabled:action==='setUserEnabled'?data.enabled:current?.enabled!==false,
+     credential:legacy?seal(secret(true),username,legacy):current?.credential||null}
    }else if(action!=='deleteUser'){
     next={enabled:current?.enabled!==false,credential:seal(secret(true),username,newPassword)}
    }
-   if(!next?.enabled){
+   if(next)Object.assign(next,restricted(action==='setUserPermissions'?data.permissions:permissions(username)))
+   if(!next?.enabled||next.permissions?.subscriptions===false){
     // A damaged library cannot be a reason to leave a login enabled.
     try{accountCollection(username)?.subscriptions?.revoke()}catch{console.warn('Subscription lease reset failed')}
    }
@@ -109,5 +115,9 @@ export function localAccounts({dataDir,pass,testing,atomic}){
    return send({ok:true})
   }catch{return fail('账号保存失败，请检查文件和密钥',500)}
  }
- return {users,recordActivity,manage}
+ function guardImport(name){
+  const before=saved[name]
+  return ()=>!!users[name]&&saved[name]===before&&permissions(name).import
+ }
+ return {users,recordActivity,manage,permissions,guardImport}
 }

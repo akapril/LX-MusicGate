@@ -164,6 +164,7 @@ CREATE TABLE IF NOT EXISTS account_users (
   username TEXT PRIMARY KEY,
   state TEXT NOT NULL CHECK(state IN ('active','disabled','deleted')),
   credential TEXT,
+  permissions TEXT,
   revision TEXT NOT NULL
 );
 

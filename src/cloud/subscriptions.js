@@ -32,7 +32,7 @@ export async function cloudSubscriptions(db,user){
 }
 
 export async function syncCloudSubscriptions(env){
- const users=await activeUsers(env)
+ const users=await activeUsers(env,'subscriptions')
  if(!users.length)return
  const db=env.DB
  await prepare(db)
@@ -44,7 +44,7 @@ export async function syncCloudSubscriptions(env){
 }
 
 export async function cloudSubscriptionTasks(env){
- const users=await activeUsers(env)
+ const users=await activeUsers(env,'subscriptions')
  const db=env.DB
  await prepare(db)
  const {results}=await db.prepare(`SELECT username,summary,revision,leaseUntil FROM playlist_subscriptions

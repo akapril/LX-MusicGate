@@ -1,5 +1,6 @@
 export const subscribeButton='<button type="button" id="subscribePlaylist">订阅歌单</button>'
-export const subscriptionPanel=`<p class="note">订阅后每天自动同步。手动修改曲目后会暂停同步，取消订阅会保留歌单。</p>
+export const subscriptionPanel=`<p class="note" id="accessNote" hidden></p>
+ <p class="note" id="subscriptionHint">订阅后每天自动同步。手动修改曲目后会暂停同步，取消订阅会保留歌单。</p>
  <p id="subscriptionMessage" class="result" role="status"></p>
  <button type="button" id="subscriptionBackground" hidden>后台继续</button>
  <fieldset id="subscriptionActions" disabled>
@@ -114,9 +115,22 @@ function bindSubscriptions(api,inputId){
  el('subscribePlaylist').onclick=()=>subscribe(input.value)
  panel.ontoggle=()=>{if(panel.open&&!loaded)run('listSubscriptions')}
  el('reloadSubscriptions').onclick=()=>run('listSubscriptions')
- function reset(active=false){
+ function reset(active=false,permissions={}){
   session++
-  signedIn=active
+  const noSubscription=permissions.subscriptions===false,noImport=permissions.import===false
+  signedIn=active&&!noSubscription
+  for(const id of ['wyBtn','importNetease','listNetease','importHint'])if(el(id))el(id).hidden=noImport
+  controls.hidden=noImport&&noSubscription
+  el('subscribePlaylist').hidden=el('subscriptionActions').hidden=el('subscriptionHint').hidden=noSubscription
+  const disabled=Object.keys(permissions).filter(key=>!permissions[key]).map(key=>accessLabels[key])
+  el('accessNote').hidden=!disabled.length
+  el('accessNote').textContent=disabled.length?'此账号未开放'+disabled.join('、')+'。':''
+  el('guestNote').querySelector('[data-go=playlists]').hidden=noImport
+  el('openBackup').hidden=permissions.backup===false
+  el('openSubscriptions').hidden=noSubscription
+  const welcome=el('guestNote').querySelector('.note')
+  if(!welcome.dataset.description)welcome.dataset.description=welcome.textContent
+  welcome.textContent=disabled.length?el('accessNote').textContent:welcome.dataset.description
   lock(!active)
   loaded=panel.open=false
   count.textContent=''
