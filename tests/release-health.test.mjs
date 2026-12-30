@@ -51,7 +51,7 @@ test('release checks authenticate both services and the paired grant, using only
  const {calls,send}=fixture(t)
  await checkHealth(config,{node:true,cloud:true},send)
  const actions=origin=>calls.filter(c=>c.origin===origin).map(c=>c.action).sort()
- const direct=['/settings','/rest/ping.view','read','dashboard','listUsers','listScripts','listTasks','listSubscriptions']
+ const direct=['/settings','/rest/ping.view','read','dashboard','listUsers','listScripts','listTasks','listSubscriptions','listAudit','getRecommendationSettings','getMaintenanceSettings']
  assert.deepEqual(actions(config.cloudUrl),direct.sort())
  assert.deepEqual(actions(config.nodeUrl),[...direct,'read'].sort())
  assert.deepEqual(actions(config.settingsUrl),['/settings'])
@@ -106,4 +106,13 @@ test('a persistent edge failure must still stop the release after bounded retrie
  await assert.rejects(verifyHealth(config,{cloud:true},async()=>new Response('offline',{status:503}),
   async ms=>{elapsed+=ms;if(elapsed>90000)throw Error('unbounded')}),/Cloud.*503/)
  assert.ok(elapsed>=45000&&elapsed<=90000)
+})
+
+test('release requires a working trend and admin settings for each service',async t=>{
+ const {send}=fixture(t)
+ for(const action of ['dashboard','listAudit','getRecommendationSettings','getMaintenanceSettings']){
+  await assert.rejects(checkHealth(config,{node:true},(url,options)=>
+   String(options.body).includes(action)?Response.json({ok:true,dashboard:{hourly:Array(24).fill(0)},settings:{},entries:null}):send(url,options)),
+   error=>error.message.includes(action))
+ }
 })

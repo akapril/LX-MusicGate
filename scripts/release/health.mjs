@@ -1,3 +1,5 @@
+import {validMaintenance} from '../../src/shared/maintenance.js'
+import {validRecommendations} from '../../src/shared/recommendations.js'
 import {setTimeout as wait} from 'node:timers/promises'
 
 export async function verifyHealth(config,scope,fetchImpl=fetch,sleep=wait,onRetry=()=>{}){
@@ -43,7 +45,7 @@ export async function checkHealth({nodeUrl,cloudUrl,settingsUrl,password,cloudPa
  async function page(label,origin,headers={}){
   return request(label+' /settings',origin+'/settings',{headers},async res=>{
    const html=await res.text()
-   return html.includes('LX-MusicGate')&&(legacy||html.includes('id="dashboard"')&&html.includes('id="tasks"'))&&html
+   return html.includes('LX-MusicGate')&&(legacy||html.includes('id="dashboard"')&&html.includes('id="tasks"')&&html.includes('id="system"')&&html.includes('id="audit"'))&&html
   })
  }
  function api(label,origin,p,action,validate,from){
@@ -63,10 +65,12 @@ export async function checkHealth({nodeUrl,cloudUrl,settingsUrl,password,cloudPa
    async res=>(await res.json())?.['subsonic-response']?.status==='ok')
   await api(label,origin,p,'read',data=>data.admin===true)
   if(legacy)return
-  await api(label,origin,p,'dashboard',data=>data.dashboard?.hourly?.length===24)
-  for(const [action,key] of Object.entries({listUsers:'users',listTasks:'tasks',listScripts:'scripts',listSubscriptions:'subscriptions'})){
+  await api(label,origin,p,'dashboard',data=>data.dashboard?.hourly?.length===24&&data.dashboard?.trend?.days?.length===90)
+  for(const [action,key] of Object.entries({listUsers:'users',listTasks:'tasks',listScripts:'scripts',listSubscriptions:'subscriptions',listAudit:'entries'})){
    await api(label,origin,p,action,data=>Array.isArray(data[key]))
   }
+  await api(label,origin,p,'getRecommendationSettings',data=>validRecommendations(data.settings))
+  await api(label,origin,p,'getMaintenanceSettings',data=>validMaintenance(data.settings))
  }
  if(node)await music('Node',local,password)
  if(cloud){

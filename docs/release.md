@@ -32,10 +32,10 @@
 
 在 `main` 提交改动后运行 `npm run release`。脚本从该提交导出临时目录，复用本机 `node_modules`。锁文件变化时请先运行 `npm ci`。测试和构建期间不会覆盖在线的 `dist`。推送时只允许快进，GitHub CI 仍独立运行。
 
-脚本逐个替换 Node 的两个产物，通过 `launchctl kickstart` 重启服务，再更新两个 Worker。最后验证版本、设置页、Subsonic 登录、管理接口和配对凭据。命令行显示摘要，本次详细输出在 `.release/latest.log`。
+脚本逐个替换 Node 的两个产物，通过 `launchctl kickstart` 重启服务，再更新两个 Worker。最后验证版本、设置页、Subsonic 登录、管理接口和配对凭据。管理检查包含播放趋势、操作日志、推荐和维护设置的只读请求。命令行显示摘要，本次详细输出在 `.release/latest.log`。
 
 ## 故障处理
 
 - 部署或验证失败时，脚本尝试按相反顺序恢复本次改动。若其他人已经发布了新版本，脚本会拒绝覆盖它。网络异常导致恢复中断时，先核对线上状态，排除问题后再运行 `npm run rollback`。
-- 回滚保留远端 Git 历史、本地数据和 D1 数据，不修改路由、定时触发器或外部密钥。Node 原程序、SQLite 快照及账号相关文件保存在 `.release/<发布编号>/`。这些文件包含个人数据，请限制访问并按需清理旧备份，保留 `last.json` 和 `pending.json` 引用的目录。
+- 回滚保留远端 Git 历史、本地数据和 D1 数据，不修改路由、定时触发器或外部密钥。Node 原程序、SQLite 快照、账号文件、推荐和维护设置及操作日志保存在 `.release/<发布编号>/`。这些文件包含个人数据，请限制访问并按需清理旧备份，保留 `last.json` 和 `pending.json` 引用的目录。
 - 中断后若残留 `.release/lock`，先用 `ps -p "$(cat .release/lock)"` 核实发布进程，确认没有发布或回滚仍在执行后再删除锁文件。若存在 `.release/pending.json`，先完成回滚。

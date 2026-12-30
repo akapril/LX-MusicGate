@@ -4,7 +4,7 @@ export const taskActions=['listTasks','runTask','pauseTask','resumeTask','getMai
 export const defaultMaintenance=Object.freeze({chartMinutes:0,poolHours:24,subscriptionSync:true,scriptChecks:true})
 export const chartOptions=[0,30,60,120,360,720,1440]
 export const poolOptions=[6,12,24,48,72]
-function valid(settings){
+export function validMaintenance(settings){
  return settings&&Object.keys(settings).length===4&&chartOptions.includes(settings.chartMinutes)&&
   poolOptions.includes(settings.poolHours)&&typeof settings.subscriptionSync==='boolean'&&typeof settings.scriptChecks==='boolean'
 }
@@ -31,7 +31,7 @@ export function maintenance({store,chartInterval,cloud=false,chartCount,poolStat
  async function settings(){
   const {policy}=await store.read('settings')
   if(policy===undefined)return defaultMaintenance
-  if(!valid(policy))throw Error('Invalid maintenance settings')
+  if(!validMaintenance(policy))throw Error('Invalid maintenance settings')
   return policy
  }
  async function schedule(id,state,policy){
@@ -102,7 +102,7 @@ export function maintenance({store,chartInterval,cloud=false,chartCount,poolStat
   const fail=(status,message)=>({status,body:{ok:false,message}})
   try{
    if(action==='setMaintenanceSettings'){
-    if(!valid(next))return fail(400,'维护设置无效。')
+    if(!validMaintenance(next))return fail(400,'维护设置无效。')
     await change('settings',()=>({policy:next}))
     return {status:200,body:{ok:true,settings:next}}
    }

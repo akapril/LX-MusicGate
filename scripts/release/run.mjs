@@ -91,7 +91,7 @@ async function backupNode(state,dir){
   const db=new DatabaseSync(file,{readOnly:true})
   try{db.prepare('VACUUM INTO ?').run(resolve(dest,file))}finally{db.close()}
  }
- for(const name of ['users.json','users.key','users-active.json','maintenance.json']){
+ for(const name of ['users.json','users.key','users-active.json','maintenance.json','recommendations.json','admin-audit.json']){
   if(existsSync('data/'+name))copyFileSync('data/'+name,dest+'/data/'+name)
  }
 }
