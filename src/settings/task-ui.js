@@ -44,7 +44,7 @@ function bindTasks(api){
     row.id==='charts'?'刷新 '+row.processed+' / '+row.total+' 个榜单':'已处理 '+row.processed+' / '+row.total+' 首'
    stats.append(element('small',progress),element('small','上次耗时 '+duration(row.durationMs)))
    const dates=element('div','','syncDates')
-   dates.append(element('small','上次执行 '+stamp(row.lastRun)),element('small','下次检查 '+stamp(row.nextRun)))
+   dates.append(element('small','上次执行 '+stamp(row.lastRun)),element('small',row.automaticDisabled?'全局自动同步已关闭':'下次检查 '+stamp(row.nextRun)))
    card.append(stats,dates,element('p',row.message,'note'))
    const actions=element('div','','tools')
    function button(text,action){

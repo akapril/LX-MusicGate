@@ -57,11 +57,14 @@ test('D1 pool stays separate from scripts and playlists, Cron throttles for 24h'
    if(query.includes('LIMIT 2500'))scans++
    const stmt=sql.prepare(query)
    function bound(...args){
-    return {bind:bound,first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)}),run:async()=>stmt.run(...args)}
+    return {query,bind:bound,first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)}),run:async()=>stmt.run(...args)}
    }
    return bound()
   },
-  batch(stmts){batches.push(stmts.length);return Promise.all(stmts.map(s=>s.run()))}
+  batch(stmts){
+   if(stmts.some(stmt=>stmt.query.includes('meta_tracks')))batches.push(stmts.length)
+   return Promise.all(stmts.map(s=>s.run()))
+  }
  }
  const worker=(await loadWorker('src/cloud/cloud-music-worker.js')).default,env={DB,MUSIC_PASS:'test'}
  const api=async(action,p='test')=>worker.fetch(new Request('https://example.org/api/sources',{method:'POST',body:JSON.stringify({action,u:'lx',p})}),env,{})
@@ -76,6 +79,7 @@ test('D1 pool stays separate from scripts and playlists, Cron throttles for 24h'
  assert.equal(meta.count,100)
  assert.equal((await (await api('poolStatus')).json()).count,100)
  assert.deepEqual(batches,[40,40,20])
+ assert.equal((await (await api('listAudit')).json()).entries[0].action,'refreshPool')
  const state=await (await api('read')).json()
  assert.equal(state.config,null)
  assert.equal(state.pool.count,100)

@@ -92,9 +92,10 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
  }
  async function runScheduledSync(available){
   // Keep a failed or outdated script from blocking other users' subscriptions.
+  const policy=await jobs.settings()
   await Promise.all([
-   syncSubscriptions(available),
-   editScripts(null).catch(()=>console.warn('Script update deferred'))
+   policy.subscriptionSync&&syncSubscriptions(available),
+   policy.scriptChecks&&editScripts(null).catch(()=>console.warn('Script update deferred'))
   ])
  }
  const target=new URL('source-settings.json',dataDir)

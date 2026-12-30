@@ -94,20 +94,21 @@ export default {
   const frequent=event.cron==='*/2 * * * *'
   const minute=new Date(event.scheduledTime).getUTCMinutes()
   const charts=minute%30===0
+  const jobs=cloudMaintenance(env)
+  const policy=await jobs.settings()
   const tasks=[]
   if(!frequent||charts){
-   const jobs=cloudMaintenance(env)
-   tasks.push(jobs.execute('charts',true).then(result=>result?.count||0),jobs.execute('pool',true))
+   tasks.push(jobs.execute('charts',true,event.scheduledTime,policy).then(result=>result?.count||0),jobs.execute('pool',true,event.scheduledTime,policy))
   }
   if(!frequent||!charts){
    // Use one slot per hour to check opt-in updates. Keep expensive catalog
    // searches out of an invocation already processing a script update.
    const sync=async()=>{
-    if(!frequent||minute===2){
+    if(policy.scriptChecks&&(!frequent||minute===2)){
      const updated=await refreshCloudScripts(env.DB).catch(()=>{console.warn('Script update deferred');return false})
      if(updated&&frequent)return
     }
-    await syncCloudSubscriptions(env)
+    if(policy.subscriptionSync)await syncCloudSubscriptions(env)
    }
    tasks.push(sync().catch(()=>console.warn('Playlist sync deferred')))
   }

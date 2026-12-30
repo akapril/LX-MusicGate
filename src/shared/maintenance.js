@@ -1,7 +1,13 @@
 import {randomUUID} from 'node:crypto'
-import {poolDay} from '../providers/discovery-pool.js'
 
-export const taskActions=['listTasks','runTask','pauseTask','resumeTask']
+export const taskActions=['listTasks','runTask','pauseTask','resumeTask','getMaintenanceSettings','setMaintenanceSettings']
+export const defaultMaintenance=Object.freeze({chartMinutes:0,poolHours:24,subscriptionSync:true,scriptChecks:true})
+export const chartOptions=[0,30,60,120,360,720,1440]
+export const poolOptions=[6,12,24,48,72]
+function valid(settings){
+ return settings&&Object.keys(settings).length===4&&chartOptions.includes(settings.chartMinutes)&&
+  poolOptions.includes(settings.poolHours)&&typeof settings.subscriptionSync==='boolean'&&typeof settings.scriptChecks==='boolean'
+}
 const titles={charts:'榜单刷新',pool:'发现池刷新'}
 const leaseMs=180000
 const iso=ms=>new Date(ms).toISOString()
@@ -22,22 +28,29 @@ export function maintenance({store,chartInterval,cloud=false,chartCount,poolStat
   }
   throw Error('Task state changed')
  }
- async function schedule(id,state){
+ async function settings(){
+  const {policy}=await store.read('settings')
+  if(policy===undefined)return defaultMaintenance
+  if(!valid(policy))throw Error('Invalid maintenance settings')
+  return policy
+ }
+ async function schedule(id,state,policy){
+  const interval=policy.chartMinutes*60000||chartInterval
   const prev=state.history?.[0]
   if(id==='charts'){
    const total=await chartCount()
-   const due=cloud?(Math.floor(Date.now()/chartInterval)+1)*chartInterval:
-    Math.max(Date.now(),Date.parse(prev?.lastRun)+chartInterval||0)
+   const due=cloud?(Math.floor(Date.now()/interval)+1)*interval:
+    Math.max(Date.now(),Date.parse(prev?.lastRun)+interval||0)
    return {total,due:total?due:null}
   }
   const pool=await poolStatus()
   const previous=Date.parse(pool.updatedAt)||0
   const retry=prev?.status==='error'?Date.parse(prev.lastRun)+1800000:0
-  return {pool,due:Math.max(Date.now(),previous+poolDay,retry)}
+  return {pool,due:Math.max(Date.now(),previous+policy.poolHours*3600000,retry)}
  }
- async function describe(id){
+ async function describe(id,policy){
   const state=await store.read(id)
-  const {due,pool,total}=await schedule(id,state)
+  const {due,pool,total}=await schedule(id,state,policy)
   const {paused=false,history=[]}=state
   const prev=history[0],active=running(state)
   const lastRun=prev?.lastRun||pool?.updatedAt||null
@@ -47,11 +60,16 @@ export function maintenance({store,chartInterval,cloud=false,chartCount,poolStat
    durationMs:prev?.durationMs??null,processed:prev?.processed??pool?.count??0,total:total??null,
    message:active?'正在刷新，完成后可查看结果。':prev?.message||(!due?'没有已启用的榜单或在线音源。':'等待首次执行。')}
  }
- async function execute(id,automatic=false){
+ async function execute(id,automatic=false,scheduledTime,policy){
   if(automatic){
+   policy??=await settings()
+   // The Worker wakes at half-hour intervals for catalog work. Select only
+   // the configured boundaries, including with older 30-minute cron triggers.
+   if(cloud&&id==='charts'&&policy.chartMinutes&&
+      Math.floor((scheduledTime??Date.now())/60000)%policy.chartMinutes!==0)return
    const state=await store.read(id)
    if(state.paused||running(state))return
-   const {due}=await schedule(id,state)
+   const {due}=await schedule(id,state,policy)
    if(!due||(!cloud||id==='pool')&&due>Date.now())return
   }
   const started=Date.now(),token=randomUUID()
@@ -80,9 +98,16 @@ export function maintenance({store,chartInterval,cloud=false,chartCount,poolStat
   })
   return result
  }
- async function request({action,id}){
+ async function request({action,id,settings:next}){
   const fail=(status,message)=>({status,body:{ok:false,message}})
   try{
+   if(action==='setMaintenanceSettings'){
+    if(!valid(next))return fail(400,'维护设置无效。')
+    await change('settings',()=>({policy:next}))
+    return {status:200,body:{ok:true,settings:next}}
+   }
+   const policy=await settings()
+   if(action==='getMaintenanceSettings')return {status:200,body:{ok:true,settings:policy}}
    let message=''
    if(action!=='listTasks'){
     if(typeof id!=='string'||id.length>100)return fail(400,'无效的任务。')
@@ -102,13 +127,14 @@ export function maintenance({store,chartInterval,cloud=false,chartCount,poolStat
      message=paused?'已暂停定时刷新。正在执行的刷新仍会完成。':'已恢复定时刷新。'
     }
    }
-   const [charts,pool,rows]=await Promise.all([describe('charts'),describe('pool'),subscriptions()])
-   return {status:200,body:{ok:true,tasks:[charts,pool,...rows.map(row=>row.task)],message}}
+   const [charts,pool,rows]=await Promise.all([describe('charts',policy),describe('pool',policy),subscriptions()])
+   const tasks=rows.map(({task})=>policy.subscriptionSync?task:{...task,nextRun:null,automaticDisabled:true})
+   return {status:200,body:{ok:true,tasks:[charts,pool,...tasks],message}}
   }catch{return fail(503,'暂时无法读取或更新任务，请稍后重试。')}
  }
  async function errors(){
   const rows=await Promise.all(Object.keys(titles).map(id=>store.read(id)))
   return rows.filter(row=>!row.paused&&!running(row)&&row.history?.[0]?.status==='error').length
  }
- return {request,execute,errors}
+ return {request,execute,errors,settings}
 }
