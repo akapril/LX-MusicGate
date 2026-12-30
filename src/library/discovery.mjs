@@ -1,7 +1,7 @@
 // Single-user Subsonic discovery and playback state. Only existing catalog ids
 // are stored. No third-party listening history, biographies or charts are used.
 import {queueSelection,restoreQueue} from '../shared/play-queue.js'
-import {countersSchema,countPlay,clock} from '../shared/admin-dashboard.js'
+import {countersSchema,countPlay,daysSchema,seedDay,countDay,clock} from '../shared/admin-dashboard.js'
 import {publicSong} from '../shared/catalog.js'
 import {playable,unique,taste,rank,recommend} from '../shared/recommendations.js'
 export {daily} from '../shared/recommendations.js'
@@ -82,6 +82,9 @@ function rankedAlbums(songs,type,p,legacy,ratings){
 
 export function discovery(db,username='lx'){
  db.exec(countersSchema)
+ db.exec(daysSchema)
+ db.prepare(seedDay).run(clock().day)
+ const recordDay=db.prepare(countDay)
  const record=db.prepare(countPlay)
  db.exec(`
   CREATE TABLE IF NOT EXISTS discovery_stats (
@@ -150,6 +153,7 @@ export function discovery(db,username='lx'){
      for(const item of entries)played.run(...item)
      const {hour,day}=clock(time)
      record.run(username,hour,day,entries.length)
+     recordDay.run(username,day%90,day,entries.length)
     }
     return {}
    }

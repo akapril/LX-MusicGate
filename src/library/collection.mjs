@@ -1,3 +1,4 @@
+import {playTotals} from '../shared/admin-dashboard.js'
 import {collectionSubscriptions} from './subscriptions.mjs'
 import {collectionBackup} from './account-backup.mjs'
 import {validPlatform} from '../shared/lx-platforms.js'
@@ -458,8 +459,8 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       (SELECT COUNT(*) FROM lx_tracks) AS tracks,
       (SELECT COUNT(*) FROM playlist_subscriptions WHERE username=?) AS subscriptions,
       (SELECT COUNT(*) FROM playlist_subscriptions WHERE username=? AND json_extract(summary,'$.status') IN ('error','conflict')) AS taskErrors`).get(username,username)
-    const hours=db.prepare('SELECT hour,hits FROM admin_plays WHERE username=? AND day=?').all(username,day)
-    return {...totals,hours}
+    const reports=db.prepare(playTotals).all(JSON.stringify([username]),day-89,day,day)
+    return {...totals,reports}
   }
   return {backup,subscriptions,dashboardCounts,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
 }

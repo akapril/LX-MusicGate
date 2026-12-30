@@ -6,6 +6,7 @@ import {cloudSettingsHtml} from '../src/cloud/settings-html.js'
 const display={includeChartsInPlaylists:true,titleSuffix:false,enabledCharts:[]}
 const dashboard={runtime:'Node.js',users:7,playlists:21,subscriptions:2,tracks:1306,plays:13,
  updatedAt:'2026-12-29T10:00:00Z',hourly:[0,3,10,...Array(21).fill(0)],scripts:{enabled:1,total:2,deferred:1,platforms:3},
+ trend:{days:Array.from({length:90},(_,i)=>({date:new Date(Date.UTC(2026,9,1+i)).toISOString().slice(0,10),plays:i===89?13:1,active:i===89?3:1})),active:{7:4,30:5,90:6}},
  taskErrors:1,pool:{count:200},playback:{total:10,successes:8,avgMs:121,failures:2}}
 for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, live counts, navigation and logout stay isolated on mobile and desktop',async t=>{
  let chromium
@@ -42,6 +43,19 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
  assert.equal(await page.isVisible('#overview'),true)
  await page.locator('#metric-plays').getByText('13',{exact:true}).waitFor()
  assert.equal(await page.locator('#hourChart rect').count(),24)
+ const choosePeriod=async(days,total,users)=>{
+  await page.selectOption('#playPeriod',String(days))
+  assert.equal(await page.locator('#hourChart rect').count(),days)
+  const summary=await page.innerText('#hourReading')
+  assert.ok(summary.includes(total+' 次')&&summary.includes(users+' 个活跃账号'),summary)
+ }
+ await choosePeriod(7,19,4)
+ await page.press('#hourChart svg','ArrowLeft')
+ assert.match(await page.innerText('#hourReading'),/12-28/)
+ await choosePeriod(30,42,5)
+ await choosePeriod(90,102,6)
+ await page.selectOption('#playPeriod','1')
+ assert.equal(await page.locator('#hourChart rect').count(),24)
  assert.match(await page.innerText('#dashboardIssues'),/降级/)
  assert.match(await page.innerText('#serviceSnapshot'),/80%/)
  await page.locator('#dashboardIssues').getByText(/任务异常/).click()
@@ -66,6 +80,7 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
  assert.match(await page.innerText('#metric-plays'),/13/)
  await fits()
  await page.setViewportSize({width:375,height:810})
+ await choosePeriod(90,102,6)
  await fits()
  assert.ok(!await page.isVisible('#tab-users'))
  await page.click('#menuToggle')
@@ -91,6 +106,7 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
  assert.ok(await page.isVisible('#guestNote'))
  assert.ok(!await page.isVisible('#dashboard'))
  assert.equal(await page.locator('#hourChart rect').count(),0)
+ assert.equal(await page.inputValue('#playPeriod'),'1')
  assert.ok(!await page.isVisible('#tab-users'))
  assert.ok(!await page.isVisible('#tab-tasks'))
  await page.click('#openBackup')

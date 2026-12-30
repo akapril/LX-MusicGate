@@ -6,6 +6,17 @@ CREATE TABLE IF NOT EXISTS admin_plays (
   PRIMARY KEY (username, hour)
 );
 
+CREATE TABLE IF NOT EXISTS admin_play_days (
+  username TEXT NOT NULL,
+  slot INTEGER NOT NULL,
+  day INTEGER NOT NULL,
+  hits INTEGER NOT NULL,
+  PRIMARY KEY (username, slot)
+);
+INSERT OR IGNORE INTO admin_play_days(username,slot,day,hits)
+  SELECT username,day%90,day,SUM(hits) FROM admin_plays
+  WHERE day=(unixepoch()+28800)/86400 GROUP BY username,day;
+
 CREATE TABLE IF NOT EXISTS user_stars (
   username TEXT NOT NULL,
   id TEXT NOT NULL,

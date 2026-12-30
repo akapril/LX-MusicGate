@@ -37,10 +37,15 @@ export const dashboardCard=`<div id="guestNote" hidden>
  <span>${title}</span>${icon(id)}<strong>—</strong><small>${caption}</small></button>`).join('')}</div>
  <div class="dashGrid">
  <section class="card hourly">
-  <div class="line"><h2>播放分布</h2><span class="muted">今天 · 北京时间</span></div>
+  <div class="line"><h2>播放分布</h2>
+   <select id="playPeriod" aria-label="播放统计时段" hidden>
+    <option value="1">今天</option><option value="7">近 7 天</option>
+    <option value="30">近 30 天</option><option value="90">近 90 天</option>
+   </select>
+  </div>
   <div class="line" id="hourReading" aria-live="polite"></div>
   <div id="hourChart"></div>
-  <small>按服务收到播放记录的时间统计，不含正在播放状态。</small>
+  <small>按北京时间统计启用账号上报的播放记录，不含正在播放状态。</small>
  </section>
  <section class="card"><div class="line"><h2>服务状态</h2><span id="runtime" class="tag"></span></div>
  <dl id="serviceSnapshot"></dl>
@@ -64,32 +69,63 @@ function bindDashboard(api){
   el('mySubscriptions').open=true
   el('mySubscriptions').scrollIntoView({block:'start'})
  }
- function plot(values){
+ const period=el('playPeriod')
+ let chart
+ period.onchange=plot
+ function plot(){
+  if(!chart)return
+  const range=Number(period.value)
+  const days=range>1&&chart.trend?.days.slice(-range)
+  const values=days?days.map(day=>day.plays):chart.hourly
   const graph=el('hourChart'),reading=el('hourReading')
   const peak=Math.max(...values)
-  const label=i=>String(i).padStart(2,'0')+':00  ·  '+values[i]+' 次'
-  const summary=peak?'高峰时段  '+label(values.indexOf(peak)):'今天还没有播放记录'
-  reading.textContent=summary
+  const totals=(plays,users)=>plays.toLocaleString('zh-CN')+' 次播放 · '+users+' 个活跃账号'
+  const label=i=>days?days[i].date+' · '+totals(values[i],days[i].active):String(i).padStart(2,'0')+':00  ·  '+values[i]+' 次'
+  const summary=days?totals(values.reduce((sum,n)=>sum+n,0),chart.trend.active[range]):
+   peak?'高峰时段  '+label(values.indexOf(peak)):'今天还没有播放记录'
   graph.replaceChildren()
+  reading.textContent=summary
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
   const height=138,width=480
   svg.setAttribute('viewBox','0 0 '+width+' '+height)
   svg.setAttribute('preserveAspectRatio','none')
-  svg.setAttribute('aria-label','今日每小时播放次数')
+  svg.setAttribute('aria-label',(days?'近 '+range+' 天每日':'今日每小时')+'播放次数，左右方向键查看详情')
+  svg.setAttribute('tabindex','0')
+  const step=width/values.length,barWidth=Math.min(32,step*.72)
   for(const [i,value] of values.entries()){
    const bar=document.createElementNS(svg.namespaceURI,'rect')
    const h=peak&&value?Math.max(4,Math.round(value/peak*(height-5))):3
-   for(const [key,n] of Object.entries({x:i*20+3,width:14,y:height-h,height:h,rx:3}))bar.setAttribute(key,n)
+   for(const [key,n] of Object.entries({x:i*step+(step-barWidth)/2,width:barWidth,y:height-h,height:h,rx:Math.min(3,barWidth/3)}))bar.setAttribute(key,n)
    bar.setAttribute('class',!value?'empty':peak===value?'peak':'played')
    bar.setAttribute('aria-label',label(i))
-   bar.onpointerenter=()=>reading.textContent=label(i)
-   bar.onclick=bar.onpointerenter
    svg.append(bar)
   }
-  svg.onpointerleave=()=>reading.textContent=summary
+  let cursor=values.length-1
+  function inspect(index){
+   svg.children[cursor].removeAttribute('data-current')
+   cursor=Math.max(0,Math.min(values.length-1,index))
+   svg.children[cursor].setAttribute('data-current','')
+   reading.textContent=label(cursor)
+  }
+  svg.onpointermove=svg.onclick=event=>{
+   const box=svg.getBoundingClientRect()
+   inspect(Math.floor((event.clientX-box.left)*values.length/box.width))
+  }
+  svg.onkeydown=event=>{
+   if(event.key==='ArrowRight'||event.key==='ArrowLeft'){
+    event.preventDefault()
+    inspect(cursor+(event.key==='ArrowRight'?1:-1))
+   }
+  }
+  svg.onblur=svg.onpointerleave=()=>{
+   svg.children[cursor].removeAttribute('data-current')
+   reading.textContent=summary
+  }
   graph.append(svg)
   const scale=document.createElement('div')
-  for(const h of ['00','04','08','12','16','20','24']){
+  const ticks=days?[0,.25,.5,.75,1].map(f=>days[Math.round((range-1)*f)].date.slice(5)):
+   ['00','04','08','12','16','20','24']
+  for(const h of ticks){
    const tick=document.createElement('span')
    tick.textContent=h
    scale.append(tick)
@@ -101,7 +137,10 @@ function bindDashboard(api){
   for(const [key,value] of Object.entries({plays,users,playlists,sources:scripts.enabled+' / '+scripts.total})){
    el('metric-'+key).querySelector('strong').textContent=value.toLocaleString('zh-CN')
   }
-  plot(data.hourly)
+  chart={hourly:data.hourly,trend:data.trend}
+  period.hidden=!chart.trend
+  if(!chart.trend)period.value='1'
+  plot()
   el('runtime').textContent=data.runtime
   const list=el('serviceSnapshot')
   list.replaceChildren()
@@ -147,6 +186,9 @@ function bindDashboard(api){
  return (admin=false,available=false)=>{
   generation++
   ready=false
+  chart=null
+  period.hidden=true
+  period.value='1'
   active=admin&&available
   button.disabled=false
   el('dashboard').hidden=!active

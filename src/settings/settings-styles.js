@@ -216,11 +216,12 @@ nav{position:sticky;top:20px;grid-area:1/1/3;z-index:4}
 .metric:hover{background:var(--panel);border-color:var(--brand)}
 .hourly{display:flex;flex-direction:column}
 .hourly .muted,.hourly small,#hourReading,.tag{font-size:12px}
+#playPeriod{width:auto;font-size:14px;padding:6px 10px}
 #hourReading{color:var(--brand);margin:7px 0 18px;min-height:19px}
 #hourChart{flex:1;min-height:146px;display:flex;flex-direction:column;margin-bottom:10px}
 #hourChart svg{min-height:120px;height:100%;width:100%;flex:1;background:repeating-linear-gradient(to top,var(--rule) 0px,var(--rule) 1px,transparent 1px,transparent 25%)}
 #hourChart rect{fill:var(--bar)}
-#hourChart rect.peak,#hourChart rect:hover{fill:var(--brand)}
+#hourChart rect.peak,#hourChart rect[data-current]{fill:var(--brand)}
 #hourChart rect.empty{fill:var(--rule)}
 #hourChart div{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;margin-top:6px}
 .tag{display:inline-flex;gap:6px;align-items:center;border-radius:20px;background:var(--tint);color:var(--brand);font-weight:600;padding:4px 10px}
