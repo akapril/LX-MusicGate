@@ -68,3 +68,31 @@ test('deployment subprocess failures never expose command arguments, input or st
  await assert.rejects(run(process.execPath,['-e','console.error("SECRET");process.exit(1)'],{input:'SECRET'}),e=>!String(e).includes('SECRET'))
  assert.equal(await run(process.execPath,['-e','process.stdout.write(process.env.CHILD)'],{env:{CHILD:'ok'}}),'ok')
 })
+
+test('standalone mode never reuses the managed pair, login file or D1, even with an existing release',async t=>{
+ const {setup}=await import('../scripts/setup.mjs')
+ const {dir,root}=fixture(t)
+ const pass='p'.repeat(25)
+ writeFileSync(join(root,'release.local.json'),'{}')
+ writeFileSync(join(root,'wrangler.cloud.jsonc'),'{}')
+ writeFileSync(join(dir,'login.txt'),'original')
+ mkdirSync(join(root,'node_modules/esbuild'),{recursive:true})
+ mkdirSync(join(root,'node_modules/.bin'),{recursive:true})
+ writeFileSync(join(root,'node_modules/.bin/wrangler'),'')
+ mkdirSync(join(dir,'standalone'))
+ writeFileSync(join(dir,'standalone/function.json'),'{}',{mode:0o600})
+ await assert.rejects(setup(['functiongraph'],root,{MUSIC_PASS:pass}),/独立函数配置文件无效/)
+ assert.equal(readFileSync(join(dir,'login.txt'),'utf8'),'original')
+ assert.ok(!existsSync(join(dir,'cloud.json')))
+ assert.ok(!existsSync(join(root,'.release/setup.lock')))
+})
+
+test('FunctionGraph reuses the configured release proxy for workers.dev and never sends the Huawei credentials through it',async()=>{
+ const {standaloneProxy}=await import('../scripts/setup.mjs')
+ const config={proxy:'http://127.0.0.1:9080'}
+ const options=standaloneProxy(config,{NO_PROXY:'test.local'})
+ assert.equal(options.NODE_USE_ENV_PROXY,'1')
+ assert.equal(options.HTTPS_PROXY,config.proxy)
+ for(const name of ['test.local','localhost','127.0.0.1','.myhuaweicloud.com'])assert.ok(options.NO_PROXY.split(',').includes(name))
+ assert.deepEqual(standaloneProxy({},{}),{})
+})

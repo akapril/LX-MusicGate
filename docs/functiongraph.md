@@ -1,5 +1,7 @@
 # 华为云 FunctionGraph 辅助节点
 
+需要直接连接 Subsonic 客户端时，请使用[独立部署版](functiongraph-standalone.md)，命令为 `npm run setup:functiongraph`。
+
 **一键接入**　先完成华为云 KooCLI 登录并准备好 `zip`、`unzip`。按[一键安装](release.md#一键安装)选择目标。脚本默认在上海一部署 `lx-node22`，使用 Node.js 22.18、128 MB、10 秒超时，不建触发器或预留实例。两端各自使用专用 IAM 身份。仅希望创建函数时用 `npm run setup:huawei`。下文介绍手工方式。
 
 Node 和 Cloudflare 音乐服务可以共用一个事件函数，也可以只启用其中一端。默认关闭。推荐直接调用华为云 [InvokeFunction](https://support.huaweicloud.com/api-functiongraph/functiongraph_06_0125.html)，无需给函数开通公开 HTTP 入口或另购 API 网关。

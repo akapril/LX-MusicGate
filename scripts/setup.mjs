@@ -6,6 +6,8 @@ import {setTimeout as sleep} from 'node:timers/promises'
 import {setupPassword,makeRunner,writeLogin,probe} from './setup/common.mjs'
 import {setupCaller} from './setup/iam.mjs'
 import {setupFunctionGraph} from './setup/functiongraph.mjs'
+import {provisionStandalone} from './setup/standalone-function.mjs'
+import {deployEdge} from './setup/standalone-edge.mjs'
 import {setupCloud} from './setup/cloud.mjs'
 import {setupNode,setupDocker,stopNode,stopDocker} from './setup/local.mjs'
 import {createFunctionGraph} from '../src/shared/functiongraph.js'
@@ -36,9 +38,10 @@ export async function setup(args,root=process.cwd(),env=process.env){
  const installers={node:setupNode,docker:setupDocker,cloud:setupCloud}
  const targets=mode==='all'?['node','cloud']:Object.hasOwn(installers,mode)?[mode]:[]
  const stop=mode==='stop-node'||mode==='stop-docker'
+ const standalone=mode==='functiongraph'
  if(extra.length||env.npm_config_dry_run||env.npm_config_check||
-   !targets.length&&mode!=='huawei'&&!stop||option&&(!targets.length||option!=='--with-huawei')){
-  throw Error('用法：npm run setup -- node|docker|cloud|huawei|all [--with-huawei]')
+   !targets.length&&mode!=='huawei'&&!stop&&!standalone||option&&(!targets.length||option!=='--with-huawei')){
+  throw Error('用法：npm run setup -- node|docker|cloud|functiongraph|huawei|all [--with-huawei]')
  }
  const useFG=mode==='all'||mode==='huawei'||!!option
  const store=join(root,'.release'),dir=join(store,'setup')
@@ -57,11 +60,25 @@ export async function setup(args,root=process.cwd(),env=process.env){
   if(!managed&&targets.includes('cloud')&&existsSync(join(root,'wrangler.cloud.jsonc'))&&!existsSync(join(dir,'cloud.json'))){
    throw Error('Cloudflare 已有手工配置，未覆盖。请按 docs/release.md 更新原服务')
   }
-  const pass=targets.length?setupPassword(root,env):null
+  const pass=targets.length||standalone?setupPassword(root,env):null
   if((mode!=='docker'||useFG)&&(!existsSync(join(root,'node_modules/esbuild'))||
-    targets.includes('cloud')&&!existsSync(join(root,'node_modules/.bin/wrangler')))){
+    (standalone||targets.includes('cloud'))&&!existsSync(join(root,'node_modules/.bin/wrangler')))){
    console.log('安装项目依赖')
    await run('npm',['ci'])
+  }
+  if(standalone){
+   const folder=join(dir,'standalone')
+   privateDir(folder)
+   console.log('部署 FunctionGraph 独立版 · 实例回收会清空临时数据')
+   const config=await provisionStandalone({root,dir:folder,pass,run})
+   console.log('验证独立函数的专用调用身份')
+   const fg=await setupCaller({dir:folder,target:'cloud',config,run})
+   await checkCaller(fg)
+   console.log('部署独立 HTTPS 入口并验证登录')
+   const {url}=await deployEdge({root,dir:folder,pass,fg,run,probe})
+   console.log('服务器 '+url+' · 后台 '+url+'/settings · 用户名 lx')
+   console.log('登录密码保存在 '+writeLogin(folder,[{url,pass}]))
+   return
   }
   let config
   if(useFG){
@@ -100,12 +117,20 @@ export async function setup(args,root=process.cwd(),env=process.env){
  }finally{unlinkSync(lock)}
 }
 
+export function standaloneProxy(config,env){
+ if(!config.proxy)return {}
+ const skip=[env.NO_PROXY,env.no_proxy,'localhost','127.0.0.1','::1','.myhuaweicloud.com'].filter(Boolean).join(',')
+ return {NODE_USE_ENV_PROXY:'1',HTTP_PROXY:config.proxy,HTTPS_PROXY:config.proxy,NO_PROXY:skip,no_proxy:skip}
+}
+
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  process.umask(0o077)
  const file='release.local.json'
- const runtime=existsSync(file)&&json(file).nodeBin
- if(runtime&&runtime!==process.execPath&&!process.env.LX_SETUP_CHILD){
-  const env={...process.env,LX_SETUP_CHILD:'1',PATH:dirname(runtime)+delimiter+process.env.PATH}
+ const local=existsSync(file)?json(file):{}
+ const runtime=local.nodeBin||process.execPath
+ const proxy=process.argv[2]==='functiongraph'?standaloneProxy(local,process.env):{}
+ if((runtime!==process.execPath||proxy.NODE_USE_ENV_PROXY)&&!process.env.LX_SETUP_CHILD){
+  const env={...process.env,...proxy,LX_SETUP_CHILD:'1',PATH:dirname(runtime)+delimiter+process.env.PATH}
   const child=spawnSync(runtime,process.argv.slice(1),{env,stdio:'inherit'})
   process.exitCode=child.status??1
  }else await setup(process.argv.slice(2)).catch(error=>{

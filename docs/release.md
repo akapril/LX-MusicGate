@@ -8,6 +8,7 @@
 - `npm run setup:docker` 使用 Docker Compose 构建并启动带 FFmpeg 的容器，宿主机端口为 18726，数据在 `data/`。在局域网客户端使用宿主机地址。用 `npm run stop:docker` 停止。Node 和 Docker 分开安装，避免同时使用同一数据目录。
 - `npm run setup:cloud` 自动创建独立 D1、初始化表结构、加密设置登录密码并发布音乐 Worker，管理后台已内置。首次先在 Cloudflare 账号中启用 workers.dev，运行 `npx wrangler login` 完成授权。也可使用具备 Workers 和 D1 权限的 API Token。保留生成的 `wrangler.cloud.jsonc` 及本机状态。手工修改配置后请沿用手工更新方式。
 - `npm run setup:huawei` 使用已登录的 `hcloud`、`zip` 和 `unzip` 在上海一创建并验证事件函数。单独运行不会创建音乐服务。已有同名函数需要匹配的配置和 ZIP，脚本不会覆盖不同的代码。
+- `npm run setup:functiongraph` 单独部署[FunctionGraph 音乐服务](functiongraph-standalone.md)和 Cloudflare HTTPS 入口，登录信息保存在 `.release/setup/standalone/login.txt`。临时存储随实例回收而清空。该命令单独执行，不包含在 `setup:all` 或 `release` 中。
 - `npm run setup:all` 同时部署 Node、Cloudflare 和华为云。只给一个服务接入华为云时，使用 `npm run setup:node -- --with-huawei`、`npm run setup:docker -- --with-huawei` 或 `npm run setup:cloud -- --with-huawei`。接入会创建 IAM 专用用户、限制到单个函数的身份策略和每端独立的访问密钥，需要操作这些资源的权限。同步调用会产生用量。重试时复用同一配置及身份。
 
 首次构建 Docker 时默认使用 Debian 和 npm 官方源。网络较慢时可在 `.env` 配置 `DEBIAN_MIRROR` 和 `LX_NPM_REGISTRY`，端口由 `LX_DOCKER_PORT` 指定。只使用可信的公开镜像地址，不要在构建参数中放入令牌。
