@@ -186,4 +186,6 @@ Copyright © 2026 akapril
 
 项目代码采用 [GNU Affero General Public License v3.0](LICENSE)，仅适用第 3 版（`AGPL-3.0-only`）。第三方音源脚本和音频素材遵循各自的授权条款。
 
-[友情链接](docs/links.md)
+## [友情链接](docs/links.md)
+
+<a href="https://linux.do"><img alt="LINUX DO" src="https://img.shields.io/badge/LINUX-DO-FFB003" /></a>
