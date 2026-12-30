@@ -24,3 +24,6 @@ extract.py
 wrangler.jsonc
 wrangler.cloud.jsonc
 wrangler.settings.jsonc
+
+.release
+release.local.json

@@ -80,6 +80,10 @@ npx wrangler secret put USERS_JSON -c wrangler.cloud.jsonc   # 可选
 npx wrangler deploy -c wrangler.cloud.jsonc
 ```
 
+### 一键更新
+
+已部署 macOS launchd 服务和两个 Worker 时，可按[本地发布指南](docs/release.md)配置发布环境。先用 `npm run release:check` 预检，再用 `npm run release` 测试、推送并更新两端。也可以单独执行 `npm run deploy:node` 或 `npm run deploy:cloud`。用 `npm run rollback` 恢复上一次发布前的程序版本，保留业务数据。
+
 ## 管理后台
 
 登录 `/settings`。主账号 `lx` 默认进入仪表盘，其他账号进入个人中心，可导入和订阅歌单、管理自己的备份。桌面端使用左侧导航，手机端点击当前页面名称展开管理菜单。右上角可切换深浅主题。

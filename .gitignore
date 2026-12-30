@@ -27,3 +27,6 @@ extract.py
 *.lxlist
 *.lxbackup
 .DS_Store
+
+.release/
+release.local.json

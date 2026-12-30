@@ -1,0 +1,41 @@
+# 本地发布
+
+适用于已运行的 macOS launchd 服务、Cloudflare 音乐 Worker 和配对设置 Worker。首次搭建请参考 [README](../README.md#部署方式)。
+
+| 命令 | 作用 |
+| --- | --- |
+| `npm run release:check` | 检查 Git、现有服务、核心测试、构建和两个 Worker 的试打包。不会推送、替换文件或切换流量。 |
+| `npm run release` | 检查通过后将当前提交推送到 `origin/main`，备份原版本，更新 Node 和两个 Worker，验证登录和管理接口。 |
+| `npm run deploy:node` | 从当前提交更新本机服务，跳过推送和 Worker 部署。 |
+| `npm run deploy:cloud` | 从当前提交更新两个 Worker，跳过推送和本机重启。配对验证需要本机服务在线。 |
+| `npm run rollback` | 优先恢复未完成的发布，否则撤销最近一次成功部署。仅恢复该次涉及的服务。 |
+
+## 一次性配置
+
+1. 在仓库根目录执行 `npm ci`。准备好 Git 推送权限、FFmpeg、Wrangler 登录和本机已验证的 `wrangler.cloud.jsonc`、`wrangler.settings.jsonc`。Worker 必须各有一个承载 100% 流量的现有版本。
+2. 确认 launchd 的用户服务直接启动本仓库的 `dist/private.mjs`，同目录下有 `lx-runtime.mjs`。主账号密码从环境变量 `MUSIC_PASS` 或本地 `secret.json` 的同名字段读取。音乐 Worker 使用独立密码时，额外设置环境变量 `CLOUD_MUSIC_PASS`。
+3. 在本机创建 `release.local.json`，替换服务标签及地址。地址只允许 HTTPS 或本机回环 HTTP。配对入口应已信任本机服务，两端的签名配置应一致。
+
+```json
+{
+  "nodeBin": "/opt/homebrew/bin/node",
+  "launchAgent": "com.example.music",
+  "nodeUrl": "http://127.0.0.1:18726",
+  "cloudUrl": "https://music.example.com",
+  "settingsUrl": "https://settings.example.com"
+}
+```
+
+`nodeBin` 选择发布程序和 Wrangler 使用的 Node，建议使用 Node 24 或更高版本。可选的 `buildNodeBin` 指定构建、测试用的 Node 所在目录中的可执行文件，`playwrightModule` 指向外部 Playwright 的 `index.mjs`，`proxy` 指定本机 HTTP 代理。使用代理时建议选择 Node 24.5 或更高版本。配置、凭据、日志和备份均已排除在 Git 和 Docker 构建上下文之外。
+
+## 每次更新
+
+在 `main` 提交改动后运行 `npm run release`。脚本从该提交导出临时目录，复用本机 `node_modules`。锁文件变化时请先运行 `npm ci`。测试和构建期间不会覆盖在线的 `dist`。推送时只允许快进，GitHub CI 仍独立运行。
+
+脚本逐个替换 Node 的两个产物，通过 `launchctl kickstart` 重启服务，再更新两个 Worker。最后验证版本、设置页、Subsonic 登录、管理接口和配对凭据。命令行显示摘要，本次详细输出在 `.release/latest.log`。
+
+## 故障处理
+
+- 部署或验证失败时，脚本尝试按相反顺序恢复本次改动。若其他人已经发布了新版本，脚本会拒绝覆盖它。网络异常导致恢复中断时，先核对线上状态，排除问题后再运行 `npm run rollback`。
+- 回滚保留远端 Git 历史、本地数据和 D1 数据，不修改路由、定时触发器或外部密钥。Node 原程序、SQLite 快照及账号相关文件保存在 `.release/<发布编号>/`。这些文件包含个人数据，请限制访问并按需清理旧备份，保留 `last.json` 和 `pending.json` 引用的目录。
+- 中断后若残留 `.release/lock`，先用 `ps -p "$(cat .release/lock)"` 核实发布进程，确认没有发布或回滚仍在执行后再删除锁文件。若存在 `.release/pending.json`，先完成回滚。
