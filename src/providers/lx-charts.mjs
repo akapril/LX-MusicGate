@@ -48,20 +48,22 @@ function normalizeUrl(url){
  return url.replace(/^http:\/\//i,'https://')
 }
 
-export function createLXCharts({open=openPublic,primeCover,limit=100}={}){
+export function createLXCharts({open=openPublic,primeCover,limit=100,helper}={}){
  const cache=new Map()
  const pending=new Map()
  const tracksById=new Map()
  const chartIds=new Set(chartDefs.map(c=>c.id))
 
  async function loadChart(def){
+  if(helper){
+   const result=await helper.chart(def.id)
+   if(result?.tracks.length)return {
+    ...result,name:def.name,comment:result.comment||def.comment,tracks:result.tracks.slice(0,limit)
+   }
+  }
   if(def.source==='wy'||def.source==='kg'){
    const pl=def.source==='wy'?await fetchNeteasePlaylist(def.topId,{open,maxTracks:Math.min(limit,100)}):null
    const tracks=pl?pl.tracks.map(track=>neteaseRow(track,digest)):kugouRows(await readJson(kugouUrl(def.rankId),{open}),digest,limit)
-   for(const row of tracks){
-    if(row.coverUrl)primeCover?.(row,row.coverUrl)
-    tracksById.set(row.id,row)
-   }
    if(!tracks.length)return null
    return {id:def.id,name:def.name,comment:def.comment,source:def.source,coverUrl:pl?.coverUrl||tracks[0].coverUrl,updated:new Date().toISOString(),tracks}
   }
@@ -89,17 +91,25 @@ export function createLXCharts({open=openPublic,primeCover,limit=100}={}){
      refs:{rid}
     }
     tracks.push(row)
-    tracksById.set(row.id,row)
    }
   }else if(def.source==='tx'){
    coverUrl=normalizeUrl(data.topinfo?.pic_v12||data.topinfo?.pic_album)
    const list=Array.isArray(data.songlist)?data.songlist:[]
-   for(const entry of list.slice(0,limit)){
+   if(limit===100&&list.length<limit&&Number(data.total_song_num)>list.length){
+    // QQ may cap the first page at 50. A missing second page must not hide it.
+    const next=url.replace('song_begin=0&song_num=100','song_begin=50&song_num=50')
+    const page=await readJson(next,{open,headers:{Referer:'https://y.qq.com/'}}).catch(()=>null)
+    if(Array.isArray(page?.songlist))list.push(...page.songlist.slice(0,50))
+   }
+   const seen=new Set()
+   for(const entry of list){
+    if(tracks.length>=limit)break
     const item=entry?.data
     const mid=String(item?.songmid||'').trim()
     const title=String(item?.songname||'').trim()
     const singers=Array.isArray(item?.singer)?item.singer.map(s=>String(s?.name||'').trim()).filter(Boolean).join('、'):''
-    if(!/^[A-Za-z0-9]{1,64}$/.test(mid)||!title||!singers)continue
+    if(!/^[A-Za-z0-9]{1,64}$/.test(mid)||!title||!singers||seen.has(mid))continue
+    seen.add(mid)
     const duration=Number(item?.interval)||0
     const refs={mid}
     if(item?.songid)refs.numericId=String(item.songid)
@@ -115,7 +125,6 @@ export function createLXCharts({open=openPublic,primeCover,limit=100}={}){
      primeCover?.(row,'https://y.gtimg.cn/music/photo_new/T002R300x300M000'+item.albummid+'.jpg')
     }
     tracks.push(row)
-    tracksById.set(row.id,row)
    }
   }
   if(!tracks.length)return null
@@ -138,7 +147,13 @@ export function createLXCharts({open=openPublic,primeCover,limit=100}={}){
   if(!force&&hit&&hit.until>Date.now())return hit.value
   if(pending.has(id))return pending.get(id)
   const task=loadChart(def).then(value=>{
-   if(value)cache.set(id,{value,until:Date.now()+ttlMs})
+   if(value){
+    for(const row of value.tracks){
+     if(row.coverUrl)primeCover?.(row,row.coverUrl)
+     tracksById.set(row.id,row)
+    }
+    cache.set(id,{value,until:Date.now()+ttlMs})
+   }
    return value||hit?.value||null
   }).catch(()=>hit?.value||null).finally(()=>pending.delete(id))
   pending.set(id,task)

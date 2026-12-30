@@ -5,6 +5,7 @@ import {scriptList,enabledScripts} from '../lx/lx-scripts.js'
 import {resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler} from './cloud-lx-wasm.js'
 import {stripParens,matchesFallbackTrack,storedFallbackTracks,versionSignature} from '../shared/track-match.js'
 import {searchAll} from './search.js'
+import {functionGraph} from './functiongraph.js'
 
 function isOggUrl(url,ct=''){
  const m=String(ct).split(';')[0].trim().toLowerCase()
@@ -94,16 +95,20 @@ export function playbackCacheStats(){
 function recordingKey(row){
  return [versionSignature(row.title),row.source,row.sourceId].join(':')
 }
+function cachePrefix(){
+ const scope=functionGraph()?.scope
+ return scope?'v2-fg-'+scope:'v2'
+}
 export function hasRecentFailure(row,now){
- const suffix=':'+recordingKey(row)
+ const prefix=cachePrefix()+':',suffix=':'+recordingKey(row)
  for(const [key,value] of failCache){
-  if(value?.until>now&&key.endsWith(suffix))return true
+  if(value?.until>now&&key.startsWith(prefix)&&key.endsWith(suffix))return true
  }
  return false
 }
 function cacheKeyFor(cfg,row){
  // Older entries may hold a fallback URL from a different recording.
- return ['v2',cfg.updatedAt||'fast',cfg.quality||'auto',recordingKey(row)].join(':')
+ return [cachePrefix(),cfg.updatedAt||'fast',cfg.quality||'auto',recordingKey(row)].join(':')
 }
 export async function evictTrackUrl(db,row,failedUrl){
  const cfg=await getActiveScript(db)
@@ -158,6 +163,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
  const [cfg]=await Promise.all([getActiveScript(db),ensureCircuitHydrated(db,ctx)])
  if(generation!==cacheGeneration)return {url:null,reason:'skipped'}
  if(!cfg?.script)return {url:null,reason:'unavailable'}
+ const helper=functionGraph()
  const quality=cfg?.quality||'auto'
  const cacheKey=cacheKeyFor(cfg,row)
  const memHit=(!bypassCache||failedUrl)&&memUrlCache.get(cacheKey)
@@ -207,6 +213,14 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
   const tryOne=async target=>{
    let oggHit=null,expiredHit=null
    const entries=enabledScripts(cfg,cfg.profile,target.source)
+   // Try once per eligible recording. The helper receives no script and
+   // neither a hit nor a miss is an attempt by any of the local scripts.
+   if(helper&&target.source==='kw'&&entries.length&&!stopped()){
+    const hit=await helper.resolve(target,quality,signal)
+    if(stopped())return null
+    if(hit&&hit.url!==failedUrl&&isSafePublicHttpUrl(hit.url)&&!isKuwoUrlExpired(hit.url)&&!isOggUrl(hit.url))
+     return {...hit,src:'functiongraph'}
+   }
    for(const entry of sourceHealth.order(target.source,entries)){
     if(stopped())return null
     const declared=entry.profile?.sources?.[target.source]
@@ -243,7 +257,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
    if(stopped())return {url:null,reason:'skipped'}
    if(primary?.url&&!primary.ogg&&!primary.expired){
     await saveCache(primary.url,primary.quality)
-    return {url:primary.url,src:'lx-wasm'}
+    return {url:primary.url,src:primary.src||'lx-wasm'}
    }
    // If kw missed and merged search already attached alternate platforms, try them before giving up.
    for(const alt of storedFallbackTracks(row).slice(0,2)){
@@ -251,7 +265,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
     if(stopped())return {url:null,reason:'skipped'}
     if(fb?.url&&!fb.ogg&&!fb.expired){
      await saveCache(fb.url,fb.quality)
-     return {url:fb.url,src:'lx-wasm-'+alt.source}
+     return {url:fb.url,src:fb.src||'lx-wasm-'+alt.source}
     }
    }
    if(primary?.ogg)return rememberFail('ogg')
@@ -274,7 +288,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
    })()
    if(!candidate)return Promise.reject()
    const fb=await tryOne(candidate)
-   if(fb?.url&&!fb.ogg&&!fb.expired)return {url:fb.url,quality:fb.quality,src:'lx-wasm-kw'}
+   if(fb?.url&&!fb.ogg&&!fb.expired)return {url:fb.url,quality:fb.quality,src:fb.src||'lx-wasm-kw'}
    if(fb?.ogg)sawOgg=true
    if(fb?.expired)sawExpired=true
    return Promise.reject()

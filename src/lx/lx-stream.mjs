@@ -15,12 +15,12 @@ export {parsePublicUrl} from './stream-http.mjs'
 export {createLXPort} from './stream-port.mjs'
 export {transcodeOggToMp3} from './stream-proxy.mjs'
 
-export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',open=openPublic,persist,fallbackSearch,transcodeOgg=true,ffmpegPath}={}){
+export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',open=openPublic,persist,fallbackSearch,transcodeOgg=true,ffmpegPath,helper}={}){
  let streamMode=mode==='redirect'?'redirect':'proxy'
  const history=createHistory()
  const playback=createPlaybackStats()
  const health=createSourceHealth()
- const {available,canResolve,reset,resolve,warm:preload,cacheStats,evict}=createStreamResolver({getConfig,getProfile,open,history,health})
+ const {available,canResolve,reset,resolve,warm:preload,cacheStats,evict}=createStreamResolver({getConfig,getProfile,open,history,health,helper})
  const {proxyOnce,finalizeOgg}=createStreamProxy({open,transcodeOgg,ffmpegPath})
  function playableAlternatives(row){
   return storedFallbackTracks(row).filter(item=>canResolve(item.source))

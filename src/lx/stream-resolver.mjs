@@ -16,7 +16,7 @@ const maxCacheEntries=200
 const maxWarmTracks=3
 
 // Cache state and request coalescing belong to one stream configuration.
-export function createStreamResolver({getConfig,getProfile,open,history,health}){
+export function createStreamResolver({getConfig,getProfile,open,history,health,helper}){
  const cache=new Map(),inflight=new Map(),failCache=new Map(),lastQuality=new Map()
  // Reset invalidates results, but running workers still occupy their slots until they settle.
  const warming=new Set()
@@ -201,20 +201,29 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
    failCache.set(key,Date.now()+failTtlMs)
    return null
   }
+  const remember=({quality,url})=>{
+   failCache.delete(key)
+   if((cfg?.quality||'auto')==='auto')lastQuality.set(row.source,quality)
+   cache.delete(key)
+   if(cache.size>=maxCacheEntries)cache.delete(cache.keys().next().value)
+   cache.set(key,{url,until:Date.now()+urlTtlMs})
+   return url
+  }
   let activeEntry,attemptStart
   const work=resolveWithinBudget(async signal=>{
+   if(helper&&row.source==='kw'&&scripts.length){
+    const assisted=await helper.resolve(row,cfg.quality||'auto',signal)
+    if(gen!==epoch||signal.aborted)return null
+    if(assisted?.url&&assisted.url!==failedUrl){
+     info.mode='functiongraph'
+     return remember(assisted)
+    }
+   }
    // Domestic fast path for Kuwo (~50-120ms, zero QuickJS worker overhead).
    if(row.source==='kw'&&open===openPublic){
     const fast=await resolveKuwoDirect(row,cfg?.quality||'auto',open)
     if(gen!==epoch||signal.aborted)return null
-    if(fast?.url&&fast.url!==failedUrl){
-     failCache.delete(key)
-     if((cfg?.quality||'auto')==='auto')lastQuality.set(row.source,fast.quality)
-     cache.delete(key)
-     if(cache.size>=maxCacheEntries)cache.delete(cache.keys().next().value)
-     cache.set(key,{url:fast.url,until:Date.now()+urlTtlMs})
-     return fast.url
-    }
+    if(fast?.url&&fast.url!==failedUrl)return remember(fast)
    }
    const started=Date.now()
    let winner=null,ogg=null
@@ -241,13 +250,7 @@ export function createStreamResolver({getConfig,getProfile,open,history,health})
    if(winner&&ogg)history.record(row,started,{url:ogg.url,mode:'resolve',reason:'ogg',ok:false})
    winner??=ogg
    if(gen!==epoch)return null
-   if(!winner)return miss()
-   failCache.delete(key)
-   if((cfg?.quality||'auto')==='auto')lastQuality.set(row.source,winner.quality)
-   cache.delete(key)
-   if(cache.size>=maxCacheEntries)cache.delete(cache.keys().next().value)
-   cache.set(key,{url:winner.url,until:Date.now()+urlTtlMs})
-   return winner.url
+   return winner?remember(winner):miss()
   },()=>{
    info.reason='timeout'
    if(activeEntry&&!prewarm&&gen===epoch)health.record(row.source,activeEntry,false,{ms:Date.now()-attemptStart,reason:'timeout'})

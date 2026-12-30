@@ -3,6 +3,7 @@ import {neteaseRow,kugouRows,kugouUrl} from '../providers/chart-tracks.js'
 import {defaultHeaders,readNeteasePlaylist} from '../providers/netease-core.js'
 import {kugouCharts,neteaseCharts,displaySettings} from '../settings/display-settings.js'
 import {digest32} from './track.js'
+import {functionGraph} from './functiongraph.js'
 
 const chartDefs=[
  {id:'chart-kw-hot',name:'酷我热歌榜',comment:'酷我人气热歌实时排行（Cloudflare 定时刷新）',source:'kw',bangId:'16',time:'T23:00:00.000Z'},
@@ -71,6 +72,7 @@ export function refreshPool(db,automatic=false){
 
 export async function refreshChartsInD1(env){
  const db=env.DB
+ const helper=functionGraph()
  const {enabledCharts}=await preferences(env)
  const nowIso=new Date().toISOString()
  let okCount=0
@@ -78,7 +80,12 @@ export async function refreshChartsInD1(env){
   try{
    const tracks=[]
    let coverUrl=null,data={}
-   if(def.source==='wy'){
+   const remote=helper&&await helper.chart(def.id)
+   if(remote){
+    tracks.push(...remote.tracks)
+    coverUrl=remote.coverUrl
+    data.pub=remote.updated.slice(0,10)
+   }else if(def.source==='wy'){
     const pl=await readNeteasePlaylist(def.topId,async url=>{
      const res=await fetch(url,{headers:defaultHeaders,signal:AbortSignal.timeout(5000)})
      return res.ok?res.json():null

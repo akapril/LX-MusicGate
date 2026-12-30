@@ -1,5 +1,6 @@
 import {createProviderSearch} from '../providers/provider-search.mjs'
 import {digest32} from './track.js'
+import {functionGraph} from './functiongraph.js'
 
 // Keep Cloud's existing IDs and cover hints, including those of fallback recordings.
 function cloudTrack(track,raw){
@@ -22,19 +23,23 @@ function cloudTrack(track,raw){
 
 // Workers accept manual redirects, but not the browser credentials option.
 // The shared reader still requires an unredirected 200 response.
-function createSearch(){
- return createProviderSearch({decorate:cloudTrack,fetchImpl:(url,{headers,signal})=>
+function createSearch(helper){
+ return createProviderSearch({helper,decorate:cloudTrack,fetchImpl:(url,{headers,signal})=>
   fetch(url,{headers:{'User-Agent':'Mozilla/5.0',...headers},redirect:'manual',signal})})
 }
-let search=createSearch()
+let direct=createSearch(),clients=new WeakMap()
 
 export function searchProvider(source,query){
- return search(query,[source])
+ return searchAll(query,[source])
 }
 export function searchAll(query,sources){
- return search(query,sources)
+ const helper=functionGraph()
+ if(!helper)return direct(query,sources)
+ if(!clients.has(helper))clients.set(helper,createSearch(helper))
+ return clients.get(helper)(query,sources)
 }
 export function clearSearchCache(){
  // Outstanding queries can only populate their own previous cache.
- search=createSearch()
+ direct=createSearch()
+ clients=new WeakMap()
 }

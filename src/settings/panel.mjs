@@ -58,7 +58,7 @@ function atomic(file,value){
   renameSync(temp,file)
  }finally{rmSync(temp,{force:true})}
 }
-export function createPanel({dataDir,pass,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true}){
+export function createPanel({dataDir,pass,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true,helper}){
  const {users,recordActivity,manage,permissions,guardImport}=localAccounts({dataDir,pass,testing,atomic})
  const audit=localAudit(dataDir,testing,atomic)
  const recommendationsFile=new URL('recommendations.json',dataDir)
@@ -132,8 +132,8 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   else if(rawStream&&typeof rawStream==='object')savedStream={enabled:rawStream.enabled===true,mode:rawStream.mode==='redirect'?'redirect':'proxy'}
  }catch{}
  const lxStream=createLXStream({getConfig:()=>current,getProfile:()=>profile,enabled:savedStream?.enabled===true,mode:savedStream?.mode||'proxy',
-  persist:value=>{if(!testing)atomic(lxStreamFile,value)},fallbackSearch,transcodeOgg})
- const lxExtras=createLXExtras()
+  persist:value=>{if(!testing)atomic(lxStreamFile,value)},fallbackSearch,transcodeOgg,helper})
+ const lxExtras=createLXExtras({helper})
  const poolFile=new URL('discovery-pool.json',dataDir)
  let pool={tracks:[],updatedAt:null},poolFlight
  try{
@@ -154,7 +154,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   }catch{return {ok:false,...poolStatus(),message:'刷新失败，已保留原底库'}}
  }
  const refreshPool=()=>poolFlight??=updatePool().finally(()=>{poolFlight=null})
- const lxCharts=createLXCharts({open,primeCover:(row,url)=>lxExtras.primeCover(row,url)})
+ const lxCharts=createLXCharts({open,helper,primeCover:(row,url)=>lxExtras.primeCover(row,url)})
  const loadCharts=async({force=false}={})=>{
   if(!lxStream.enabled)return []
   const list=await lxCharts.listCharts({force,wyWaitMs:force?0:4000,enabledCharts:display.enabledCharts})
@@ -409,7 +409,6 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    return send({ok:true,display})
   }
   if(data.action==='probeTrack')return send(await lxStream.probe(data.query))
-  if(data.action==='diagnostics')return send({ok:true,...lxStream.diagnostics()})
   if(taskActions.includes(data.action)){
    const {body,status}=await jobs.request(data)
    return send(body,status)
@@ -426,7 +425,9 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   }
   if(data.action==='resetCircuit')lxStream.resetHostCircuit()
   if(data.action==='clearCache'){lxStream.clearCache();lxExtras.clear()}
-  if(['resetCircuit','clearCache'].includes(data.action))return send({ok:true,...lxStream.diagnostics()})
+  if(['diagnostics','resetCircuit','clearCache'].includes(data.action)){
+   return send({ok:true,...lxStream.diagnostics(),functionGraph:helper?.stats()})
+  }
   if(data.action==='refreshPool')return send(await jobs.execute('pool'))
   if(scriptActions.includes(data.action)){
    try{

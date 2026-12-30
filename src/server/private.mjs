@@ -8,6 +8,7 @@ import {once} from 'node:events'
 import worker,{publicTrack,streamPublic} from './worker.js'
 import {createPanel} from '../settings/panel.mjs'
 import {createProviderSearch} from '../providers/provider-search.mjs'
+import {createFunctionGraph} from '../shared/functiongraph.js'
 import {library} from '../library/local-library.mjs'
 import {collection} from '../library/collection.mjs'
 import {fileURLToPath} from 'node:url'
@@ -35,9 +36,10 @@ const collectionsFor=user=>{
  userCollections.set(user,db)
  return db
 }
-const rawProviderSearch=process.env.LX_CATALOG_SEARCH==='0'?null:createProviderSearch()
+const helper=createFunctionGraph(process.env)
+const rawProviderSearch=process.env.LX_CATALOG_SEARCH==='0'?null:createProviderSearch({helper})
 const transcodeOgg=process.env.LX_OGG_TRANSCODE!=='0'
-const panel=createPanel({dataDir,pass:MUSIC_PASS,collectionsFor,testing,localLibrary,publicTrack,streamPublic,collections,fallbackSearch:rawProviderSearch,transcodeOgg})
+const panel=createPanel({dataDir,pass:MUSIC_PASS,collectionsFor,testing,localLibrary,publicTrack,streamPublic,collections,fallbackSearch:rawProviderSearch,transcodeOgg,helper})
 const users=panel.users
 if(!testing){
  const tick=async()=>{

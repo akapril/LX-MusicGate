@@ -1,4 +1,5 @@
 import {audited} from '../shared/admin-audit.js'
+import {functionGraph} from './functiongraph.js'
 import {cloudAudit} from './admin-audit.js'
 import {readRecommendations,validRecommendations} from '../shared/recommendations.js'
 import {subscriptionActions,subscriptionRequest,subscribed} from '../providers/subscriptions.js'
@@ -130,7 +131,8 @@ async function dispatch(env,data,identity){
   }
   const cache={...playbackCacheStats(),memTracks:trackCacheSize(),chartsCache:hasFreshCharts()}
   const health=sourceHealth.snapshot(enabledScripts(await getActiveScript(db)))
-  return Response.json({ok:true,circuit:getHostCircuit(),logs:history.read(),cache,playback:playback.snapshot(),health},{headers:privateHeaders})
+  return Response.json({ok:true,circuit:getHostCircuit(),logs:history.read(),cache,playback:playback.snapshot(),health,
+   functionGraph:functionGraph()?.stats()},{headers:privateHeaders})
  }
  if(taskActions.includes(data.action)){
   const {body,status}=await cloudMaintenance(env).request(data)

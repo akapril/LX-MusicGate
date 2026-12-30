@@ -1,6 +1,7 @@
 // Pure Cloudflare Workers Subsonic server backed by D1 + QuickJS WASM.
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
 import {dailyId} from '../shared/recommendations.js'
+import {withFunctionGraph} from './functiongraph.js'
 import {cloudDaily} from './daily.js'
 import {savePlay} from './admin-dashboard.js'
 import {Buffer} from 'node:buffer'
@@ -87,7 +88,7 @@ function prewarmNextTracks(db,username,trackId,ctx){
 }
 
 export default {
- async scheduled(event,env,ctx){
+ scheduled:withFunctionGraph(async(event,env,ctx)=>{
   if(!env?.DB)return
   // Separate subscription searches from the half-hourly chart refresh.
   // Older installations have a single 30-minute trigger and still run both.
@@ -113,8 +114,8 @@ export default {
    tasks.push(sync().catch(()=>console.warn('Playlist sync deferred')))
   }
   ctx.waitUntil(Promise.all(tasks).then(([count])=>count))
- },
- async fetch(req,env,ctx){
+ }),
+ fetch:withFunctionGraph(async(req,env,ctx)=>{
   const u=new URL(req.url.replace(/^([^:]+:\/\/[^/]+)\/{2,}/,'$1/'))
   const p=u.searchParams
   if(req.method==='POST'&&req.headers.get('content-type')?.includes('application/x-www-form-urlencoded')){
@@ -459,7 +460,7 @@ export default {
    if(req.signal.aborted)return cancelled()
    const select=result=>{
     sample.cacheHit=result.src==='lx-mem'||result.src==='lx-cache'
-    sample.fallback=result.src?.startsWith('lx-wasm-')
+    sample.fallback=result.src?.startsWith('lx-wasm-')||(result.src==='functiongraph'&&tr.source!=='kw')
     const range=req.headers.get('range')
     if(action==='stream'&&req.method!=='HEAD'&&(!range||/^bytes=0-/i.test(range)))prewarmNextTracks(db,currentUser,tr.id,ctx)
    }
@@ -587,5 +588,5 @@ export default {
    if(res){markStars(res,stars);return reply(res)}
   }
   return reply(missing)
- }
+ })
 }

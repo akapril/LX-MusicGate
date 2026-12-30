@@ -9,7 +9,7 @@ import {fetchCoverUrl,clearCoverCache} from '../src/cloud/extras.js'
 const {default:worker}=await loadWorker('src/cloud/cloud-music-worker.js')
 const {resolveWithFallback,clearPlaybackCache,playbackCacheStats,sourceHealth}=await loadWorker('src/cloud/playback.js')
 const script='lx.on("request",async()=>"https://example.org/current.mp3")'
-function database(t){
+function database(t,bindings={}){
  const sql=new DatabaseSync(':memory:')
  t.after(()=>sql.close())
  sql.exec(readFileSync('cloud-schema.sql','utf8'))
@@ -23,7 +23,7 @@ function database(t){
   },
   batch:statements=>Promise.all(statements.map(s=>s.run()))
  }
- const env={DB,MUSIC_PASS:'demo',USERS_JSON:JSON.stringify({guest:'demo'})}
+ const env={DB,MUSIC_PASS:'demo',USERS_JSON:JSON.stringify({guest:'demo'}),...bindings}
  const request=(u,action,params={})=>worker.fetch(new Request('https://example.org/rest/'+action+'?'+new URLSearchParams({u,p:'demo',f:'json',...params})),env)
  const api=async(...args)=>(await (await request(...args)).json())['subsonic-response']
  const save=(user,id,rid,title)=>sql.prepare("INSERT INTO user_tracks(username,id,source,sourceId,title,artist,refs,coverUrl,added) VALUES(?,?,'kw',?,?,'测试组',?,?,'')").run(user,id,rid,title,JSON.stringify({rid}),'https://example.org/'+rid)
@@ -36,7 +36,7 @@ function database(t){
  const diagnostics=async(action='diagnostics')=>(await worker.fetch(new Request('https://example.org/api/sources',{
   method:'POST',body:JSON.stringify({action,u:'lx',p:'demo'})
  }),env)).json()
- return {sql,DB,request,api,save,diagnostics}
+ return {sql,DB,env,request,api,save,diagnostics}
 }
 
 test('simultaneous streams share cold D1 reads and warm playback needs none',async t=>{
@@ -387,4 +387,148 @@ test('the track cache remains bounded when loading saved tracks from multiple ac
  }
  assert.ok(trackCacheSize()<=1000)
  assert.equal((await findTrack(DB,'guest','lx-0')).sourceId,'0')
+})
+
+const fg=name=>({LX_FG_URL:'https://'+name+'.example.com/v1',LX_FG_KEY:'ab'.repeat(32)})
+const success=data=>Response.json({v:1,data})
+
+test('Cloud keeps simultaneous FunctionGraph searches, lyrics and streams scoped to their endpoint',async t=>{
+ const a=database(t,fg('one')),b=database(t,fg('two')),direct=database(t)
+ const id='lx-fg-cold'
+ for(const account of [a,b,direct]){
+  account.save('lx',id,'3102','私有标题')
+  account.sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('active',?,'fg-cold')").run(script)
+ }
+ const calls=[]
+ t.mock.method(globalThis,'fetch',async(raw,options)=>{
+  const url=new URL(raw)
+  const name=url.hostname.split('.')[0]
+  if(name==='www')return Response.json({data:{lrclist:[{time:0,lineLyric:'直连'}]}})
+  if(!['one','two'].includes(name))return Response.json({})
+  const body=JSON.parse(options.body)
+  calls.push(body)
+  await new Promise(resolve=>setImmediate(resolve))
+  if(body.op==='search')return success(JSON.stringify({abslist:[
+   {MUSICRID:'MUSIC_3101',SONGNAME:'测试 '+name,ARTIST:'甲',DURATION:120}
+  ]}))
+  if(body.op==='lyrics')return success('[00:00.00]'+name)
+  return success({url:'https://cdn.kuwo.cn/'+name+'.mp3',quality:'320k'})
+ })
+ const query=async account=>(await account.api('lx','search3',{query:'酷我 测试'})).searchResult3.song[0]?.title
+ const lyrics=async account=>(await account.api('lx','getLyrics',{id})).lyrics.value
+ const play=account=>account.request('lx','stream',{id})
+ assert.deepEqual(await Promise.all([query(a),query(b),query(a)]),['测试 one','测试 two','测试 one'])
+ assert.deepEqual(await Promise.all([lyrics(a),lyrics(b),lyrics(direct)]),['[00:00.00]one','[00:00.00]two','[00:00.00]直连'])
+ const [first,second,other]=await Promise.all([play(a),play(b),play(direct)])
+ assert.equal(first.headers.get('X-LX-Source'),'functiongraph-302')
+ assert.equal(first.headers.get('Location'),'https://cdn.kuwo.cn/one.mp3')
+ assert.equal(second.headers.get('Location'),'https://cdn.kuwo.cn/two.mp3')
+ assert.equal(other.headers.get('Location'),'https://example.org/current.mp3')
+ assert.equal((await play(a)).headers.get('X-LX-Source'),'lx-mem-302')
+ assert.equal(a.sql.prepare('SELECT url FROM track_cache').get().url,'https://cdn.kuwo.cn/one.mp3')
+ assert.equal(calls.length,6)
+ assert.doesNotMatch(JSON.stringify(calls),/私有标题|测试组|demo|lx\.on/)
+ const report=await a.diagnostics()
+ assert.equal(report.functionGraph.requests,3)
+ assert.equal(report.functionGraph.hits,3)
+ assert.doesNotMatch(JSON.stringify(report.functionGraph),/example|abab|kuwo/)
+ assert.equal((await direct.diagnostics()).functionGraph,undefined)
+})
+
+test('Cloud refreshes enabled charts through FunctionGraph on cron and falls back per chart',async t=>{
+ const {sql,env}=database(t,fg('charts'))
+ sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('preferences',?,'fg')").run(JSON.stringify({enabledCharts:['chart-kw-hot','chart-kw-soar']}))
+ sql.prepare("INSERT INTO lx_scripts(id,script,profile,updatedAt) VALUES('pool_meta','{}',?,'fg')").run(JSON.stringify({updatedAt:new Date().toISOString()}))
+ const requests=[]
+ t.mock.method(globalThis,'fetch',async(raw,options)=>{
+  const url=new URL(raw)
+  if(url.hostname==='kbangserver.kuwo.cn'){
+   return Response.json({musiclist:[{id:'3104',name:'直连榜单',artist:'直连'}]})
+  }
+  const {id}=JSON.parse(options.body)
+  requests.push(id)
+  if(id!=='chart-kw-hot')return new Response(null,{status:503})
+  return success({id,source:'kw',updated:'2026-09-05T23:00:00.000Z',coverUrl:null,
+   tracks:[{source:'kw',sourceId:'3103',title:'节点榜单',artist:'甲',album:'',duration:120,refs:{rid:'3103'},coverUrl:null}]})
+ })
+ const work=[]
+ await worker.scheduled({cron:'*/2 * * * *',scheduledTime:0},env,{waitUntil:job=>work.push(job)})
+ await Promise.all(work)
+ assert.deepEqual(requests.sort(),['chart-kw-hot','chart-kw-soar'])
+ const rows=sql.prepare('SELECT tracks FROM charts ORDER BY id').all().map(r=>JSON.parse(r.tracks)[0])
+ assert.deepEqual(rows.map(r=>r.title),['节点榜单','直连榜单'])
+ assert.match(rows[0].id,/^lx-[a-f0-9]{32}$/)
+})
+
+test('Cloud rejects unusable FunctionGraph links before caching and never blames the LX script',async t=>{
+ const {sql,save,request,diagnostics}=database(t,fg('resolve'))
+ sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt) VALUES('active',?,'fg-resolve')").run(script)
+ const urls=['https://cdn.kuwo.cn/old.ogg','https://cdn.kuwo.cn/0123456789abcdef0123456789abcdef/65432100/old.mp3']
+ let count=0
+ t.mock.method(globalThis,'fetch',async()=>success({url:urls[count++],quality:'320k'}))
+ for(const rid of ['3111','3112']){
+  const id='lx-fg-'+rid
+  save('lx',id,rid,'测试')
+  assert.equal((await request('lx','stream',{id})).headers.get('Location'),'https://example.org/current.mp3')
+ }
+ assert.equal(count,2)
+ assert.equal((await diagnostics('listScripts')).scripts[0].stats.successes,2)
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM track_cache WHERE url LIKE '%kuwo%'").get().n,0)
+})
+
+test('Cloud replaces a stale FunctionGraph proxy URL with a script result once',async t=>{
+ const {sql,save,request}=database(t,fg('resolve'))
+ sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt,streamMode) VALUES('active',?,'fg-retry','proxy')").run(script)
+ const id='lx-fg-retry',stale='https://cdn.kuwo.cn/stale.mp3'
+ save('lx',id,'3113','代理')
+ const audio=[]
+ t.mock.method(globalThis,'fetch',async raw=>{
+  if(new URL(raw).hostname==='resolve.example.com')return success({url:stale,quality:'320k'})
+  audio.push(String(raw))
+  if(raw===stale)return new Response(null,{status:403})
+  return new Response('ID3fresh',{status:206,headers:{'Content-Type':'audio/mpeg'}})
+ })
+ const response=await request('lx','stream',{id})
+ assert.equal(await response.text(),'ID3fresh')
+ assert.deepEqual(audio,[stale,'https://example.org/current.mp3'])
+ assert.equal(sql.prepare('SELECT url FROM track_cache').get().url,'https://example.org/current.mp3')
+})
+
+test('Cloud never resolves disabled platforms through FunctionGraph or passes bindings into an unconfigured Worker',async t=>{
+ const {sql,save,request,api}=database(t,fg('restricted'))
+ const direct=database(t)
+ sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt,profile) VALUES('active',?,'fg-disabled',?)").run(script,JSON.stringify({sources:{tx:['320k']}}))
+ const id='lx-fg-disabled'
+ save('lx',id,'3120','受限')
+ const calls=[]
+ let nested
+ t.mock.method(globalThis,'fetch',async(raw,options)=>{
+  if(new URL(raw).hostname==='www.kuwo.cn')return Response.json({data:{lrclist:[{time:0,lineLyric:'直连'}]}})
+  calls.push(JSON.parse(options.body).op)
+  nested=await direct.diagnostics()
+  return new Response(null,{status:503})
+ })
+ assert.equal((await request('lx','stream',{id})).status,404)
+ assert.equal((await api('lx','getLyrics',{id})).lyrics.value,'[00:00.00]直连')
+ assert.deepEqual(calls,['lyrics'])
+ assert.equal(nested.functionGraph,undefined)
+})
+
+test('Cloud identifies FunctionGraph as the source of an exact Kuwo fallback and counts one switch',async t=>{
+ const {sql,request,diagnostics}=database(t,fg('switch'))
+ const candidate={source:'kw',sourceId:'3121',title:'候选',artist:'甲',refs:{rid:'3121'}}
+ sql.prepare("INSERT INTO lx_scripts(id,script,updatedAt,profile) VALUES('active',?,'fg-switch',?)").run(script,JSON.stringify({sources:{kw:['320k']}}))
+ sql.prepare("INSERT INTO user_tracks(username,id,source,sourceId,title,artist,refs,added) VALUES('lx','lx-fg-switch','tx','abc','候选','甲',?,'')").run(JSON.stringify({_alts:[candidate]}))
+ const calls=[]
+ t.mock.method(globalThis,'fetch',async(raw,{body})=>{
+  calls.push(JSON.parse(body).id)
+  return success({url:'https://cdn.kuwo.cn/alternate.mp3',quality:'320k'})
+ })
+ const before=(await diagnostics()).playback
+ const response=await request('lx','stream',{id:'lx-fg-switch'})
+ assert.equal(response.headers.get('X-LX-Source'),'functiongraph-302')
+ assert.equal(response.headers.get('Location'),'https://cdn.kuwo.cn/alternate.mp3')
+ assert.equal((await diagnostics()).playback.fallbacks,before.fallbacks+1)
+ assert.deepEqual(calls,['3121'])
+ assert.equal((await diagnostics('listScripts')).scripts[0].stats,null)
 })

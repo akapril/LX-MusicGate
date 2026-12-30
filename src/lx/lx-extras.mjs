@@ -46,7 +46,7 @@ async function fetchJson(url,{headers={},open=openPublic}={}){
  }finally{res.destroy()}
 }
 
-export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(url,opts,4,open)}={}){
+export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(url,opts,4,open),helper}={}){
  const meta=metadataCache(),lyrics=metadataCache(),images=metadataCache({bytes:24*1024*1024})
 
  async function findCover(row){
@@ -120,6 +120,10 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
  }
 
  async function fetchLrc(row){
+  if(helper){
+   const text=await helper.lyrics(row)
+   if(text)return text
+  }
   let lrc=null
   try{
    if(row.source==='wy'){

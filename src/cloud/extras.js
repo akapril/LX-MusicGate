@@ -5,6 +5,7 @@ import {metadataCache,metadataKey,imageResponse} from '../shared/metadata-cache.
 import {kuwoLrc,decodeLyricText} from '../shared/lyrics.js'
 export {structuredLyrics as parseStructured} from '../shared/lyrics.js'
 import {searchProvider} from './search.js'
+import {functionGraph} from './functiongraph.js'
 
 const covers=metadataCache({entries:500,ttl:6*60*60*1000})
 const images=metadataCache(),lyrics=metadataCache({bytes:4*1024*1024})
@@ -56,9 +57,13 @@ export async function fetchCoverImage(url,user,isSafe){
  }))
 }
 
+function scopedKey(row,user){
+ return (functionGraph()?.scope||'')+metadataKey(row,user)
+}
+
 export async function fetchCoverUrl(row,user){
  if(row.coverUrl)return row.coverUrl
- return covers.load(metadataKey(row,user),()=>lookupCover(row))
+ return covers.load(scopedKey(row,user),()=>lookupCover(row))
 }
 async function lookupCover(row){
  let found=null
@@ -84,7 +89,10 @@ async function lookupCover(row){
 }
 
 export async function fetchLyrics(row,user){
- return lyrics.load(metadataKey(row,user),async()=>{
+ return lyrics.load(scopedKey(row,user),async()=>{
+  const helper=functionGraph()
+  const remote=helper&&await helper.lyrics(row)
+  if(remote)return remote
   const text=await lookupLyrics(row)
   return text?decodeLyricText(text):null
  })
