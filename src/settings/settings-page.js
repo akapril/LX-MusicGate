@@ -1,3 +1,4 @@
+import {systemPanel} from './system-ui.js'
 import {auditPanel} from './audit-ui.js'
 import {subscribeButton,subscriptionPanel} from './subscription-ui.js'
 import {platforms as platformNames} from '../shared/lx-platforms.js'
@@ -83,6 +84,7 @@ ${settingsHeader}
   <section role="tabpanel" id="tasks" aria-labelledby="tab-tasks" hidden>
     ${taskCard}
   </section>
+  ${systemPanel}
   ${auditPanel}
  <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
     ${diagnosticsHtml}

@@ -196,6 +196,17 @@ nav{position:sticky;top:20px;grid-area:1/1/3;z-index:4}
 .card,.console{border-radius:16px}
 .card .card{box-shadow:none}
 #lxSetup .note{margin-top:8px}
+#system .systemNumbers{display:grid;gap:14px;margin:6px 0 10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#system .systemNumbers label{min-width:0}
+#system input[type=number]{display:block;width:100%;margin-top:8px;min-height:44px;background:var(--entry);color:var(--ink);border:1px solid var(--rule);border-radius:10px;padding:10px 12px;font:inherit}
+#system .line select{width:auto;max-width:50%}
+#system label.line{margin:12px 0}
+#system .choice small{display:block;margin-top:4px}
+#system .tools{margin-top:16px;flex-wrap:wrap}
+#system .tools button{white-space:normal}
+#system [role=status]{color:var(--brand)}
+#system [role=status][data-kind=error]{color:var(--danger)}
+#system [role=status]:empty{display:none}
 #auditRows article{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--rule);padding:15px 0}
 #auditRows{margin-top:16px}
 #auditRows small{display:block;margin-top:4px;font-variant-numeric:tabular-nums}

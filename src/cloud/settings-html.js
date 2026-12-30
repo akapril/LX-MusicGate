@@ -1,3 +1,4 @@
+import {systemPanel,systemJs} from '../settings/system-ui.js'
 import {auditPanel,auditJs} from '../settings/audit-ui.js'
 import {subscriptionJs,subscribeButton,subscriptionPanel} from '../settings/subscription-ui.js'
 import {playlistBatchesJs} from '../settings/source-actions.js'
@@ -72,7 +73,8 @@ ${settingsHeader}
  <section role="tabpanel" id="tasks" aria-labelledby="tab-tasks" hidden>
   ${taskCard}
  </section>
- ${auditPanel}
+ ${systemPanel}
+  ${auditPanel}
  <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
   ${diagnosticsHtml}
   <div class="card" id="probeCard">
@@ -93,6 +95,8 @@ ${managementJs}
 const management=bindManagement(call,true)
 ${dashboardJs}
 const resetDashboard=bindDashboard(call)
+${systemJs}
+const resetSystem=bindSystem(call)
 ${auditJs}
 const resetAudit=bindAudit(call)
 ${taskJs}
@@ -105,7 +109,7 @@ ${poolJs}
 const renderPool=bindPool(call)
 ${diagnosticsJs}
 bindDiagnostics(call)
-$('logout').onclick=()=>{resetDashboard();resetAudit();resetTasks(false);backupSession();subscriptions.reset();location.reload()}
+$('logout').onclick=()=>{resetDashboard();resetSystem();resetAudit();resetTasks(false);backupSession();subscriptions.reset();location.reload()}
 $('loginCard').onsubmit=async event=>{
  event.preventDefault()
  $('loginBtn').disabled=true
@@ -117,6 +121,7 @@ $('loginCard').onsubmit=async event=>{
   backupSession(d.permissions?.backup===false?'':auth.u,isAdmin)
   subscriptions.reset(true,d.permissions)
   resetDashboard(isAdmin,d.dashboard)
+  resetSystem(isAdmin)
   resetAudit(isAdmin)
   resetTasks(isAdmin)
   configureTabs(isAdmin)
