@@ -71,7 +71,8 @@ function current(name){
 
 async function verify(scope,legacy){
  const credentials={...config,password:process.env.MUSIC_PASS||read('secret.json').MUSIC_PASS,
-  cloudPassword:process.env.CLOUD_MUSIC_PASS||undefined}
+  cloudPassword:process.env.CLOUD_MUSIC_PASS||undefined,
+  nodeFunction:existsSync(store+'/setup/node.fg.json'),cloudFunction:existsSync(store+'/setup/cloud.fg.json')}
  await verifyHealth(credentials,{...scope,legacy},fetch,undefined,(reason,ms)=>say(reason+'，'+ms/1000+' 秒后重试'))
  say('页面、登录及接口验证通过')
 }
@@ -191,7 +192,9 @@ async function publish(scope,dir){
    ensure(current(name).id===record.before.id,name+' 线上版本已改变')
    state.started.push(name)
    save(pending,state)
-   wrangler(name,dir,'deploy','--strict','--message',state.message)
+   const file=resolve(store,'setup/cloud.fg.json')
+   const secrets=name==='cloud'&&existsSync(file)?['--secrets-file',file]:[]
+   wrangler(name,dir,'deploy','--strict','--message',state.message,...secrets)
    const live=current(name)
    ensure(live.message===state.message&&live.id!==record.before.id,name+' 发布标记不匹配')
    record.after=live
@@ -220,7 +223,7 @@ async function publish(scope,dir){
 }
 
 async function main(){
- ensure(['release','check','node','cloud','rollback'].includes(mode)&&!extra.length,'无效的发布参数')
+ ensure(['release','deploy','check','node','cloud','rollback'].includes(mode)&&!extra.length,'无效的发布参数')
  ensure(!process.env.npm_config_check&&!process.env.npm_config_dry_run,'只做预检请运行 npm run release:check')
  mkdirSync(store,{recursive:true})
  const lock=store+'/lock'

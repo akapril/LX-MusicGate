@@ -47,6 +47,14 @@ function fixture(t){
  return {calls,env,send}
 }
 
+test('a failed function probe blocks verification only on configured services after deployment',async t=>{
+ const {calls,send}=fixture(t)
+ await checkHealth({...config,nodeFunction:true},{node:true,legacy:true},send)
+ assert.ok(!calls.some(x=>x.action==='probeFunctionGraph'))
+ await assert.rejects(checkHealth({...config,nodeFunction:true},{node:true},send),/probeFunctionGraph/)
+ await assert.rejects(checkHealth({...config,cloudFunction:true},{cloud:true},send),/probeFunctionGraph/)
+})
+
 test('release checks authenticate both services and the paired grant, using only read actions and no credentials in URLs',async t=>{
  const {calls,send}=fixture(t)
  await checkHealth(config,{node:true,cloud:true},send)

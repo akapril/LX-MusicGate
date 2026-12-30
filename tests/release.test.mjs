@@ -54,6 +54,12 @@ const file=arg('-c')||arg('--config')
 const {name}=JSON.parse(fs.readFileSync(file)),state=process.env.FIXTURE+'/data/'+name
 const status=JSON.parse(fs.readFileSync(state))
 if(args.includes('--dry-run'))process.exit(0)
+if(args.includes('--secrets-file')){
+ if(name!=='cloud')process.exit(14)
+ const secrets=JSON.parse(fs.readFileSync(arg('--secrets-file')))
+ if(Object.keys(secrets).length!==4||!secrets.LX_FG_KEY)process.exit(15)
+ fs.writeFileSync(process.env.FIXTURE+'/data/attached','yes')
+}
 if(args[0]==='deployments')console.log(JSON.stringify(status))
 else {
  const rollback=args[0]==='rollback'
@@ -81,6 +87,20 @@ else {
  const version=name=>JSON.parse(read('data/'+name)).versions[0].version_id
  return {file,read,write,run,git,remote,before,version}
 }
+
+test('deploy updates both services without pushing and attaches secrets to the music Worker only',t=>{
+ const {file,read,write,run,remote,before,version}=fixture(t)
+ mkdirSync(file('.release/setup'),{recursive:true})
+ const env={LX_FG_URN:'urn:fss:cn-east-3:'+'0'.repeat(32)+':function:default:demo:latest',
+  LX_FG_KEY:'5'.repeat(64),LX_FG_AK:'Z'.repeat(20),LX_FG_SK:'y'.repeat(40)}
+ write('.release/setup/cloud.fg.json',JSON.stringify(env))
+ run('deploy')
+ assert.equal(remote(),before)
+ assert.equal(version('cloud'),'cloud-v2')
+ assert.equal(read('data/attached'),'yes')
+ assert.equal(read('dist/private.mjs'),'new-server')
+ assert.ok(!read('.release/latest.log').includes(env.LX_FG_SK))
+})
 
 test('publish pushes exactly the tested revision, restores both services without reverting Git or live data',t=>{
  const {file,read,write,run,git,remote,version}=fixture(t)

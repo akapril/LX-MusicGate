@@ -26,6 +26,24 @@
 
 ## 部署方式
 
+### 一键部署
+
+在仓库根目录运行一条命令。建议使用 Node.js 24 LTS，脚本会在缺少依赖时自动安装。首次使用会生成主账号 `lx` 的随机密码。完成后终端显示服务器和管理后台地址，密码在本机 `.release/setup/login.txt`。已有密码会继续使用。
+
+| 目标 | 命令 | 前提 |
+| --- | --- | --- |
+| 本机 Node | `npm run setup:node` | 已安装 FFmpeg，默认仅本机访问 |
+| Docker / NAS | `npm run setup:docker` | 有 Docker Compose，端口 18726 可用 |
+| Cloudflare Workers + D1 | `npm run setup:cloud` | 已登录 Wrangler，已开通 workers.dev 子域 |
+| 华为云辅助函数 | `npm run setup:huawei` | 已配置 KooCLI，已安装 zip 和 unzip |
+| Node + Cloudflare + 华为云 | `npm run setup:all` | 同时满足上述三个服务的条件 |
+
+单端加上 `-- --with-huawei` 可自动接入辅助函数，例如 `npm run setup:cloud -- --with-huawei`。会在华为云创建专用身份和密钥，权限仅限同步调用目标函数。云资源按各平台实际用量计费。[查看首次登录、更新和停止方法](docs/release.md#一键安装)
+
+客户端选择 Subsonic 或 OpenSubsonic，填入服务器根地址、用户名和密码。管理后台在同一地址的 `/settings`。华为云辅助函数自身没有音乐账号或播放器入口。
+
+下面保留各平台的手动配置方式。
+
 ### Docker
 
 ```bash

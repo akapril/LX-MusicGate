@@ -24,7 +24,7 @@ function serviceOrigin(value){
  return url.origin
 }
 
-export async function checkHealth({nodeUrl,cloudUrl,settingsUrl,password,cloudPassword=password},{node,cloud,legacy=false},fetchImpl=fetch){
+export async function checkHealth({nodeUrl,cloudUrl,settingsUrl,password,cloudPassword=password,nodeFunction,cloudFunction},{node,cloud,legacy=false},fetchImpl=fetch){
  const local=serviceOrigin(nodeUrl)
  const remote=cloud&&serviceOrigin(cloudUrl)
  const paired=cloud&&serviceOrigin(settingsUrl)
@@ -65,6 +65,7 @@ export async function checkHealth({nodeUrl,cloudUrl,settingsUrl,password,cloudPa
    async res=>(await res.json())?.['subsonic-response']?.status==='ok')
   await api(label,origin,p,'read',data=>data.admin===true)
   if(legacy)return
+  if(label==='Node'?nodeFunction:cloudFunction)await api(label,origin,p,'probeFunctionGraph',data=>data.available===true)
   await api(label,origin,p,'dashboard',data=>data.dashboard?.hourly?.length===24&&data.dashboard?.trend?.days?.length===90)
   for(const [action,key] of Object.entries({listUsers:'users',listTasks:'tasks',listScripts:'scripts',listSubscriptions:'subscriptions',listAudit:'entries'})){
    await api(label,origin,p,action,data=>Array.isArray(data[key]))

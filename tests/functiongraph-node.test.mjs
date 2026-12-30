@@ -139,3 +139,18 @@ test('Raw lyrics keep offset tags for the FunctionGraph handler before timed ren
  assert.equal(await extras.getLyricText(song),'[offset:200]\n[00:01.00]A&B')
  assert.equal((await extras.getLyrics('getLyrics',song)).lyrics.value,'[00:00.80]A&B')
 })
+
+test('managed Node loads only its own private credentials and never mixes them with environment settings',async t=>{
+ const {nodeFunctionGraph}=await import('../src/server/functiongraph.mjs')
+ const {writeFileSync,chmodSync}=await import('node:fs')
+ const dir=mkdtempSync(join(tmpdir(),'lx-managed-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ const file=join(dir,'node.fg.json')
+ assert.equal(nodeFunctionGraph({},file),null)
+ writeFileSync(file,JSON.stringify({LX_FG_KEY:'5'.repeat(64),LX_FG_AK:'Z'.repeat(20),LX_FG_SK:'y'.repeat(40),
+  LX_FG_URN:'urn:fss:cn-east-3:'+'0'.repeat(32)+':function:default:demo:latest'}),{mode:0o600})
+ assert.equal(nodeFunctionGraph({},file).stats().requests,0)
+ assert.equal(nodeFunctionGraph({LX_FG_URL:'https://fg.example.org'},file),null)
+ chmodSync(file,0o644)
+ assert.equal(nodeFunctionGraph({},file),null)
+})
