@@ -196,11 +196,14 @@ export default {async fetch(req,env){
   if(tracks?.length)charts=[...charts,{id:'discovery',updated:pool.updatedAt,tracks}]
  }
  // Daily generation consumes only the discovery snapshot and already cached charts.
- const dailyRows=()=>env.panel?.lxStreamEnabled?[
-  ...(env.panel.discoveryPool?.()?.tracks||[]),
-  ...(charts.length?charts:env.panel.lxCachedCharts?.()||[]).flatMap(chart=>chart.tracks||[])
- ]:[]
- const result=userCollections?userCollections.handle(routed,p,songs,req.method,scope,env.panel?.binding(),charts,env.panel?.display,dailyRows):catalog(songs,routed,get)
+ const dailyRows=settings=>{
+  if(!env.panel?.lxStreamEnabled)return []
+  const pool=settings.includePool?env.panel.discoveryPool?.()?.tracks||[]:[]
+  if(!settings.includeCharts)return pool
+  const cached=charts.length?charts:env.panel.lxCachedCharts?.()||[]
+  return pool.concat(cached.flatMap(chart=>chart.tracks||[]))
+ }
+ const result=userCollections?userCollections.handle(routed,p,songs,req.method,scope,env.panel?.binding(),charts,env.panel?.display,dailyRows,env.panel?.recommendations):catalog(songs,routed,get)
  if(action==='getPlaylist'&&env.panel?.lxStreamEnabled&&Array.isArray(result?.playlist?.entry)){
   rememberList(currentUser,result.playlist.entry)
  }

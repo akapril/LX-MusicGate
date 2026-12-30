@@ -1,5 +1,6 @@
 import {audited} from '../shared/admin-audit.js'
 import {localAudit} from './admin-audit.mjs'
+import {readRecommendations,validRecommendations} from '../shared/recommendations.js'
 import {localAccounts} from './accounts.mjs'
 import {userActions} from '../shared/accounts.js'
 import {denied,restricted} from '../shared/permissions.js'
@@ -60,6 +61,8 @@ function atomic(file,value){
 export function createPanel({dataDir,pass,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true}){
  const {users,recordActivity,manage,permissions,guardImport}=localAccounts({dataDir,pass,testing,atomic})
  const audit=localAudit(dataDir,testing,atomic)
+ const recommendationsFile=new URL('recommendations.json',dataDir)
+ let recommendations=readRecommendations(!testing&&read(recommendationsFile))
  const displayFile=new URL('display-settings.json',dataDir)
  let display=displaySettings({},process.env.LX_TITLE_SUFFIX==='1')
  if(!testing){
@@ -379,6 +382,15 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    }catch{return fail('导入网易云歌单失败，请确认链接有效且歌单已设为公开。',502)}
   }
   if(!admin)return fail('需要管理员权限',403)
+  if(data.action==='getRecommendationSettings'||data.action==='setRecommendationSettings'){
+   if(pathname!=='/api/sources')return fail('需要管理员权限',403)
+   if(data.action==='setRecommendationSettings'){
+    if(!validRecommendations(data.settings))return fail('每日推荐设置无效')
+    try{if(!testing)atomic(recommendationsFile,data.settings)}catch{return fail('每日推荐设置保存失败',500)}
+    recommendations=data.settings
+   }
+   return send({ok:true,settings:recommendations})
+  }
   if(data.action==='dashboard'){
    const names=Object.keys(users)
    const {counts,hours}=nodeTotals(names,accountCollection)
@@ -616,6 +628,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   return res?.lyrics?.value?{lyrics:{artist:artist||res.lyrics.artist,title:title||res.lyrics.title,value:res.lyrics.value}}:null
  }
  return {users,recordActivity,permissions,syncSubscriptions,refreshScripts:async()=>!!await editScripts(null),get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
+  get recommendations(){return recommendations},
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,
   lxCoverForId,

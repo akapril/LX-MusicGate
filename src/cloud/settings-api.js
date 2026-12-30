@@ -1,5 +1,6 @@
 import {audited} from '../shared/admin-audit.js'
 import {cloudAudit} from './admin-audit.js'
+import {readRecommendations,validRecommendations} from '../shared/recommendations.js'
 import {subscriptionActions,subscriptionRequest,subscribed} from '../providers/subscriptions.js'
 import {cloudSubscriptions} from './subscriptions.js'
 import {taskActions} from '../shared/maintenance.js'
@@ -84,6 +85,20 @@ async function dispatch(env,data,identity){
   }catch{return Response.json({ok:false,message:'导入网易云歌单失败，请确认歌单已公开并重新导入。'},{status:502})}
  }
  if(!admin)return Response.json({ok:false,message:'需要管理员权限'},{status:403})
+ if(data.action==='getRecommendationSettings'||data.action==='setRecommendationSettings'){
+  try{
+   let settings=data.settings
+   if(data.action==='setRecommendationSettings'){
+    if(!validRecommendations(settings))return Response.json({ok:false,message:'每日推荐设置无效'},{status:400,headers:privateHeaders})
+    await db.prepare("INSERT OR REPLACE INTO lx_scripts(id,script,updatedAt) VALUES('recommendations',?,?)")
+     .bind(JSON.stringify(settings),new Date().toISOString()).run()
+   }else{
+    const saved=await db.prepare("SELECT script FROM lx_scripts WHERE id='recommendations'").first()
+    settings=readRecommendations(saved?.script)
+   }
+   return Response.json({ok:true,settings},{headers:privateHeaders})
+  }catch{return Response.json({ok:false,message:'每日推荐设置暂不可用'},{status:503,headers:privateHeaders})}
+ }
  if(data.action==='dashboard'){
   const dashboard=await cloudDashboard(db,await activeUsers(env))
   try{dashboard.taskErrors+=await cloudMaintenance(env).errors()}catch{dashboard.tasksUnavailable=true}

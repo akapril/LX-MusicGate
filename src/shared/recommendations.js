@@ -1,6 +1,32 @@
 import {publicSong} from './catalog.js'
 
 export const dailyId='auto-daily'
+export const defaultRecommendations=Object.freeze({enabled:true,limit:30,personal:10,includePool:true,includeCharts:true})
+
+export function validRecommendations(value){
+ return value!=null&&Object.keys(value).length===5&&
+  typeof value.enabled==='boolean'&&typeof value.includePool==='boolean'&&typeof value.includeCharts==='boolean'&&
+  Number.isInteger(value.limit)&&value.limit>=1&&value.limit<=50&&
+  Number.isInteger(value.personal)&&value.personal>=0&&value.personal<=value.limit
+}
+
+export function readRecommendations(raw){
+ if(raw){
+  try{
+   const settings=JSON.parse(raw)
+   if(validRecommendations(settings))return settings
+  }catch{}
+ }
+ return defaultRecommendations
+}
+
+// Preserve today's existing snapshot on upgrade. Only the private cache key
+// includes policy fields. Subsonic dates and the ranking seed stay ISO dates.
+export function dailyKey(stamp,settings=defaultRecommendations){
+ const fields=Object.keys(defaultRecommendations)
+ return fields.every(k=>settings[k]===defaultRecommendations[k])?stamp:
+  stamp+'|'+fields.map(k=>Number(settings[k])).join('.')
+}
 const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,'')
 export const playable=s=>s.playable!==false&&(!s.id.startsWith('lx-')||!!s.fileId||!!s.onlinePlayable)
 const recording=s=>JSON.stringify([norm(s.artist),norm(s.displayTitle||s.title).replace(/(?:〔[^〕]*〕|\((?:在线公版|mp3)\))$/u,''),s.duration])
@@ -57,7 +83,8 @@ export function dailyStamp(now=Date.now()){
  return new Date(Math.floor((now+offset)/day)*day-offset).toISOString()
 }
 
-export function daily(songs,stars=new Map(),username='lx',day=dailyStamp()){
+export function daily(songs,stars=new Map(),username='lx',day=dailyStamp(),settings=defaultRecommendations){
+ if(!settings.enabled)return []
  const ranked=recommend(songs,stars,id=>{
   // A stable shuffle per account and day. The result is saved on first use.
   let n=2166136261
@@ -68,19 +95,18 @@ export function daily(songs,stars=new Map(),username='lx',day=dailyStamp()){
  })
 
  // On large public catalogs the personal part of the mix would vanish.
- // Reserve up to ten of thirty spots for songs with a signal from this user.
- const chosen=new Set(ranked.filter(song=>taste(song,stars)>0).slice(0,10))
+ const chosen=new Set(ranked.filter(song=>taste(song,stars)>0).slice(0,settings.personal))
  for(const song of ranked){
-  if(chosen.size===30)break
+  if(chosen.size===settings.limit)break
   chosen.add(song)
  }
  return ranked.filter(song=>chosen.has(song))
 }
 
-export function dailyPlaylist(username,day,songs,detail){
+export function dailyPlaylist(username,day,songs,detail,settings=defaultRecommendations){
  const coverArt=songs.find(s=>s.coverArt)?.coverArt
  return {id:dailyId,name:'每日推荐',owner:username,public:false,created:day,changed:day,
-  comment:'根据收藏、评分和播放记录，每天为你推荐最多 30 首歌。',
+  comment:'根据收藏、评分和播放记录，每天为你推荐最多 '+settings.limit+' 首歌。',
   songCount:songs.length,duration:songs.reduce((sum,s)=>sum+(s.duration||0),0),
   ...(coverArt?{coverArt}:{}),...(detail?{entry:songs.map(publicSong)}:{})}
 }

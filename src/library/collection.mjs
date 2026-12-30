@@ -5,7 +5,7 @@ import {validPlatform} from '../shared/lx-platforms.js'
 import {refsForStorage,storedFallbackTracks} from '../shared/track-match.js'
 import {discovery} from './discovery.mjs'
 import {dailySnapshot} from './daily.mjs'
-import {dailyId,dailyStamp} from '../shared/recommendations.js'
+import {dailyId,dailyStamp,defaultRecommendations} from '../shared/recommendations.js'
 import {stations} from './stations.mjs'
 import {platforms,sourceIndex} from './lx-sources.mjs'
 import { DatabaseSync } from 'node:sqlite'
@@ -173,7 +173,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       if(transient.size>3000)transient.delete(transient.keys().next().value)
     }
   }
-  function handle(action,p,local,method,scope,viaScript=false,charts=[],display,dailyRows){
+  function handle(action,p,local,method,scope,viaScript=false,charts=[],display,dailyRows,settings=defaultRecommendations){
     if(display)charts=action==='getPlaylists'&&!display.includeChartsInPlaylists?[]:
       charts.filter(c=>!c.id.startsWith('chart-')||display.enabledCharts.includes(c.id))
     const get=k=>p.get(k)||''
@@ -186,7 +186,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       const wanted=new Set(['id','songId','songIdToAdd','artistId','albumId'].flatMap(multi))
       const selected=new Map()
       const listId=get('playlistId')||get('id')
-      const stamp=mix&&(action==='getPlaylists'||(action==='getPlaylist'&&listId===dailyId))?dailyStamp():null
+      const stamp=mix&&settings.enabled&&(action==='getPlaylists'||(action==='getPlaylist'&&listId===dailyId))?dailyStamp():null
       if(scope){
         for(const t of scope.rows){
           if(!validPlatform(t.source)||!t.sourceId||!t.title)continue
@@ -233,8 +233,8 @@ export function collection(file,{recommendations=false,username='lx'}={}){
         }
       }
       if(stamp){
-        const candidates=mix.current(stamp)?mix.rows.values():
-          dailyRows?.()??(charts||[]).flatMap(chart=>chart.tracks||[])
+        const candidates=mix.current(stamp,settings)?mix.rows.values():
+          dailyRows?.(settings)??(settings.includeCharts?charts||[]:[]).flatMap(chart=>chart.tracks||[])
         for(const t of candidates){
           if(t.id&&t.sourceId&&t.title&&validPlatform(t.source)&&!selected.has(t.id))selected.set(t.id,t)
         }
@@ -244,7 +244,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
         // One narrow query keeps a small playlist or queue independent of the
         // rest of the collection. Daily recommendations still need every song.
         if(action==='getPlayQueue'||action==='getPlayQueueByIndex')return queuedLX.all()
-        if(action==='getPlaylist'&&stamp&&mix.current(stamp))return selectedLX.all(JSON.stringify(mix.ids()))
+        if(action==='getPlaylist'&&stamp&&mix.current(stamp,settings))return selectedLX.all(JSON.stringify(mix.ids()))
         if(action==='getPlaylist'&&!(recommendations&&listId===dailyId)){
           if(charts?.some(c=>c.id===listId))return selectedLX.all(JSON.stringify([...selected.keys()]))
           return listedLX.all(listId)
@@ -272,8 +272,9 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       const tracks=new Map(songs.map(s=>[s.id,s]))
       const stars=new Map(listStars.all().map(r=>[r.id,r.at]))
       function recommendation(detail){
+        if(!stamp)return null
         for(const id of known.keys())selected.delete(id)
-        return mix.get(songs,stars,tracks,selected,detail,stamp)
+        return mix.get(songs,stars,tracks,selected,detail,stamp,settings)
       }
       function playlist(row,detail){
         const {id,name,comment,shared,created,changed}=row
