@@ -1,7 +1,8 @@
 FROM node:22-slim AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+ARG LX_NPM_REGISTRY=https://registry.npmjs.org
+RUN npm ci --registry="$LX_NPM_REGISTRY" --no-audit --no-fund
 COPY . .
 RUN npm run check:build
 

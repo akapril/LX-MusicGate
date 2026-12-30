@@ -1,6 +1,7 @@
 import {spawn} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import {once} from 'node:events'
+import {parseEnv} from 'node:util'
 import {existsSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs'
 import {createServer} from 'node:net'
 import {join} from 'node:path'
@@ -109,11 +110,15 @@ async function dockerProject(root,run,create){
  return ['compose','-p',project,'-f','docker-compose.yml']
 }
 
-export async function setupDocker({root,pass,fg={},run,probe}){
+export async function setupDocker({root,pass,fg={},run,probe,port}){
  prepare(root)
+ const file=join(root,'.env')
+ const configured=process.env.LX_DOCKER_PORT||(existsSync(file)&&parseEnv(readFileSync(file,'utf8')).LX_DOCKER_PORT)
+ port??=Number(configured||18726)
+ if(!Number.isInteger(port)||port<1||port>65535)throw Error('LX_DOCKER_PORT 必须为有效端口')
  const compose=await dockerProject(root,run,true)
- await run('docker',[...compose,'up','-d','--build',service],{env:serviceEnv(pass,fg)})
- const url=address(18726)
+ await run('docker',[...compose,'up','-d','--build',service],{env:{...serviceEnv(pass,fg),LX_DOCKER_PORT:String(port)}})
+ const url=address(port)
  await probe(url,pass,Boolean(fg.LX_FG_KEY))
  return {url}
 }

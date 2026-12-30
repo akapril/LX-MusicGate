@@ -129,3 +129,17 @@ test('Docker updates and stops only its own Compose project without credentials 
  await assert.rejects(stopDocker({...opts,run}),/容器/)
  assert.deepEqual(calls,['up','up','stop'])
 })
+
+test('Docker uses the requested host port for both Compose and authenticated checks',async t=>{
+ const opts=fixture(t)
+ let published,checked
+ const run=async(bin,args,{env}={})=>{
+  if(args[0]==='compose')published=env.LX_DOCKER_PORT
+  return ''
+ }
+ const probe=async url=>{checked=url}
+ await setupDocker({...opts,run,probe,port:28964})
+ assert.equal(published,'28964')
+ assert.equal(checked,'http://127.0.0.1:28964')
+ await assert.rejects(setupDocker({...opts,run,probe,port:0}),/端口/)
+})

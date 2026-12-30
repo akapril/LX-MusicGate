@@ -10,6 +10,8 @@
 - `npm run setup:huawei` 使用已登录的 `hcloud`、`zip` 和 `unzip` 在上海一创建并验证事件函数。单独运行不会创建音乐服务。已有同名函数需要匹配的配置和 ZIP，脚本不会覆盖不同的代码。
 - `npm run setup:all` 同时部署 Node、Cloudflare 和华为云。只给一个服务接入华为云时，使用 `npm run setup:node -- --with-huawei`、`npm run setup:docker -- --with-huawei` 或 `npm run setup:cloud -- --with-huawei`。接入会创建 IAM 专用用户、限制到单个函数的身份策略和每端独立的访问密钥，需要操作这些资源的权限。同步调用会产生用量。重试时复用同一配置及身份。
 
+首次构建 Docker 时默认使用 Debian 和 npm 官方源。网络较慢时可在 `.env` 配置 `DEBIAN_MIRROR` 和 `LX_NPM_REGISTRY`，端口由 `LX_DOCKER_PORT` 指定。只使用可信的公开镜像地址，不要在构建参数中放入令牌。
+
 ### 登录与备份
 
 首次安装沿用 `MUSIC_PASS` 环境变量、`.env` 或 `secret.json` 中的密码，多个来源不一致时停止。均未设置时自动生成并写入 `secret.json`。如果通过环境提供密码，后续更新也要提供相同值。验证登录后，服务器地址、后台地址、账号和密码保存在本机 `.release/setup/login.txt`。该文件包含明文密码，只供本人查看。

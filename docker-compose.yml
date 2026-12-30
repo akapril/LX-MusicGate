@@ -1,10 +1,14 @@
 services:
   lx-music-gate:
-    build: .
+    build:
+      context: .
+      args:
+        DEBIAN_MIRROR: ${DEBIAN_MIRROR:-deb.debian.org}
+        LX_NPM_REGISTRY: ${LX_NPM_REGISTRY:-https://registry.npmjs.org}
     container_name: lx-music-gate
     restart: unless-stopped
     ports:
-      - "18726:18726"
+      - "${LX_DOCKER_PORT:-18726}:18726"
     environment:
       # 必填：主账号 lx 的强密码
       MUSIC_PASS: ${MUSIC_PASS:?请设置 MUSIC_PASS}
