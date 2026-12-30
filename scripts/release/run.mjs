@@ -3,8 +3,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import {appendFileSync,copyFileSync,existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,renameSync,rmSync,symlinkSync,unlinkSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname,join,resolve} from 'node:path'
-import {setTimeout as wait} from 'node:timers/promises'
-import {checkHealth} from './health.mjs'
+import {verifyHealth} from './health.mjs'
 
 process.umask(0o077)
 const [mode,...extra]=process.argv.slice(2)
@@ -73,16 +72,8 @@ function current(name){
 async function verify(scope,legacy){
  const credentials={...config,password:process.env.MUSIC_PASS||read('secret.json').MUSIC_PASS,
   cloudPassword:process.env.CLOUD_MUSIC_PASS||undefined}
- for(let attempt=0;;attempt++){
-  try{
-   await checkHealth(credentials,{...scope,legacy})
-   say('页面、登录及接口验证通过')
-   return
-  }catch(error){
-   if(attempt>=2)throw error
-   await wait(1000*(attempt+1))
-  }
- }
+ await verifyHealth(credentials,{...scope,legacy},fetch,undefined,(reason,ms)=>say(reason+'，'+ms/1000+' 秒后重试'))
+ say('页面、登录及接口验证通过')
 }
 
 async function backupNode(state,dir){

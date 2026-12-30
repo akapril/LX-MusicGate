@@ -1,3 +1,19 @@
+import {setTimeout as wait} from 'node:timers/promises'
+
+export async function verifyHealth(config,scope,fetchImpl=fetch,sleep=wait,onRetry=()=>{}){
+ // A Worker deployment can reach different edges at different times.
+ // Repeat the entire check so a mixed set of versions never counts as a pass.
+ const delays=scope.cloud&&!scope.legacy?[2000,4000,8000,12000,16000,20000]:[1000,2000]
+ for(let attempt=0;;attempt++){
+  try{return await checkHealth(config,scope,fetchImpl)}
+  catch(error){
+   if(attempt>=delays.length)throw error
+   onRetry(error.message,delays[attempt])
+   await sleep(delays[attempt])
+  }
+ }
+}
+
 function serviceOrigin(value){
  const url=URL.parse(value)
  const local=url?.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(url.hostname)

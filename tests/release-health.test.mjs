@@ -7,7 +7,7 @@ import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {pathToFileURL} from 'node:url'
 import {loadWorker} from '../scripts/load-worker.mjs'
-import {checkHealth} from '../scripts/release/health.mjs'
+import {checkHealth,verifyHealth} from '../scripts/release/health.mjs'
 import settings from '../src/cloud/cloud-entry.js'
 import {createPanel} from '../src/settings/panel.mjs'
 import {collection} from '../src/library/collection.mjs'
@@ -86,4 +86,24 @@ test('health checks reject public HTTP before sending credentials and never prin
  await assert.rejects(checkHealth({...config,nodeUrl:'http://localhost.example.org'},{node:true},fail),/HTTPS/)
  assert.equal(count,0)
  await assert.rejects(checkHealth(config,{node:true},fail),error=>!error.message.includes(config.password))
+})
+
+test('the edge can still serve an old action after the dashboard switches, require a full fresh pass',async t=>{
+ const {send,calls}=fixture(t)
+ const waits=[]
+ let stale=3
+ await verifyHealth(config,{cloud:true},async(url,opts)=>{
+  if(String(opts.body).includes('listTasks')&&stale-->0)return Response.json({message:'Unknown action'},{status:400})
+  return send(url,opts)
+ },async ms=>waits.push(ms))
+ assert.equal(waits.length,3)
+ assert.equal(calls.filter(x=>x.action==='dashboard').length,4)
+ assert.equal(calls.at(-1).origin,config.nodeUrl)
+})
+
+test('a persistent edge failure must still stop the release after bounded retries',async()=>{
+ let elapsed=0
+ await assert.rejects(verifyHealth(config,{cloud:true},async()=>new Response('offline',{status:503}),
+  async ms=>{elapsed+=ms;if(elapsed>90000)throw Error('unbounded')}),/Cloud.*503/)
+ assert.ok(elapsed>=45000&&elapsed<=90000)
 })

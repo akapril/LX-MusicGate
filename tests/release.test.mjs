@@ -20,7 +20,7 @@ function fixture(t){
  cpSync('scripts/release',file('scripts/release'),{recursive:true})
  write('scripts/release/health.mjs',`
   import {appendFileSync,writeFileSync} from 'node:fs'
-  export async function checkHealth(config,{node,cloud,legacy}){
+  export async function verifyHealth(config,{node,cloud,legacy}){
    appendFileSync('data/checks',JSON.stringify({node,cloud,legacy})+'\\n')
    if(!legacy && process.env.FAIL==='health')throw Error('unhealthy')
    if(!legacy && process.env.FAIL==='race')writeFileSync('data/cloud',JSON.stringify({
