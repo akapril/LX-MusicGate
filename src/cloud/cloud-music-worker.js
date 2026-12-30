@@ -124,14 +124,14 @@ export default {
    for(const [k,v] of body)p.append(k,v)
   }
   if(u.pathname==='/'||u.pathname==='/settings'){
-   return new Response(cloudSettingsHtml(),{headers:{...privateHeaders,'Content-Type':'text/html; charset=utf-8'}})
+   return new Response(cloudSettingsHtml(env.standalone===true),{headers:{...privateHeaders,'Content-Type':'text/html; charset=utf-8'}})
   }
   if(u.pathname==='/api/sources')return handleApi(req,env,ctx)
 
   const get=k=>p.get(k)||''
   const multi=k=>[...p.getAll(k),...p.getAll(k+'[]')]
   const reply=(obj,extraHeaders={},status=200)=>{
-   const v={status:obj.error?'failed':'ok',version:'1.16.1',type:'LX-Cloud',serverVersion:'1.0.0',openSubsonic:true,...obj}
+   const v={status:obj.error?'failed':'ok',version:'1.16.1',type:env.standalone===true?'LX-FunctionGraph':'LX-Cloud',serverVersion:'1.0.0',openSubsonic:true,...obj}
    return get('f')==='json'
     ?new Response(JSON.stringify({'subsonic-response':v}),{status,headers:{...privateHeaders,...extraHeaders,'Content-Type':'application/json; charset=utf-8'}})
     :new Response('<?xml version="1.0" encoding="UTF-8"?>'+toXml('subsonic-response',{xmlns:'http://subsonic.org/restapi',...v}),{status,headers:{...privateHeaders,...extraHeaders,'Content-Type':'application/xml; charset=utf-8'}})
@@ -456,7 +456,7 @@ export default {
    if(!tr)return reply(missing,{'X-LX-Reason':'not-found'},404)
    if(req.signal.aborted)return cancelled()
    rememberPlayback(currentUser,tr)
-   let resolved=await waitForLookup(req.signal,null,()=>resolveWithFallback(db,tr,ctx))
+   let resolved=await waitForLookup(req.signal,null,()=>!cfg&&ctx?.builtin?ctx.builtin(tr):resolveWithFallback(db,tr,ctx))
    if(req.signal.aborted)return cancelled()
    const select=result=>{
     sample.cacheHit=result.src==='lx-mem'||result.src==='lx-cache'
@@ -474,6 +474,10 @@ export default {
    if(canRedirect){
     select(resolved)
     return new Response(null,{status:302,headers:{...privateHeaders,Location:directHttps,'Content-Length':'0','X-LX-Source':resolved.src+'-302'}})
+   }
+   if(ctx?.forwardAudio){
+    select(resolved)
+    return ctx.forwardAudio(resolved.url)
    }
    let up
    const end=Date.now()+8000

@@ -8,13 +8,14 @@ import {taskCard,taskJs} from '../settings/task-ui.js'
 import {scriptControls,scriptControlsJs} from '../settings/script-controls.js'
 import {poolCard,poolJs,userCard,displayCard,managementJs,settingsStyles,settingsHeader,settingsTabs,settingsNavigation,diagnosticsHtml,diagnosticsJs} from '../settings/settings-components.js'
 
-export function cloudSettingsHtml(){
+export function cloudSettingsHtml(temporary=false){
  return `<!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>LX-MusicGate · 设置</title>
 <style>${settingsStyles}</style></head><body>
 <main class="wrap">
 ${settingsHeader}
+${temporary?'<aside class="card"><strong>FunctionGraph · 临时存储</strong><p>实例回收会清空歌单、额外账号和音源配置。主账号仍可登录。请及时导出备份。</p><small>首次使用可搜索“酷我 茉莉花”试播。导入洛雪音源后按音源设置播放。</small></aside>':''}
 <form class="card" id="loginCard">
  <h2>连接 LX-MusicGate</h2>
  <label>用户名<input id="u" type="text" autocomplete="username"></label>
