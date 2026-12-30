@@ -118,11 +118,15 @@ test('Node only exposes FunctionGraph counters in administrator diagnostics',asy
  const dir=mkdtempSync(join(tmpdir(),'lx-functiongraph-'))
  t.after(()=>rmSync(dir,{recursive:true,force:true}))
  const stats={requests:5,hits:4,fallbacks:1,remainingMs:0}
- const panel=createPanel({dataDir:pathToFileURL(dir+'/'),pass:'test',testing:true,helper:{stats:()=>stats}})
+ const panel=createPanel({dataDir:pathToFileURL(dir+'/'),pass:'test',testing:true,helper:{stats:()=>stats,ping:async()=>'pong'}})
  panel.users.guest='test'
  const call=(action,u='lx')=>panel.handle(new Request('https://example.com/api/sources',{method:'POST',
   headers:{'Content-Type':'application/json'},body:JSON.stringify({action,u,p:'test'})}))
  assert.equal((await call('diagnostics','guest')).status,403)
+ assert.equal((await call('probeFunctionGraph','guest')).status,403)
+ const check=await (await call('probeFunctionGraph')).json()
+ assert.deepEqual(check,{ok:true,available:true,ms:check.ms})
+ assert.ok(check.ms>=0)
  assert.equal((await (await call('read','guest')).json()).functionGraph,undefined)
  for(const action of ['diagnostics','clearCache','resetCircuit']){
   assert.deepEqual((await (await call(action)).json()).functionGraph,stats)

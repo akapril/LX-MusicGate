@@ -1,3 +1,4 @@
+import {probeFunctionGraph} from '../shared/functiongraph.js'
 import {audited} from '../shared/admin-audit.js'
 import {localAudit} from './admin-audit.mjs'
 import {readRecommendations,validRecommendations} from '../shared/recommendations.js'
@@ -408,6 +409,7 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    display=next
    return send({ok:true,display})
   }
+  if(data.action==='probeFunctionGraph')return send(await probeFunctionGraph(helper))
   if(data.action==='probeTrack')return send(await lxStream.probe(data.query))
   if(taskActions.includes(data.action)){
    const {body,status}=await jobs.request(data)

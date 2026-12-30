@@ -532,3 +532,22 @@ test('Cloud identifies FunctionGraph as the source of an exact Kuwo fallback and
  assert.deepEqual(calls,['3121'])
  assert.equal((await diagnostics('listScripts')).scripts[0].stats,null)
 })
+
+test('only Cloud administrators can ping the configured FunctionGraph function',async t=>{
+ const {env,diagnostics}=database(t,{LX_FG_URN:'urn:fss:cn-north-4:0123456789abcdef0123456789abcdef:function:default:lx-music:latest',
+  LX_FG_AK:'A'.repeat(20),LX_FG_SK:'b'.repeat(40),LX_FG_KEY:'ab'.repeat(32)})
+ const calls=[]
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+  calls.push([new URL(url).hostname,JSON.parse(JSON.parse(init.body).body)])
+  return Response.json({status:200,result:JSON.stringify({statusCode:200,isBase64Encoded:false,body:JSON.stringify({v:1,data:'pong'})})})
+ })
+ const denied=await worker.fetch(new Request('https://example.org/api/sources',{
+  method:'POST',body:JSON.stringify({action:'probeFunctionGraph',u:'guest',p:'demo'})
+ }),env)
+ assert.equal(denied.status,403)
+ assert.equal(calls.length,0)
+ const result=await diagnostics('probeFunctionGraph')
+ assert.deepEqual(result,{ok:true,available:true,ms:result.ms})
+ assert.ok(result.ms>=0)
+ assert.deepEqual(calls,[['functiongraph.cn-north-4.myhuaweicloud.com',{v:1,op:'ping'}]])
+})

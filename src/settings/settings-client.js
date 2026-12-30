@@ -73,6 +73,7 @@ function clear(secretMessage){
  byId('probeResult').hidden=true
  byId('legacyPanel').open=false
  version++
+ resetDiagnostics()
  pending?.abort()
  showScripts()
  renderProviders([],[])
@@ -150,7 +151,7 @@ const subscriptions=bindSubscriptions(send,'neteaseInput')
 ${poolJs}
 const renderPool=bindPool(send)
 ${diagnosticsJs}
-bindDiagnostics(send,()=>version)
+const resetDiagnostics=bindDiagnostics(send,()=>version)
 const scriptEditor=code
 const scriptApi=send
 ${scriptControlsJs}

@@ -75,9 +75,9 @@ export function createFunctionGraph(env,fetchImpl=(url,opts)=>fetch(url,opts)){
  const url=direct?invocation?.url:endpoint(env?.LX_FG_URL),key=env?.LX_FG_KEY
  if(!url||!validKey(key))return null
  let requests=0,hits=0,fallbacks=0,failures=0,until=0
- async function request(operation,ms,parse,signal){
+ async function request(operation,ms,parse,signal,force=false){
   const input={v:1,...operation}
-  if(signal?.aborted||!validOperation(input)||ms<=0||until>Date.now())return null
+  if(signal?.aborted||!validOperation(input)||ms<=0||(!force&&until>Date.now()))return null
   const body=JSON.stringify(input),time=String(Date.now())
   const ctl=new AbortController()
   const stop=()=>ctl.abort()
@@ -99,6 +99,7 @@ export function createFunctionGraph(env,fetchImpl=(url,opts)=>fetch(url,opts)){
    if(result!=null){
     hits++
     failures=0
+    until=0
     return result
    }
    fallbacks++
@@ -112,7 +113,7 @@ export function createFunctionGraph(env,fetchImpl=(url,opts)=>fetch(url,opts)){
  return {
   scope:createHash('sha256').update(url).digest('hex').slice(0,16),
   stats:()=>({requests,hits,fallbacks,remainingMs:Math.max(0,until-Date.now())}),
-  ping:()=>request({op:'ping'},4000,value=>value==='pong'?value:null),
+  ping:force=>request({op:'ping'},4000,value=>value==='pong'?value:null,undefined,force),
   search:(source,q,signal,remaining,parse)=>request({op:'search',source,q},Math.floor(remaining/2),data=>{
    if(typeof data!=='string'||new TextEncoder().encode(data).byteLength>512*1024)return null
    const rows=parse(data)
@@ -124,4 +125,10 @@ export function createFunctionGraph(env,fetchImpl=(url,opts)=>fetch(url,opts)){
   resolve:(row,quality,signal)=>request({op:'resolve',source:row.source,id:songId(row),duration:seconds(row),quality},1200,
    data=>playbackAddress(data,quality),signal)
  }
+}
+
+export async function probeFunctionGraph(helper){
+ const start=Date.now()
+ const available=await helper?.ping(true)==='pong'
+ return {ok:true,available,ms:Date.now()-start}
 }

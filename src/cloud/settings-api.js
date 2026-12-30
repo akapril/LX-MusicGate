@@ -1,3 +1,4 @@
+import {probeFunctionGraph} from '../shared/functiongraph.js'
 import {audited} from '../shared/admin-audit.js'
 import {functionGraph} from './functiongraph.js'
 import {cloudAudit} from './admin-audit.js'
@@ -114,6 +115,7 @@ async function dispatch(env,data,identity){
    .bind(JSON.stringify(display),new Date().toISOString()).run()
   return Response.json({ok:true,display})
  }
+ if(data.action==='probeFunctionGraph')return Response.json(await probeFunctionGraph(functionGraph()),{headers:privateHeaders})
  if(data.action==='probeTrack')return Response.json(await probeTrack(data.query,searchAll,row=>checkAudio(db,row),history),{headers:privateHeaders})
  if(['diagnostics','resetCircuit','clearCache'].includes(data.action)){
   if(data.action==='resetCircuit'){

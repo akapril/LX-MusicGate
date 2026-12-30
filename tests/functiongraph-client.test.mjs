@@ -165,3 +165,14 @@ test('direct mode matches the official Huawei Cloud SDK signature for the exact 
  assert.equal(headers['x-sdk-date'],'20261230T081500Z')
  assert.equal(headers.authorization.split('Signature=')[1],'8c1b3caf606fc293b9aa851c8350b4957139304dbe8cce066a1c58456afd69f2')
 })
+
+test('an administrator can retest and restore a cooling node immediately',async()=>{
+ let reachable=false
+ const helper=createFunctionGraph(env,async()=>reachable?answer('pong'):new Response(null,{status:429}))
+ for(let i=0;i<3;i++)assert.equal(await helper.ping(),null)
+ assert.ok(helper.stats().remainingMs>0)
+ reachable=true
+ assert.equal(await helper.ping(true),'pong')
+ assert.equal(helper.stats().remainingMs,0)
+ assert.equal(await helper.ping(),'pong')
+})

@@ -213,6 +213,11 @@ export const diagnosticsHtml=`
 <div class="card" id="health">
  <h2>解析缓存与熔断</h2>
  <p class="note" id="cacheStats"></p>
+ <div id="functionGraphInfo" hidden>
+  <div class="tools"><strong>华为云 FunctionGraph</strong><button type="button" id="probeFunctionGraph">测试节点</button></div>
+  <p class="note" id="functionGraphStats"></p>
+  <p class="result" role="status" id="functionGraphResult"></p>
+ </div>
  <div class="tools"><button type="button" id="refreshDiagnostics">刷新诊断</button><button type="button" id="clearCache">清空缓存</button><button type="button" id="resetCircuit">重置熔断</button></div>
  <p role="status" id="healthStatus"></p>
  <div class="diagTable" id="circuitTable"></div>
@@ -279,17 +284,33 @@ function bindDiagnostics(api,session=()=>0){
   }
   box.append(grid)
  }
+ const node=el('functionGraphInfo'),result=el('functionGraphResult')
+ function renderNode(stats){
+  node.hidden=!stats
+  if(!stats)result.textContent=''
+  el('functionGraphStats').textContent=stats?'请求 '+stats.requests+' · 命中 '+stats.hits+' · 回退 '+stats.fallbacks+
+   ' · 冷却剩余 '+Math.ceil(stats.remainingMs/1000)+' 秒':''
+ }
+ const buttons=['refreshDiagnostics','clearCache','resetCircuit','probeTrack','probeFunctionGraph'].map(el)
  let busy=false
+ function lock(active){
+  busy=active
+  buttons.forEach(button=>button.disabled=active)
+ }
  async function run(action){
-  if(busy||el('tab-diagnostics').hidden)return
-  busy=true
+  const testNode=action==='probeFunctionGraph'
+  if(busy||el('tab-diagnostics').hidden||testNode&&node.hidden)return
+  lock(true)
   const current=session()
   const status=el('healthStatus')
-  const buttons=['refreshDiagnostics','clearCache','resetCircuit','probeTrack'].map(el)
-  buttons.forEach(button=>button.disabled=true)
-  status.textContent=action==='probeTrack'?'正在搜索并读取音频片段…':'正在更新…'
+  status.textContent=testNode?'':action==='probeTrack'?'正在搜索并读取音频片段…':'正在更新…'
   try{
-   if(action==='probeTrack'){
+   if(testNode){
+    result.textContent='正在测试节点…'
+    const r=await api(action)
+    if(session()!==current)return
+    result.textContent=(r.available?'节点可用':'节点不可用')+' · '+r.ms+' ms'
+   }else if(action==='probeTrack'){
     const card=el('probeResult')
     card.hidden=true
     const r=await api(action,{query:el('probeQuery').value})
@@ -297,9 +318,10 @@ function bindDiagnostics(api,session=()=>0){
     card.textContent=[r.title,r.artist,r.source,'匹配 '+r.matchedCount+' 首',outcome(r),r.ms+' ms',r.host,r.ext,r.contentType,r.status&&'HTTP '+r.status].filter(Boolean).join(' · ')
     card.hidden=false
    }
-   const d=await api(action==='probeTrack'?'diagnostics':action)
+   const d=await api(testNode||action==='probeTrack'?'diagnostics':action)
    if(session()!==current)return
    playback(d.playback)
+   renderNode(d.functionGraph)
    el('sourceHealthCard').hidden=!Array.isArray(d.health)
    const health=Array.isArray(d.health)?d.health:[]
    table('sourceHealth',['脚本','平台','连续失败','优先级'],health.map(r=>[
@@ -310,13 +332,17 @@ function bindDiagnostics(api,session=()=>0){
    table('circuitTable',['域名','失败次数','剩余时间'],d.circuit.filter(c=>c.remainingMs>0).map(c=>[c.host,c.fails,Math.ceil(c.remainingMs/1000)+' 秒']),'当前无熔断域名')
    table('resolveLogs',['时间','歌名','平台','结果 / 原因','耗时','主机'],d.logs.map(r=>[new Date(r.at).toLocaleTimeString('zh-CN'),r.title,r.source,outcome(r),r.ms+' ms',r.host]),'暂无解析记录')
    status.textContent=action==='clearCache'?'缓存已清空':action==='resetCircuit'?'熔断已重置':''
-  }catch{if(session()===current)status.textContent='诊断请求失败，请检查连接后重试。'}
-  finally{busy=false;buttons.forEach(button=>button.disabled=false)}
+  }catch{
+   if(session()!==current)return
+   if(testNode)result.textContent='节点测试失败，请稍后重试。'
+   else status.textContent='诊断请求失败，请检查连接后重试。'
+  }finally{if(session()===current)lock(false)}
  }
  el('refreshDiagnostics').onclick=()=>run('diagnostics')
- for(const id of ['clearCache','resetCircuit'])el(id).onclick=()=>run(id)
+ for(const id of ['clearCache','resetCircuit','probeFunctionGraph'])el(id).onclick=()=>run(id)
  el('probeForm').onsubmit=event=>{event.preventDefault();run('probeTrack')}
  el('tab-diagnostics').addEventListener('showdiagnostics',()=>run('diagnostics'))
+ return ()=>{lock(false);renderNode(null)}
 }
 `
 

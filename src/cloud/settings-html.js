@@ -108,8 +108,8 @@ const subscriptions=bindSubscriptions(call,'wyInput')
 ${poolJs}
 const renderPool=bindPool(call)
 ${diagnosticsJs}
-bindDiagnostics(call)
-$('logout').onclick=()=>{resetDashboard();resetSystem();resetAudit();resetTasks(false);backupSession();subscriptions.reset();location.reload()}
+const resetDiagnostics=bindDiagnostics(call,()=>auth)
+$('logout').onclick=()=>{auth={};resetDiagnostics();resetDashboard();resetSystem();resetAudit();resetTasks(false);backupSession();subscriptions.reset();location.reload()}
 $('loginCard').onsubmit=async event=>{
  event.preventDefault()
  $('loginBtn').disabled=true

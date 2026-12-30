@@ -181,24 +181,33 @@ test('diagnostics on mobile and desktop render plain text and handle a failed tr
  const mock=`<script nonce="test">
  window.SETTINGS_BASE='https://test.demo.ts.net:10443'
  window.SETTINGS_AUTH={u:'lx',p:'mock-session'}
+ let probes=0
  window.fetch=async(_,opts)=>{
   const {action}=JSON.parse(opts.body)
   if(action==='read')return Response.json({ok:true,admin:true,user:'lx',scripts:[{name:'test',sources:['wy','mg','custom_src','constructor','__proto__']}],config:{providers:['kw','custom_src'],mode:'lx',quality:'128k',script:'saved'}})
   if(action==='probeTrack')return Response.json({ok:false,matchedCount:0,mode:'probe',reason:'no-match',ms:5})
+  if(action==='probeFunctionGraph'){
+   const n=++probes
+   if(n!==2)await new Promise(done=>window.finishProbe=done)
+   return Response.json({ok:true,available:n===1,ms:n*13,url:'private-address'})
+  }
+  const functionGraph=action==='resetCircuit'?undefined:{requests:17+probes,hits:12,fallbacks:5,remainingMs:probes?0:3201,key:'private-key'}
   const circuit=action==='resetCircuit'?[]:[{host:'cdn.example.org',fails:3,remainingMs:5000}]
   const playback=action==='resetCircuit'?undefined:action==='clearCache'?{limit:200,total:0,avgMs:null,p95Ms:null}:
    {limit:200,total:8,successes:7,failures:1,cacheHits:4,redirects:3,fallbacks:2,retries:0,avgMs:41,p95Ms:123,privateField:'redacted-value'}
   const health=action==='resetCircuit'?[]:action==='clearCache'?undefined:[
    {source:'kw',name:'<b>备用</b>',scriptId:'hidden-id',failures:3,remainingMs:4901},
    {source:'custom_src',scriptId:'hidden-id',failures:1,remainingMs:0}]
-  return Response.json({ok:true,playback,health,circuit,cache:{cache:action==='clearCache'?0:2,failCache:1},
+  return Response.json({ok:true,playback,health,circuit,functionGraph,cache:{cache:action==='clearCache'?0:2,failCache:1},
    logs:[{at:1,title:'<b>Demo</b>',source:'kw',ok:true,mode:'cache',ms:20,host:'cdn.example.org'}]})
  }
  </script>`
  for(const cloud of [false,true])for(const width of [375,1280]){
   const html=(cloud?cloudSettingsHtml():settingsPage('test')).replace('<head>','<head>'+(cloud?'':csp)+mock)
   await page.setViewportSize({width,height:800})
-  await page.goto('data:text/html;base64,'+Buffer.from(html).toString('base64'))
+  const origin='https://settings.example/'+(cloud?'cloud':'node')+'/'+width
+  await page.route(origin,route=>route.fulfill({contentType:'text/html',body:html}))
+  await page.goto(origin)
   if(cloud){
    await page.fill('#u','lx')
    await page.fill('#p','mock-session')
@@ -221,7 +230,17 @@ test('diagnostics on mobile and desktop render plain text and handle a failed tr
   ])
   assert.equal(await page.locator('#sourceHealth b').count(),0)
   assert.doesNotMatch(await page.innerText('#sourceHealth'),/hidden-id/)
+  assert.equal(await page.isVisible('#functionGraphInfo'),true)
+  assert.match(await page.innerText('#functionGraphInfo'),/请求 17.*命中 12.*回退 5.*冷却剩余 4 秒/)
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+  await page.click('#probeFunctionGraph')
+  assert.equal(await page.isDisabled('#probeFunctionGraph'),true)
+  await page.evaluate(()=>window.finishProbe())
+  await page.getByText(/节点可用.*13 ms/).waitFor()
+  assert.match(await page.innerText('#functionGraphInfo'),/请求 18/)
+  await page.click('#probeFunctionGraph')
+  await page.getByText(/节点不可用.*26 ms/).waitFor()
+  assert.doesNotMatch(await page.innerText('#functionGraphInfo'),/private-key|private-address/)
   await page.click('#clearCache')
   await page.getByText('播放地址 0',{exact:false}).waitFor()
   assert.match(await page.innerText('#playbackCard'),/暂无起播请求/)
@@ -229,16 +248,24 @@ test('diagnostics on mobile and desktop render plain text and handle a failed tr
   assert.equal(await page.isVisible('#sourceHealthCard'),false)
   await page.click('#resetCircuit')
   await page.getByText('当前无熔断域名').waitFor()
+  assert.equal(await page.isVisible('#functionGraphInfo'),false)
   assert.equal(await page.isVisible('#playbackCard'),false)
   assert.equal(await page.innerText('#sourceHealth'),'近期无脚本解析失败记录')
   await page.fill('#probeQuery','Demo')
   await page.click('#probeTrack')
   await page.getByText('未找到歌曲',{exact:false}).waitFor()
   await page.waitForSelector('#playbackStats dd')
+  await page.click('#probeFunctionGraph')
+  await page.click('#logout')
   if(!cloud){
-   await page.click('#logout')
+   await page.evaluate(()=>window.finishProbe())
    assert.equal(await page.textContent('#playbackStats'),'')
    assert.equal(await page.textContent('#sourceHealth'),'')
+  }else{
+   await page.waitForSelector('#loginBtn')
   }
+  assert.equal(await page.isVisible('#functionGraphInfo'),false)
+  assert.equal(await page.textContent('#functionGraphResult'),'')
+  assert.equal(await page.textContent('#functionGraphStats'),'')
  }
 })
