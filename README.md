@@ -14,6 +14,7 @@
 | --- | --- |
 | `src/server/` | Node HTTP 服务、Subsonic 路由 |
 | `src/cloud/` | Cloudflare Workers、D1 逻辑、云端配对入口与 WASM 运行时 |
+| `src/functiongraph/` | 可选的华为云事件函数入口 |
 | `src/settings/` | 设置界面、面板接口与鉴权 |
 | `src/lx/` | LX 脚本运行、曲目解析、播放与转码 |
 | `src/providers/` | 音乐平台搜索、榜单、公开歌单及公版录音 |
@@ -79,6 +80,12 @@ npx wrangler secret put MUSIC_PASS -c wrangler.cloud.jsonc
 npx wrangler secret put USERS_JSON -c wrangler.cloud.jsonc   # 可选
 npx wrangler deploy -c wrangler.cloud.jsonc
 ```
+
+### 华为云 FunctionGraph 辅助节点（可选）
+
+Node 和 Cloudflare 可共用一个函数，辅助五平台搜索、四平台歌词与榜单、酷我播放地址解析。默认关闭，节点不可用时自动回到原链路。现有账号、数据库、音源脚本和音频流保留在原服务。
+
+运行 `npm run build:functiongraph` 生成 `dist/functiongraph.zip`。推荐用华为云同步调用接口直接访问函数，无需另购 API 网关。配置完成后，在「播放诊断」中点击「测试节点」。详见[部署与验证指南](docs/functiongraph.md)。
 
 ### 一键更新
 
@@ -176,7 +183,7 @@ node scripts/bench-playback.mjs  # 离线测量首播、切歌、换源和并发
 
 播放基准使用内存数据库和模拟上游，统计从请求进入服务到收到首个非空响应块的耗时。脚本会打印模拟延迟和缓存命中次数，适合在同一台机器上对比不同提交。结果不包含真实网络和播放器解码耗时。
 
-从仓库根目录执行命令。浏览器测试使用 Chrome 和 Playwright，可通过 `PLAYWRIGHT_MODULE` 指定模块入口。部分播放测试需将 `LX_AGGREGATE_FIXTURE` 指向本地聚合脚本。缺少这些可选依赖时，对应用例会跳过。
+从仓库根目录执行命令。函数打包与解包测试需要 `zip` 和 `unzip`。浏览器测试使用 Chrome 和 Playwright，可通过 `PLAYWRIGHT_MODULE` 指定模块入口。部分播放测试需将 `LX_AGGREGATE_FIXTURE` 指向本地聚合脚本。缺少这些可选依赖时，对应用例会跳过。
 
 `scripts/` 下的手动检查与歌单导入独立于自动化测试。用 `npm run import:lists -- --file ./lists.json` 预览歌单，追加 `--commit` 才会写入根目录的 `data/music.db`。在 macOS 上直接运行 `npm run import:lists` 可打开导入对话框。
 

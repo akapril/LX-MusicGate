@@ -3,6 +3,7 @@
   "main": "cloud-music-worker.js",
   "compatibility_date": "2026-05-01",
   "compatibility_flags": ["nodejs_compat"],
+  // 可选 FunctionGraph 直调，按 docs/functiongraph.md 通过 Secret 配置 LX_FG_URN、LX_FG_AK、LX_FG_SK 和 LX_FG_KEY。
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": false },
