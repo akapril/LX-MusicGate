@@ -476,3 +476,25 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' account recreation
  assert.deepEqual(await titles(),[])
  assert.equal((await send(importAction,{input:'27'})).ok,true)
 })
+
+for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' global sync pause reaches the owner and a conflicting task is logged as failed',async t=>{
+ const {send,edit}=await fixture(t,cloud)
+ const change=subscriptionSync=>send('setMaintenanceSettings',{settings:{
+  chartMinutes:0,poolHours:24,scriptChecks:true,subscriptionSync
+ }},'lx')
+ assert.equal((await change(false)).code,200)
+ const sub=await send('subscribePlaylist',{input:'15'})
+ assert.equal(sub.automaticDisabled,true)
+ assert.equal((await send('listSubscriptions')).automaticDisabled,true)
+ const job=(await send('listTasks',{},'lx')).tasks.find(t=>t.owner==='guest')
+ assert.equal(job.nextRun,null)
+ assert.equal(job.automaticDisabled,true)
+ edit(sub.subscriptions[0].playlistId)
+ const result=await send('runTask',{id:job.id},'lx')
+ assert.equal(result.tasks.find(t=>t.id===job.id).status,'conflict')
+ const log=(await send('listAudit',{},'lx')).entries[0]
+ assert.equal(log.action,'runTask')
+ assert.equal(log.success,false)
+ assert.equal((await change(true)).code,200)
+ assert.ok(!(await send('listSubscriptions')).automaticDisabled)
+})

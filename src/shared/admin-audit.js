@@ -8,7 +8,7 @@ export const operationNames={
  moveScript:'调整音源顺序',deleteScript:'删除音源',applyScriptUpdate:'更新音源',rollbackScript:'回退音源',
  setScriptAutoUpdate:'调整自动更新',setLXStream:'调整在线点播',setLXMatch:'调整在线匹配',
  setLXRedirect:'调整音源直连',setPublicRedirect:'调整公版直连',
- connectLibrary:'连接文件库',disconnectLibrary:'断开文件库',connectAdapter:'连接适配器',
+ connectLibrary:'连接文件库',disconnectLibrary:'断开文件库',connectAdapter:'发起适配器连接',
  disconnectAdapter:'断开适配器',connectService:'连接授权服务',disconnectService:'断开授权服务',
  refreshService:'刷新授权服务',runTask:'执行任务',pauseTask:'暂停任务',resumeTask:'恢复任务',
  refreshCharts:'刷新榜单',refreshPool:'刷新发现池',clearCache:'清除缓存',resetCircuit:'重置熔断',
@@ -38,7 +38,7 @@ export async function audited(store,data,run,send){
    let success=!!response?.ok
    if(success&&['runTask','refreshPool','refreshCharts'].includes(action)){
     const body=await response.clone().json()
-    success=body.ok===true&&body.tasks?.find(row=>row.id===data.id)?.status!=='error'
+    success=body.ok===true&&(action!=='runTask'||body.taskSucceeded===true)
    }
    await store.append({at:new Date().toISOString(),actor:'lx',action,target:target(data),success})
   }catch{console.warn('Admin audit write failed')}

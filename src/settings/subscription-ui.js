@@ -1,6 +1,6 @@
 export const subscribeButton='<button type="button" id="subscribePlaylist">订阅歌单</button>'
 export const subscriptionPanel=`<p class="note" id="accessNote" hidden></p>
- <p class="note" id="subscriptionHint">订阅后每天自动同步。手动修改曲目后会暂停同步，取消订阅会保留歌单。</p>
+ <p class="note" id="subscriptionHint">开启自动同步后，订阅每天更新。手动修改曲目后会暂停同步，取消订阅会保留歌单。</p>
  <p id="subscriptionMessage" class="result" role="status"></p>
  <button type="button" id="subscriptionBackground" hidden>后台继续</button>
  <fieldset id="subscriptionActions" disabled>
@@ -18,7 +18,19 @@ function bindSubscriptions(api,inputId){
  const background=el('subscriptionBackground')
  const message=el('subscriptionMessage'),list=el('subscriptionList'),count=el('subscriptionCount')
  const labels={ready:'已同步',syncing:'同步中',error:'同步失败',conflict:'已暂停'}
- let session=0,signedIn=false,loaded=false
+ let session=0,signedIn=false,loaded=false,automatic=true
+ const hint=el('subscriptionHint'),originalHint=hint.textContent
+ function schedule(enabled){
+  automatic=enabled
+  hint.textContent=enabled?originalHint:'自动同步已关闭，可在此手动同步。取消订阅会保留已同步的歌单。'
+  if(!enabled)background.hidden=true
+ }
+ el('tab-playlists').addEventListener('syncpolicy',e=>{
+  if(!signedIn)return
+  schedule(e.detail)
+  if(panel.open)run('listSubscriptions')
+  else loaded=false
+ })
  function lock(active){
   controls.disabled=el('subscriptionActions').disabled=active
   background.hidden=true
@@ -62,7 +74,8 @@ function bindSubscriptions(api,inputId){
    const last=node('span','上次同步 '),next=node('span','下次检查 ')
    last.append(time(row.lastSync,'未完成'))
    next.append(time(row.nextSync,'待定'))
-   dates.append(last,next)
+   dates.append(last)
+   if(automatic)dates.append(next)
    item.append(title,node('small',progress),dates)
    if((row.status==='error'||row.status==='conflict')&&row.message)item.append(node('p',row.message))
    const tools=document.createElement('div')
@@ -86,6 +99,7 @@ function bindSubscriptions(api,inputId){
    let result=await api(name,fields),processed=-1
    while(current===session){
     if(!result.ok||!Array.isArray(result.subscriptions))throw Error(result.message||'无法读取订阅，请刷新列表。')
+    schedule(!result.automaticDisabled)
     render(result.subscriptions)
     const id=result.next
     notice(result.message||(id?'正在同步歌单…':''))
@@ -93,7 +107,7 @@ function bindSubscriptions(api,inputId){
     const row=result.subscriptions.find(r=>r.id===id)
     if(!row||!Number.isSafeInteger(row.processed)||row.processed<=processed)throw Error('同步进度未更新，请稍后继续。')
     processed=row.processed
-    background.hidden=false
+    background.hidden=!automatic
     result=await api('syncSubscription',{id,continue:true})
    }
   }catch(e){
@@ -119,6 +133,7 @@ function bindSubscriptions(api,inputId){
   session++
   const noSubscription=permissions.subscriptions===false,noImport=permissions.import===false
   signedIn=active&&!noSubscription
+  schedule(true)
   for(const id of ['wyBtn','importNetease','listNetease','importHint'])if(el(id))el(id).hidden=noImport
   controls.hidden=noImport&&noSubscription
   el('subscribePlaylist').hidden=el('subscriptionActions').hidden=el('subscriptionHint').hidden=noSubscription

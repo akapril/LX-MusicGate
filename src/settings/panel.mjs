@@ -340,7 +340,8 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
   const rights=permissions(data.u),reason=denied(data,rights)
   if(reason)return fail(reason,403)
   if(subscriptionActions.includes(data.action)){
-   const {body,status}=await subscriptionRequest(data,subscriptions(data.u))
+   const sync=await jobs.settings().then(s=>s.subscriptionSync,()=>false)
+   const {body,status}=await subscriptionRequest(data,subscriptions(data.u),sync)
    return send(body,status)
   }
   if(backupActions.includes(data.action)){

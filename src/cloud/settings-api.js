@@ -60,7 +60,8 @@ async function dispatch(env,data,identity){
  if(reason)return Response.json({ok:false,message:reason},{status:403,headers:privateHeaders})
  if(subscriptionActions.includes(data.action)){
   const service=await cloudSubscriptions(db,u).catch(()=>null)
-  const {body,status}=await subscriptionRequest(data,service)
+  const sync=await cloudMaintenance(env).settings().then(s=>s.subscriptionSync,()=>false)
+  const {body,status}=await subscriptionRequest(data,service,sync)
   return Response.json(body,{status,headers:privateHeaders})
  }
  if(backupActions.includes(data.action)){

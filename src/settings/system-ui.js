@@ -80,6 +80,7 @@ function bindSystem(api){
     if(generation!==key)return
     if(!result?.ok||!result.settings)throw Error()
     fill(result.settings)
+    if(name==='Maintenance')el('tab-playlists').dispatchEvent(new CustomEvent('syncpolicy',{detail:result.settings.subscriptionSync}))
     loaded=true
     note(save?'设置已保存。':'')
    }catch{

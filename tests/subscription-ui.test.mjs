@@ -39,7 +39,7 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' manages subscripti
   if(action==='read')return route.fulfill({json:{ok:true,user:u,admin:u==='lx',scripts:[],config:{providers:['kw'],mode:'lx',script:''}}})
   calls.push(data)
   const respond=d=>route.fulfill({json:d})
-  if(action==='listSubscriptions')return respond(json(u==='lx'?[blocked,pending]:[]))
+  if(action==='listSubscriptions')return respond({...json(u==='lx'?[blocked,pending]:[]),automaticDisabled:u==='lx'})
   if(action==='subscribePlaylist'){
    if(offline)return route.abort()
    if(delay)await delay.promise
@@ -86,6 +86,8 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' manages subscripti
  await items.getByText('<i>已保留本地手动编辑</i>').waitFor()
  assert.equal(await items.locator('i,b').count(),0)
  assert.match(await items.innerText(),/暂停/)
+ assert.match(await page.innerText('#subscriptionHint'),/自动同步已关闭/)
+ assert.doesNotMatch(await items.innerText(),/下次检查/)
  assert.equal(attempted('syncSubscription').length,0)
  await checkLayout()
  await page.setViewportSize({width:1280,height:900})

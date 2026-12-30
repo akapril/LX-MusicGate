@@ -108,7 +108,7 @@ export function maintenance({store,chartInterval,cloud=false,chartCount,poolStat
    }
    const policy=await settings()
    if(action==='getMaintenanceSettings')return {status:200,body:{ok:true,settings:policy}}
-   let message=''
+   let message='',taskSucceeded
    if(action!=='listTasks'){
     if(typeof id!=='string'||id.length>100)return fail(400,'无效的任务。')
     if(!Object.hasOwn(titles,id)){
@@ -116,10 +116,12 @@ export function maintenance({store,chartInterval,cloud=false,chartCount,poolStat
      if(!item)return fail(404,'任务已不存在，请刷新列表。')
      const result=await item.control(action)
      if(!result)return fail(409,busy.message)
+     if(action==='runTask')taskSucceeded=result.completed===true
      message=result.message
     }else if(action==='runTask'){
      const result=await execute(id)
      if(result.busy)return fail(409,busy.message)
+     taskSucceeded=result.ok===true
      message=result.message
     }else{
      const paused=action==='pauseTask'
@@ -129,7 +131,7 @@ export function maintenance({store,chartInterval,cloud=false,chartCount,poolStat
    }
    const [charts,pool,rows]=await Promise.all([describe('charts',policy),describe('pool',policy),subscriptions()])
    const tasks=rows.map(({task})=>policy.subscriptionSync?task:{...task,nextRun:null,automaticDisabled:true})
-   return {status:200,body:{ok:true,tasks:[charts,pool,...tasks],message}}
+   return {status:200,body:{ok:true,tasks:[charts,pool,...tasks],message,taskSucceeded}}
   }catch{return fail(503,'暂时无法读取或更新任务，请稍后重试。')}
  }
  async function errors(){

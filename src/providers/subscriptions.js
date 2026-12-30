@@ -84,13 +84,13 @@ async function syncOne(id,service,{scheduled=false,continuation=false,initial=fa
  }
 }
 
-export async function subscriptionRequest(data,service){
+export async function subscriptionRequest(data,service,scheduled=true){
  const fail=(message,status=400)=>({status,body:{ok:false,message}})
  if(!service)return fail('当前账号的歌单库不可用。',503)
  const {store,search}=service
  try{
   const {action}=data
-  const respond=async(result={})=>({status:200,body:{ok:true,next:null,...result,subscriptions:await store.list()}})
+  const respond=async(result={})=>({status:200,body:{ok:true,next:null,...result,...(scheduled?{}:{automaticDisabled:true}),subscriptions:await store.list()}})
   if(action==='listSubscriptions')return await respond()
   const add=action==='subscribePlaylist'
   const id=add?subscriptionId(data.input):data.id
@@ -103,7 +103,7 @@ export async function subscriptionRequest(data,service){
    if(!await store.has(id))return fail('未找到此订阅。',404)
    const paused=action==='pauseSubscription'
    if(!await store.pause(id,paused))return fail('订阅状态已变化，请刷新列表。',409)
-   return await respond({message:paused?'已暂停同步，保留当前进度。':'已恢复同步，后台将继续处理。'})
+   return await respond({message:paused?'已暂停同步，保留当前进度。':scheduled?'已恢复同步，后台将继续处理。':'已恢复订阅，自动同步已关闭，可手动同步。'})
   }
   if(!search)return fail('当前未开启在线搜索。')
   if(add){
@@ -147,9 +147,9 @@ export function subscriptionTask(row,service){
    durationMs:previous?.durationMs??null,processed:s.processed,total:s.total},
   async control(action){
    if(action==='runTask'){
-    if(!service.search)return {message:'当前未开启在线搜索。'}
+    if(!service.search)return {completed:false,message:'当前未开启在线搜索。'}
     const result=await syncOne(s.id,service,{revision:row.revision})
-    return {message:result.message}
+    return {completed:Object.hasOwn(result,'next'),message:result.message}
    }
    const stop=action==='pauseTask'
    if(!await service.store.pause(s.id,stop,row.revision))return null
