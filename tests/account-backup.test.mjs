@@ -150,3 +150,24 @@ test('backup refuses too-large inputs before a transaction and a guest cannot im
   assert.equal((await send('restoreBackup',{backup:{...sample,username:'guest',settings:undefined},confirm:true,restoreSettings:true},'guest')).status,403)
  }
 })
+
+for(const platform of ['Node','Cloud']){
+ test(platform+' imports songs from auto mode backups and validates settings before writing',async t=>{
+  const {send,reload}=service(t,platform)
+  const backup=structuredClone(sample)
+  backup.settings.streamMode='auto'
+  assert.equal((await send('previewBackup',{backup})).status,200)
+  const restore=restoreSettings=>send('restoreBackup',{backup,confirm:true,restoreSettings})
+  if(platform==='Cloud'){
+   assert.equal((await restore(true)).status,400)
+   assert.equal((await send('exportBackup')).backup.tracks.length,0)
+   assert.equal((await restore(false)).status,200)
+  }else{
+   assert.equal((await restore(true)).status,200)
+   reload()
+  }
+  const result=(await send('exportBackup')).backup
+  assert.deepEqual(result.tracks,sample.tracks)
+  assert.equal(result.settings.streamMode==='auto',platform==='Node')
+ })
+}
