@@ -1,11 +1,13 @@
 import {stripParens,matchesFallbackTrack,storedFallbackTracks} from '../shared/track-match.js'
+import {isIP} from 'node:net'
+import {isPublic} from './source-import.mjs'
 import {toDirectHttpsUrl} from '../shared/playback-url.js'
 import {sourceRank as rank,validPlatform} from '../shared/lx-platforms.js'
 import {createHistory,createPlaybackStats,probeTrack,audioDetails,failure} from '../shared/diagnostics.js'
 import {createSourceHealth} from '../shared/source-health.js'
 import {waitForLookup} from '../shared/playback-policy.js'
 import {enabledScripts} from './lx-scripts.js'
-import {openPublic,followPublic,maxRedirects,readLimited,isAudioMime,isHtmlLike,isOggStream,pickAudioContentType} from './stream-http.mjs'
+import {parsePublicUrl,openPublic,followPublic,maxRedirects,readLimited,isAudioMime,isHtmlLike,isOggStream,pickAudioContentType} from './stream-http.mjs'
 import {getHostCircuit,resetHostCircuit} from './stream-port.mjs'
 import {createStreamProxy,privateHeaders} from './stream-proxy.mjs'
 import {createStreamResolver} from './stream-resolver.mjs'
@@ -15,8 +17,31 @@ export {parsePublicUrl} from './stream-http.mjs'
 export {createLXPort} from './stream-port.mjs'
 export {transcodeOggToMp3} from './stream-proxy.mjs'
 
+const modes=['proxy','redirect','auto']
+const musicCdn=/(?:^|\.)(?:kuwo\.cn|qqmusic\.qq\.com|kugou\.com|music\.126\.net|migu\.cn)$/i
+
+function redirectTarget(req,target,mode){
+ if(mode==='proxy'||!['GET','HEAD'].includes(req.method))return
+ const https=toDirectHttpsUrl(target)
+ if(!https)return
+ try{
+  const {url,host}=parsePublicUrl(https)
+  const family=isIP(host)
+  if(family&&!isPublic({address:host,family})||/\.ts\.net\.?$/i.test(host))return
+  if(mode==='auto'){
+   // Avoid a speculative CDN connection for ordinary starts. Keep byte probes,
+   // seeks, clients sensitive to redirects and custom endpoints on the NAS.
+   const range=req.headers.get('range')
+   if(req.method!=='GET'||range&&range!=='bytes=0-'||req.headers.has('if-range')||
+      /CFNetwork|AVFoundation|iPhone|iPad|iPod|AppleCoreMedia/i.test(req.headers.get('user-agent')||''))return
+   if(https!==target||url.port||!musicCdn.test(host)||/\.(ogg|oga|opus)$/i.test(url.pathname))return
+  }
+  return https
+ }catch{return}
+}
+
 export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',open=openPublic,persist,fallbackSearch,transcodeOgg=true,ffmpegPath,helper}={}){
- let streamMode=mode==='redirect'?'redirect':'proxy'
+ let streamMode=modes.includes(mode)?mode:'proxy'
  const history=createHistory()
  const playback=createPlaybackStats()
  const health=createSourceHealth()
@@ -41,7 +66,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
  }
  function set(nextEnabled,nextMode){
   if(typeof nextEnabled!=='boolean')return null
-  const normalizedMode=nextMode==='redirect'?'redirect':nextMode==='proxy'?'proxy':streamMode
+  const normalizedMode=modes.includes(nextMode)?nextMode:streamMode
   if(nextEnabled&&!available())return null
   enabled=nextEnabled
   streamMode=normalizedMode
@@ -91,8 +116,8 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
    if(req.signal?.aborted)return new Response(null,{status:499,headers:privateHeaders})
    if(!targetUrl||targetUrl===lastUrl||finished?.())return null
    lastUrl=targetUrl
-   const directHttps=toDirectHttpsUrl(targetUrl)
-   if(streamMode==='redirect'&&canRedirect&&directHttps){
+   const directHttps=canRedirect&&redirectTarget(req,targetUrl,streamMode)
+   if(directHttps){
     return selected(new Response(null,{status:302,headers:{...privateHeaders,Location:directHttps,'Content-Length':'0','X-LX-Source':sourceLabel}}))
    }
    const started=Date.now()
@@ -254,7 +279,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   resetHostCircuit(){resetHostCircuit();health.reset()},
   get enabled(){return available()&&enabled},
   get mode(){return streamMode},
-  restoreMode(next){streamMode=next;reset()},
+  restoreMode(next){streamMode=modes.includes(next)?next:'proxy';reset()},
   get configured(){return enabled},
   supports:source=>{
    if(!available()||!enabled)return false
