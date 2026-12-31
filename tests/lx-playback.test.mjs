@@ -41,7 +41,7 @@ async function fixture(t,rest={}){
  const settings=async(...args)=>(await send(...args)).json()
  const call=(a,p={},method='GET',headers={})=>worker.fetch(new Request('http://localhost/rest/'+a+'.view?'+new URLSearchParams({u:'lx',p:pass,f:'json',...p}),{method,headers}),env)
  const api=async(...args)=>(await(await call(...args)).json())['subsonic-response']
- const search=async query=>(await api('search3',{query,songCount:100})).searchResult3.song
+ const search=async query=>(await api('search3',{query,songCount:100,albumCount:0})).searchResult3.song
  const config={providers:['kw','tx','kg'],mode:'lx',script,quality:'auto'}
  assert((await settings('save',{config})).ok)
  assert((await settings('setLXRedirect',{enabled:true})).ok)

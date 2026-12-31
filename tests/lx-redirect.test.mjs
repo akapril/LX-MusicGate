@@ -143,7 +143,7 @@ test('a simulated upstream response for a different file does not use the standa
  const call=(name,p={})=>worker.fetch(new Request('https://local.invalid/rest/'+name+'.view?'+new URLSearchParams({u:'lx',p:pw,f:'json',...p})),env)
  await setting('save',{config:{providers:['kw'],mode:'lx',quality:'auto',script}})
  await setting('setLXRedirect',{enabled:true})
- const search=(await(await call('search3',{query:row.title})).json())['subsonic-response']
+ const search=(await(await call('search3',{query:row.title,albumCount:0})).json())['subsonic-response']
  const song=search.searchResult3.song.find(item=>item.id.startsWith('lx-'))
  assert(song)
  const r=await call('stream',{id:song.id})
