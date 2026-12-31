@@ -11,6 +11,62 @@ export const playlistBatchesJs=String.raw`async function importBatches(requestBa
 }`
 
 export const sourceActionsJs=String.raw`const serviceRoot=byId('serviceRoot'),serviceToken=byId('serviceToken')
+function bindAdminDiagnostics(table,reasons){
+ const card=byId('adminDiagnostics'),clean=byId('cleanupMissing')
+ const buttons=['selfCheck','failureStats','previewMissing','cleanupMissing'].map(byId)
+ const lock=value=>buttons.forEach(button=>button.disabled=value)
+ const rate=r=>[r.failures+'/'+r.attempts,Math.round(r.failureRate*1000)/10+'%',reasons[r.lastReason]||r.lastReason]
+ let preview
+ async function run(action){
+  if(card.hidden||!auth||byId('tab-diagnostics').hidden)return
+  const remove=action==='cleanupMissing',cleanup=remove||action==='previewMissing'
+  if(remove&&(!preview||!confirm('确认从 '+preview.playlistsAffected+' 张歌单中移除 '+preview.items.length+' 条失效引用？此操作无法撤销。')))return
+  const current=version,status=byId(cleanup?'cleanupStatus':action==='selfCheck'?'protocolResults':'failedPlatforms')
+  const fields=cleanup?{dryRun:!remove,preview:remove?preview.preview:undefined}:{}
+  lock(true)
+  status.textContent=remove?'正在清理…':'正在检查…'
+  if(cleanup){
+   preview=null
+   clean.hidden=true
+   byId('missingItems').replaceChildren()
+  }
+  if(action==='failureStats')byId('failedTracks').replaceChildren()
+  try{
+   const data=await send(cleanup?'cleanupMissing':action,fields)
+   if(current!==version)return
+   if(action==='selfCheck'){
+    table('protocolResults',['接口','状态','耗时','数量','备注'],data.results.map(r=>[
+     r.action,r.ok?(r.status?'通过':'跳过'):'失败',r.ms+' ms',r.count,r.note
+    ]),'暂无自检结果')
+   }else if(action==='failureStats'){
+    const headers=['失败/尝试','失败率','最近原因']
+    table('failedPlatforms',['平台',...headers],data.platforms.map(r=>[names[r.source]||r.source,...rate(r)]),'暂无解析记录')
+    table('failedTracks',['歌曲 · 歌手','平台',...headers],data.tracks.map(r=>[
+     [r.title||r.trackId,r.artist].filter(Boolean).join(' · '),names[r.source]||r.source,...rate(r)
+    ]),'暂无失败曲目')
+   }else if(remove){
+    status.textContent='已从 '+data.playlistsAffected+' 张歌单移除 '+data.removed+' 条失效引用。'
+   }else{
+    status.textContent=data.items.length?'发现 '+data.items.length+' 条失效引用，涉及 '+data.playlistsAffected+' 张歌单。':'未发现失效条目。'
+    if(!data.items.length)return
+    table('missingItems',['账号','歌单','序号','曲目 ID'],data.items.map(r=>[r.username,r.name||r.playlistId,r.index+1,r.trackId]))
+    if(data.dryRun&&data.preview){
+     preview=data
+     clean.hidden=false
+    }
+   }
+  }catch(e){if(current===version)status.textContent=errorText(e)}
+  finally{if(current===version)lock(false)}
+ }
+ for(const button of buttons)button.onclick=()=>run(button.id)
+ return ()=>{
+  preview=null
+  card.open=false
+  card.hidden=clean.hidden=true
+  lock(false)
+  for(const box of card.querySelectorAll('.diagTable,#cleanupStatus'))box.replaceChildren()
+ }
+}
 function validateServiceRoot(root){
  const message='请输入公开 HTTPS 根地址，仅限 443 端口，不含账号、查询参数或片段。'
  https(root,message,true)

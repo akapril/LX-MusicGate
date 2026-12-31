@@ -278,7 +278,7 @@ function bindDiagnostics(api,session=()=>0){
    const tr=grid.insertRow()
    for(const value of values){
     const cell=document.createElement(values===headers?'th':'td')
-    cell.textContent=value||'—'
+    cell.textContent=value===0?'0':value||'—'
     tr.append(cell)
    }
   }
@@ -342,7 +342,8 @@ function bindDiagnostics(api,session=()=>0){
  for(const id of ['clearCache','resetCircuit','probeFunctionGraph'])el(id).onclick=()=>run(id)
  el('probeForm').onsubmit=event=>{event.preventDefault();run('probeTrack')}
  el('tab-diagnostics').addEventListener('showdiagnostics',()=>run('diagnostics'))
- return ()=>{lock(false);renderNode(null)}
+ const resetAdmin=el('adminDiagnostics')&&bindAdminDiagnostics(table,reasons)
+ return ()=>{lock(false);renderNode(null);resetAdmin?.()}
 }
 `
 
@@ -406,6 +407,7 @@ function configureTabs(admin){
  el('tab-playlists').querySelector('span').textContent=admin?'歌单与榜单':'我的歌单'
  menu.parentNode.classList.toggle('personal',!admin)
  el('sourceOverview').hidden=el('poolCard').hidden=!admin
+ if(el('adminDiagnostics'))el('adminDiagnostics').hidden=!admin
  el('guestNote').hidden=admin
  selectTab(el('tab-overview'))
 }
