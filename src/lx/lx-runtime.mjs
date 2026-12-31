@@ -261,7 +261,12 @@ async function identify(result,{allowedIds,approveUrl}){
  if(typeof id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(id))reject()
  return id
 }
-let running=0
+let running=0,peak=0
+export function takeWorkerPeak(){
+ const result=peak
+ peak=running
+ return result
+}
 function isolated(script,input,capabilities){
  // The worker is a separate entry beside this module, both in source and in dist/.
  const file=new URL('./lx-runtime.mjs',import.meta.url)
@@ -328,6 +333,7 @@ async function execute(script,input,capabilities){
  if(typeof script!=='string'||!script.trim()||Buffer.byteLength(script)>256*1024||script.includes('\0'))reject()
  if(running>=8)reject()
  running++
+ peak=Math.max(peak,running)
  try{
   return await isolated(script,input,capabilities)
  }catch{reject()}

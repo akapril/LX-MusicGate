@@ -62,7 +62,7 @@ export function failureStats(logs){
 }
 
 // One bounded, anonymous sample per LX stream start, regardless of resolver fan-out.
-export function createPlaybackStats(now=Date.now){
+export function createPlaybackStats(now=Date.now,onSample){
  const limit=200,samples=[]
  async function measure(req,play){
   const sample={}
@@ -80,6 +80,7 @@ export function createPlaybackStats(now=Date.now){
     const redirect=status===302,ok=redirect||status===200||status===206
     samples.push({ms:Math.max(0,now()-start),ok,redirect,cache:ok&&!!sample.cacheHit,
      fallback:ok&&!!sample.fallback,retried:!!sample.retried})
+    onSample?.(samples.at(-1))
     if(samples.length>limit)samples.shift()
    }
   }
