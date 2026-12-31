@@ -26,6 +26,7 @@ import {createLXStream,createLXPort,openPublic} from '../lx/lx-stream.mjs'
 import {probeScript} from '../lx/script-probe.js'
 import {createLXExtras} from '../lx/lx-extras.mjs'
 import {createLXCharts} from '../providers/lx-charts.mjs'
+import {searchNeteasePlaylists} from '../providers/netease-core.js'
 import {parseNeteaseInput,fetchNeteaseUserPlaylists,importNeteasePlaylist,readJson as readPlaylistJson} from '../providers/netease-import.mjs'
 import {authorizedService} from '../library/authorized-service.mjs'
 import {connectedLibrary} from '../library/connected-library.mjs'
@@ -457,6 +458,15 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
   if(data.action==='read'){
    if(!admin)return send({ok:true,user:data.u,admin,display,scripts:[],...restricted(rights)})
    return send({ok:true,dashboard:true,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
+  }
+  if(data.action==='searchNeteasePlaylists'){
+   try{
+    const playlists=await searchNeteasePlaylists(data.query,url=>readPlaylistJson(url,open))
+    return send({ok:true,playlists})
+   }catch(e){
+    if(e.code==='INVALID_QUERY')return fail('请输入 1 至 100 个字符的歌单关键词。')
+    return fail('暂时无法搜索网易云歌单，请稍后重试。',502)
+   }
   }
   if(data.action==='listNeteasePlaylists'){
    const parsed=parseNeteaseInput(data.input,'uid')

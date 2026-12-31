@@ -24,7 +24,7 @@ export function denied(data,rights){
  if(!rights.subscriptions&&subscriptionActions.includes(action))return '此账号未开放歌单订阅。'
  if(!rights.backup&&backupActions.includes(action))return '此账号未开放个人备份与恢复。'
  if(!rights.import){
-  if(['listNeteasePlaylists','importNeteasePlaylist','importNetease'].includes(action))return '此账号未开放歌单导入。'
+  if(['searchNeteasePlaylists','listNeteasePlaylists','importNeteasePlaylist','importNetease'].includes(action))return '此账号未开放歌单导入。'
   if(['previewBackup','restoreBackup'].includes(action)&&(data.backup?.playlists?.length||data.backup?.tracks?.length)){
    return '此账号未开放歌单导入，无法恢复含歌单或曲目的备份。'
   }

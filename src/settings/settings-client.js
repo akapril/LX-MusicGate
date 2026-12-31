@@ -66,7 +66,6 @@ function busy(active){
 }
 function clear(secretMessage){
  byId('neteaseInput').value=''
- notice('neteaseList','')
  notice('neteaseMessage','')
  byId('probeQuery').value=''
  for(const id of ['playbackStats','sourceHealth','cacheStats','healthStatus','resolveLogs','circuitTable','probeResult','sourceSummary','searchSummary','poolInfo','poolMessage','userMessage'])byId(id).textContent=''
