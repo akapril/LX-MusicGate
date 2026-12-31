@@ -234,5 +234,22 @@ export function discovery(db,username='lx'){
   }
   return null
  }
- return {handle,decorate}
+ function decorateRatings(action,result){
+  if(!result||typeof result!=='object'||result.error)return result
+  const map=new Map(ratings.all().map(r=>[r.id,r.rating]))
+  if(!map.size)return result
+  const apply=item=>{
+   if(!item||typeof item!=='object')return
+   const r=map.get(item.id)
+   if(r){item.userRating=r;item.averageRating=r}
+  }
+  if(action==='getArtist')apply(result.artist)
+  else if(action==='getArtists')for(const idx of result.artists?.index||[])for(const a of idx.artist||[])apply(a)
+  else if(action==='getAlbum')apply(result.album)
+  else if(action==='getAlbumList'||action==='getAlbumList2'){
+   for(const a of (result.albumList||result.albumList2)?.album||[])apply(a)
+  }
+  return result
+ }
+ return {handle,decorate,decorateRatings}
 }

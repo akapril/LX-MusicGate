@@ -2,7 +2,7 @@ import {fetchPool,poolDue} from '../providers/discovery-pool.js'
 import {neteaseRow,kugouRows,kugouUrl} from '../providers/chart-tracks.js'
 import {defaultHeaders,readNeteasePlaylist} from '../providers/netease-core.js'
 import {kugouCharts,neteaseCharts,displaySettings} from '../settings/display-settings.js'
-import {digest32} from './track.js'
+import {decodeHtml,digest32} from './track.js'
 import {functionGraph} from './functiongraph.js'
 
 const chartDefs=[
@@ -115,10 +115,10 @@ export async function refreshChartsInD1(env){
      coverUrl=typeof (data.v9_pic2||data.pic)==='string'?(data.v9_pic2||data.pic).replace(/^http:\/\//i,'https://').replace('/120/','/300/'):null
      for(const item of (data.musiclist||[]).slice(0,100)){
       const rid=String(item?.id||'').replace(/^MUSIC_/i,'').trim()
-      const title=String(item?.name||'').trim(),artist=String(item?.artist||'').trim()
+      const title=decodeHtml(item?.name),artist=decodeHtml(item?.artist)
       if(!/^\d+$/.test(rid)||!title||!artist)continue
       const duration=Math.round(Number(item?.song_duration)||Number(item?.duration)||0)
-      tracks.push({id:'lx-'+digest32(['kw',rid]),source:'kw',sourceId:rid,title,artist,album:String(item?.album||'').trim(),duration,refs:{rid},coverUrl:null})
+      tracks.push({id:'lx-'+digest32(['kw',rid]),source:'kw',sourceId:rid,title,artist,album:decodeHtml(item?.album),duration,refs:{rid},coverUrl:null})
      }
     }else{
      coverUrl=typeof (data.topinfo?.pic_v12||data.topinfo?.pic_album)==='string'?(data.topinfo?.pic_v12||data.topinfo?.pic_album).replace(/^http:\/\//i,'https://'):null

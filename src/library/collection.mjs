@@ -1,5 +1,6 @@
 import {playTotals} from '../shared/admin-dashboard.js'
 import {collectionSubscriptions} from './subscriptions.mjs'
+import {sortPlaylistsByOrder} from '../shared/subscription-store.js'
 import {collectionBackup} from './account-backup.mjs'
 import {validPlatform} from '../shared/lx-platforms.js'
 import {refsForStorage,storedFallbackTracks} from '../shared/track-match.js'
@@ -377,7 +378,9 @@ export function collection(file,{recommendations=false,username='lx'}={}){
             return {}
           }
           case 'getPlaylists':{
-            const lists=allLists.all().map(r=>playlist(r,false))
+            let orderRows=[]
+            try{orderRows=db.prepare('SELECT sourceId,position FROM playlist_order WHERE username=?').all(username)}catch{}
+            const lists=sortPlaylistsByOrder(allLists.all(),orderRows).map(r=>playlist(r,false))
             const daily=mix&&recommendation(false)
             if(daily)lists.push(daily)
             if(Array.isArray(charts))lists.push(...charts.map(c=>chartPlaylist(c,false)))
@@ -429,7 +432,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       }
       const result=operation()
       if(stars.size)mark(result)
-      return result
+      return history.decorateRatings(action,result)
     }
     try{
       if(mutations.has(action)){valid(method!=='HEAD');return atomic(work)}

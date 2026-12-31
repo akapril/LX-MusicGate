@@ -1,7 +1,7 @@
 import {randomUUID,createHash} from 'node:crypto'
 import {syncPlaylistBatch} from './playlist-sync.js'
 
-export const subscriptionActions=['listSubscriptions','subscribePlaylist','syncSubscription','unsubscribePlaylist','pauseSubscription','resumeSubscription','retryFailedSubscriptions']
+export const subscriptionActions=['listSubscriptions','subscribePlaylist','syncSubscription','unsubscribePlaylist','pauseSubscription','resumeSubscription','retryFailedSubscriptions','retryUnmatchedSubscriptions','setPlaylistOrder']
 const minute=60000,hour=60*minute,day=24*hour
 const iso=ms=>new Date(ms).toISOString()
 const failures={
@@ -94,11 +94,43 @@ export async function subscriptionRequest(data,service,scheduled=true){
   const {action}=data
   const respond=async(result={})=>({status:200,body:{ok:true,next:null,...result,...(scheduled?{}:{automaticDisabled:true}),subscriptions:await store.list()}})
   if(action==='listSubscriptions')return await respond()
+  if(action==='setPlaylistOrder'){
+   if(data.moveId!==undefined){
+    const pid=subscriptionId(data.moveId)
+    const to=Number(data.to)
+    if(typeof pid!=='string'||!/^[1-9]\d{0,19}$/.test(pid))return fail('无效的网易云歌单 ID。')
+    if(!Number.isSafeInteger(to)||to<1||to>2000)return fail('请输入 1 至 2000 之间的排序位置。')
+    if(!await store.has(pid))return fail('未找到此订阅。',404)
+    const current=(await store.list()).map(r=>String(r.id)).filter(x=>x!==pid)
+    const idx=Math.min(current.length,to-1)
+    current.splice(idx,0,pid)
+    const saved=await store.saveOrder(current)
+    if(!saved)return fail('未能保存歌单顺序，请重试。',403)
+    return await respond({saved,position:idx+1,message:idx===0?'已置顶该歌单，播放器刷新歌单列表后生效。':'已移动到第 '+(idx+1)+' 位，播放器刷新歌单列表后生效。'})
+   }
+   if(!Array.isArray(data.ids)||!data.ids.length||data.ids.length>2000)return fail('请提供 1 至 2000 个有效的网易云歌单 ID。')
+   const ids=[],seen=new Set()
+   for(const raw of data.ids){
+    const pid=subscriptionId(raw)
+    if(typeof pid!=='string'||!/^[1-9]\d{0,19}$/.test(pid))return fail('包含无效的网易云歌单 ID。')
+    if(!seen.has(pid)){seen.add(pid);ids.push(pid)}
+   }
+   const saved=await store.saveOrder(ids)
+   if(!saved)return fail('未能保存歌单顺序，请重试。',403)
+   return await respond({saved,message:'已按网易云顺序记录 '+saved+' 张歌单，播放器刷新歌单列表后生效。'})
+  }
   if(action==='retryFailedSubscriptions'){
    const retried=await store.retryFailed()
    const message=retried?
     (scheduled?'已将 '+retried+' 张失败订阅加入后台重试队列。':'已重置 '+retried+' 张失败订阅；自动同步已关闭，请点击「立即同步」。'):
     '当前没有需要重试的失败订阅。'
+   return await respond({retried,message})
+  }
+  if(action==='retryUnmatchedSubscriptions'){
+   const retried=await store.retryUnmatched()
+   const message=retried?
+    (scheduled?'已将 '+retried+' 张含未匹配曲目的已同步订阅加入后台重排队列。':'已重置 '+retried+' 张订阅；自动同步已关闭，请点击「立即同步」。'):
+    '当前没有含未匹配曲目的已同步订阅。'
    return await respond({retried,message})
   }
   const add=action==='subscribePlaylist'
@@ -146,16 +178,19 @@ export async function subscriptionRequest(data,service,scheduled=true){
 // per invocation since each song can consume three outbound requests.
 export async function runDueSubscriptions(rows,getService,budget=1){
  const start=Date.now(),queue=[...rows]
+ let ran=0
  while(queue.length&&budget>0&&Date.now()-start<20000){
   budget--
   const {username,sourceId,resume}=queue.shift()
   try{
    const service=getService(username)
    if(!service?.search)continue
+   ran++
    const result=await syncOne(sourceId,service,resume?{continuation:true,automatic:true}:{scheduled:true})
    if(result.next)queue.push({username,sourceId,resume:true})
   }catch{console.warn('Playlist sync deferred')}
  }
+ return ran>0&&(queue.length>0||budget<=0||Date.now()-start>=20000)
 }
 
 // The administrator can manage a subscription by an opaque task reference.

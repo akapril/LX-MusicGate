@@ -1,4 +1,5 @@
 import {neteaseRow,kugouRows,kugouUrl} from './chart-tracks.js'
+import {decodeHtml} from '../shared/track.js'
 // Read-only public chart/ranking playlists for Subsonic/StreamMusic.
 // Uses anonymous public metadata endpoints with SSRF-safe transport and memory caching.
 import {createHash} from 'node:crypto'
@@ -79,14 +80,14 @@ export function createLXCharts({open=openPublic,primeCover,limit=100,helper}={})
    const list=Array.isArray(data.musiclist)?data.musiclist:[]
    for(const item of list.slice(0,limit)){
     const rid=String(item?.id||'').replace(/^MUSIC_/i,'').trim()
-    const title=String(item?.name||'').trim()
-    const artist=String(item?.artist||'').trim()
+    const title=decodeHtml(item?.name)
+    const artist=decodeHtml(item?.artist)
     if(!/^\d{1,24}$/.test(rid)||!title||!artist)continue
     const duration=Number(item?.song_duration)||Number(item?.duration)||0
     const row={
      id:'lx-'+digest(['kw',rid]),
      source:'kw',sourceId:rid,title,artist,
-     album:String(item?.album||'').trim(),
+     album:decodeHtml(item?.album),
      duration:duration>0?Math.round(duration):0,
      refs:{rid}
     }

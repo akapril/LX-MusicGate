@@ -18,6 +18,7 @@ ${scriptControlsStyles}
 #reloadSubscriptions{margin-bottom:10px;font-size:14px}
 .subToolbar{flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .subToolbar input[type=search]{flex:1;min-width:140px}
+.subToolbar select{flex:none;min-height:44px;padding:8px 12px;border:1px solid var(--rule);border-radius:12px;background:var(--panel);font-size:14px}
 .subPager{margin-top:12px;justify-content:space-between;align-items:center}
 .subPager small{margin:0;text-align:center}
 #subscriptionList article{padding:14px;border-radius:12px;background:var(--entry)}

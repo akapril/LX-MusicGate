@@ -27,7 +27,7 @@ async function fixture(t,cloud){
  }
  const search=q=>{
   const n=q.match(/样本(\d+)/)?.[1]
-  return n?[{source:'kw',sourceId:n,title:'样本'+n,artist:'测试组',duration:180,refs:{rid:n}}]:[]
+  return n&&!source.unmatchedIds?.has(Number(n))?[{source:'kw',sourceId:n,title:'样本'+n,artist:'测试组',duration:180,refs:{rid:n}}]:[]
  }
  const env={MUSIC_PASS:'fixture',USERS_JSON:'{"guest":"fixture"}'}
  let dispatch,scheduled,restart,sql
@@ -106,7 +106,7 @@ async function fixture(t,cloud){
    sql.prepare(q+' WHERE id=?').run(id)
   }else stores.guest.handle(remove?'deletePlaylist':'updatePlaylist',new URLSearchParams({id,playlistId:id,songIndexToRemove:'0'}),[],'GET')
  }
- return {send,source,scheduled:event=>scheduled(event),restart,titles,edit,importAction:cloud?'importNetease':'importNeteasePlaylist'}
+ return {send,source,scheduled:event=>scheduled(event),restart,titles,edit,database,stores,importAction:cloud?'importNetease':'importNeteasePlaylist'}
 }
 
 for(const cloud of [false,true]){
@@ -560,4 +560,76 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' retryFailedSubscri
  assert.equal(after['16'].status,'ready')
  assert.equal(after['15'].status,'conflict')
  assert.equal(after['17'].paused,true)
+})
+
+for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' retryUnmatchedSubscriptions requeues only active ready playlists with misses',async t=>{
+ const {send,source,scheduled}=await fixture(t,cloud)
+ let now=Date.now()
+ t.mock.method(Date,'now',()=>now)
+ // Playlist 18 finishes completely (3/3). Playlist 19 misses track 4 (2/3).
+ const full=await send('subscribePlaylist',{input:'18'})
+ assert.equal(full.subscriptions.find(r=>r.id==='18').matched,3)
+ source.ids=[1,91,3]
+ source.unmatchedIds=new Set([91])
+ const partial=await send('subscribePlaylist',{input:'19'})
+ const r19=partial.subscriptions.find(r=>r.id==='19')
+ assert.equal(r19.status,'ready')
+ assert.equal(r19.matched,2)
+ assert.equal(r19.total,3)
+ // Pause playlist 20 so it is ignored even with unmatched tracks.
+ source.ids=[1,92,3]
+ source.unmatchedIds=new Set([92])
+ await send('subscribePlaylist',{input:'20'})
+ assert.equal((await send('pauseSubscription',{id:'20'})).code,200)
+ const requeued=await send('retryUnmatchedSubscriptions')
+ assert.equal(requeued.code,200)
+ assert.equal(requeued.retried,1)
+ const byId=Object.fromEntries(requeued.subscriptions.map(r=>[r.id,r]))
+ assert.equal(byId['18'].status,'ready')
+ assert.equal(byId['19'].status,'syncing')
+ assert.equal(byId['20'].paused,true)
+ assert.equal(byId['20'].status,'ready')
+ // Advance past negative search cache TTL so Cloud retries fresh too.
+ source.ids=[1,91,3]
+ source.unmatchedIds=new Set()
+ now+=20000
+ await scheduled()
+ const after=Object.fromEntries((await send('listSubscriptions')).subscriptions.map(r=>[r.id,r]))
+ assert.equal(after['19'].status,'ready')
+ assert.equal(after['19'].matched,3)
+ assert.equal(after['20'].paused,true)
+})
+
+for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' setPlaylistOrder persists NetEase order and sorts getPlaylists',async t=>{
+ const {send,database,stores}=await fixture(t,cloud)
+ const s31=await send('subscribePlaylist',{input:'31'})
+ const s32=await send('subscribePlaylist',{input:'32'})
+ const s33=await send('subscribePlaylist',{input:'33'})
+ const idOf=res=>res.subscriptions.find(r=>['31','32','33'].includes(r.id)&&r.playlistId)
+ const id31=s31.subscriptions.find(r=>r.id==='31').playlistId
+ const id32=s32.subscriptions.find(r=>r.id==='32').playlistId
+ const id33=s33.subscriptions.find(r=>r.id==='33').playlistId
+ assert.equal((await send('setPlaylistOrder',{ids:[]})).code,400)
+ assert.equal((await send('setPlaylistOrder',{ids:['bad']})).code,400)
+ const saved=await send('setPlaylistOrder',{ids:['33','31','32','33']})
+ assert.equal(saved.code,200)
+ assert.equal(saved.saved,3)
+ const rows=database(db=>db.prepare('SELECT sourceId,position FROM playlist_order ORDER BY position').all())
+ assert.deepEqual(rows.map(r=>[r.sourceId,r.position]),[['33',0],['31',1],['32',2]])
+ if(!cloud){
+  const list=stores.guest.handle('getPlaylists',new URLSearchParams(),[],'GET').playlists.playlist
+  assert.deepEqual(list.map(p=>p.id),[id33,id31,id32])
+ }
+ // Move 32 to position 1 (pin) and verify both list() and getPlaylists update.
+ assert.equal((await send('setPlaylistOrder',{moveId:'32',to:0})).code,400)
+ assert.equal((await send('setPlaylistOrder',{moveId:'999999',to:1})).code,404)
+ const moved=await send('setPlaylistOrder',{moveId:'32',to:1})
+ assert.equal(moved.code,200)
+ assert.equal(moved.position,1)
+ assert.deepEqual(moved.subscriptions.map(r=>[r.id,r.sortOrder]),[['32',0],['33',1],['31',2]])
+ if(!cloud){
+  const list=stores.guest.handle('getPlaylists',new URLSearchParams(),[],'GET').playlists.playlist
+  assert.deepEqual(list.map(p=>p.id),[id32,id33,id31])
+ }
+ void idOf
 })

@@ -22,16 +22,29 @@ import {isSafePublicHttpUrl} from './cloud-lx-wasm.js'
 import {privateHeaders,md5Hex,safeEq} from './auth.js'
 import {accountIdentity,recordActivity} from './accounts.js'
 import {syncCloudSubscriptions} from './subscriptions.js'
+import {sortPlaylistsByOrder} from '../shared/subscription-store.js'
 import {handleApi,refreshCloudScripts} from './settings-api.js'
 import {queueSelection,restoreQueue} from '../shared/play-queue.js'
 import {saveSearchedPlaylist,findTracks,persistTracks,findTrack,findTrackByMeta,beginCatalogRead,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
 import {searchAll} from './search.js'
+import {createArtistInfoFetcher} from '../providers/artist-info.js'
 import {fetchCoverUrl,fetchCoverImage,primeCoverUrls,fetchLyrics,parseStructured} from './extras.js'
 import {cloudMaintenance} from './maintenance.js'
 import {preferences,loadPool,loadCharts,cachedCharts} from './discovery.js'
 import {history,playback,getActiveScript,ensureCircuitHydrated,resolveWithFallback,hasRecentFailure,evictTrackUrl} from './playback.js'
 
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const fetchCloudArtistInfo=createArtistInfoFetcher({readText:async url=>{
+ const res=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0'},redirect:'manual',signal:AbortSignal.timeout(2500)})
+ if(res.status!==200||!res.body)return null
+ const chunks=[];let size=0
+ for await(const chunk of res.body){
+  size+=chunk.byteLength
+  if(size>262144)return null
+  chunks.push(chunk)
+ }
+ return Buffer.concat(chunks.map(c=>Buffer.from(c)),size).toString('utf8')
+}})
 
 function toXml(k,v){
  if(Array.isArray(v)){
@@ -256,17 +269,18 @@ export default {
 
   const dailyForUser=detail=>cloudDaily(db,currentUser,ensureCharts,ensureStars,toSong,detail)
   if(action==='getPlaylists'){
-   const [charts,plRes]=await Promise.all([
+   const [charts,plRes,orderRes]=await Promise.all([
     display.includeChartsInPlaylists?ensureCharts():[],
     // Drive the join from the list. Otherwise SQLite can rescan its JSON
     // for every track in the user's entire collection.
-    db.prepare(`SELECT id,name,comment,shared,created,changed,
+    db.prepare(`SELECT id,name,comment,shared,created,changed,importKey,
      json_array_length(entries) AS songCount,json_extract(entries,'$[0]') AS coverArt,
      (SELECT coalesce(sum(t.duration),0) FROM json_each(p.entries) e
       CROSS JOIN user_tracks t WHERE t.username=p.username AND t.id=e.value) AS duration
-     FROM user_playlists p WHERE username=? ORDER BY p.rowid`).bind(currentUser).all()
+     FROM user_playlists p WHERE username=? ORDER BY p.rowid`).bind(currentUser).all(),
+    db.prepare('SELECT sourceId,position FROM playlist_order WHERE username=?').bind(currentUser).all().catch(()=>({results:[]}))
    ])
-   const userPls=(plRes.results||[]).map(r=>{
+   const userPls=sortPlaylistsByOrder(plRes.results||[],orderRes?.results||[]).map(r=>{
     return {id:r.id,name:r.name,owner:currentUser,comment:r.comment,public:!!r.shared,created:r.created,changed:r.changed,
      songCount:r.songCount,duration:r.duration,...(r.coverArt?{coverArt:r.coverArt}:{})}
    })
@@ -413,10 +427,21 @@ export default {
   if(action==='setRating'){
    const id=get('id'),rating=get('rating')
    if(req.method==='HEAD'||!id||!/^[0-5]$/.test(rating))return reply({error:{code:10,message:'Invalid or missing parameter'}})
-   const row=await findTrack(db,currentUser,id)
-   if(!row)return reply(missing)
    const update=db.prepare(`INSERT INTO user_stats(username,id,rating) VALUES(?,?,?)
     ON CONFLICT(username,id) DO UPDATE SET rating=excluded.rating`).bind(currentUser,id,Number(rating))
+   if(id.startsWith('lxr-')||id.startsWith('lxa-')){
+    const baseSongs=await ensureBaseSongs()
+    let found=baseSongs.some(s=>s.artistId===id||s.albumId===id)
+    if(!found){
+     const {rows,updatedAt}=await loadPool(db)
+     found=rows.some(r=>{const s=toSong(r,updatedAt);return s.artistId===id||s.albumId===id})
+    }
+    if(!found)return reply(missing)
+    await update.run()
+    return reply({})
+   }
+   const row=await findTrack(db,currentUser,id)
+   if(!row)return reply(missing)
    await persistTracks(db,currentUser,new Map([[id,row]]),update)
    return reply({})
   }
@@ -562,8 +587,12 @@ export default {
    return new Response(req.method==='HEAD'?null:up.body,{status:up.status,headers:outH})
   })
   if(action==='getArtistInfo'||action==='getArtistInfo2'){
+   const key=action==='getArtistInfo2'?'artistInfo2':'artistInfo'
    const hit=(await ensureBaseSongs()).find(s=>s.artistId===get('id'))
-   return reply({[action]:{biography:hit?hit.artist+' · 云端在线曲库':'',similarArtist:[]}})
+   const live=hit?.artist?await fetchCloudArtistInfo(hit.artist).catch(()=>null):null
+   const info={biography:live?.biography||(hit?hit.artist+' · 云端在线曲库':''),similarArtist:[]}
+   if(live?.imageUrl)info.smallImageUrl=info.mediumImageUrl=info.largeImageUrl=live.imageUrl
+   return reply({[key]:info})
   }
   if(action==='getAlbumInfo'||action==='getAlbumInfo2'){
    return reply({albumInfo:{notes:''}})
@@ -625,6 +654,16 @@ export default {
    if(action==='getSong'&&res?.song){
     const stats=await db.prepare('SELECT rating FROM user_stats WHERE username=? AND id=?').bind(currentUser,get('id')).first()
     if(stats?.rating)res.song.userRating=res.song.averageRating=stats.rating
+   }else if(res&&['getArtist','getArtists','getAlbum','getAlbumList','getAlbumList2'].includes(action)){
+    const rated=(await db.prepare("SELECT id,rating FROM user_stats WHERE username=? AND rating>0 AND (id GLOB 'lxr-*' OR id GLOB 'lxa-*')").bind(currentUser).all()).results||[]
+    if(rated.length){
+     const map=new Map(rated.map(r=>[r.id,r.rating]))
+     const apply=item=>{const r=item&&map.get(item.id);if(r)item.userRating=item.averageRating=r}
+     if(action==='getArtist')apply(res.artist)
+     else if(action==='getArtists')for(const idx of res.artists?.index||[])for(const a of idx.artist||[])apply(a)
+     else if(action==='getAlbum')apply(res.album)
+     else for(const a of (res.albumList||res.albumList2)?.album||[])apply(a)
+    }
    }
    if(res){markStars(res,stars);return reply(res)}
   }

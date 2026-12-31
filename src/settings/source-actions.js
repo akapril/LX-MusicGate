@@ -29,7 +29,7 @@ export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lo
   btn.onclick=click
   return btn
  }
- function renderList(rows,platform,subscribed){
+ function renderList(rows,platform,subscribed,isUserList=false){
   const canSub=platform==='wy'&&!el('subscribePlaylist').hidden
   const selectable=rows.filter(pl=>!(canSub&&subscribed.has(String(pl.id))))
   const selected=new Set()
@@ -76,6 +76,20 @@ export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lo
    if(canSub){
     subBtn=button('订阅所选 (0)',()=>runAll(rows.filter(r=>selected.has(String(r.id))),true,platform,markSubscribed))
     bar.append(subBtn)
+    if(isUserList&&rows.length>1&&subscriptions.saveOrder){
+     const orderBtn=button('应用网易云顺序 ('+rows.length+')',async()=>{
+      const account=auth
+      orderBtn.disabled=true
+      show('正在按网易云顺序保存歌单排列…')
+      try{
+       const res=await subscriptions.saveOrder(rows.map(pl=>pl.id))
+       if(account===auth)show(res.message||'已保存歌单顺序。')
+      }catch(e){
+       if(account===auth)show(e.publicMessage||(e.name==='Error'&&e.message)||'保存歌单顺序失败，请重试。','err')
+      }finally{orderBtn.disabled=false}
+     })
+     bar.append(orderBtn)
+    }
    }
    box.append(bar)
   }
@@ -178,7 +192,7 @@ export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lo
    }
    const rows=result.playlists
    show(result.message||(rows.length?'找到 '+rows.length+' 张公开歌单。':'未找到相关公开歌单，请换个关键词。'))
-   renderList(rows,platform,subscribed)
+   renderList(rows,platform,subscribed,!search)
    box.hidden=!rows.length
   }catch(e){
    if(account===auth)show(e.publicMessage||(e.name==='Error'&&e.message)||'读取歌单失败，请稍后重试。','err')

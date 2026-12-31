@@ -27,6 +27,7 @@ import {probeScript} from '../lx/script-probe.js'
 import {createLXExtras} from '../lx/lx-extras.mjs'
 import {createLXCharts} from '../providers/lx-charts.mjs'
 import {searchPlaylistsBySource,importSearchedPlaylist} from '../providers/playlist-search.js'
+import {createArtistInfoFetcher} from '../providers/artist-info.js'
 import {searchNeteasePlaylists,searchNeteaseUsers} from '../providers/netease-core.js'
 import {parseNeteaseInput,fetchNeteaseUserPlaylists,importNeteasePlaylist,readJson as readPlaylistJson} from '../providers/netease-import.mjs'
 import {authorizedService} from '../library/authorized-service.mjs'
@@ -148,7 +149,7 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
   return {store,search:fallbackSearch,readJson:url=>readPlaylistJson(url,open),keepNative:supportsNativeWy,searchSources:matchSources}
  }
  async function syncSubscriptions(available=()=>true){
-  if(!fallbackSearch)return
+  if(!fallbackSearch)return false
   const rows=[]
   for(const username of Object.keys(users)){
    try{
@@ -158,15 +159,16 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
    }catch{console.warn('Unable to check playlist subscriptions for one account')}
   }
   rows.sort((a,b)=>a.dueAt-b.dueAt)
-  await runDueSubscriptions(rows,username=>users[username]?subscriptions(username):null,8)
+  return await runDueSubscriptions(rows,username=>users[username]?subscriptions(username):null,8)
  }
- async function runScheduledSync(available){
+ async function runScheduledSync(available,{skipScriptCheck=false}={}){
   // Keep a failed or outdated script from blocking other users' subscriptions.
   const policy=await jobs.settings()
-  await Promise.all([
-   policy.subscriptionSync&&syncSubscriptions(available),
-   policy.scriptChecks&&editScripts(null).catch(()=>console.warn('Script update deferred'))
+  const [hasMore]=await Promise.all([
+   policy.subscriptionSync?syncSubscriptions(available):false,
+   !skipScriptCheck&&policy.scriptChecks?editScripts(null).catch(()=>console.warn('Script update deferred')):null
   ])
+  return !!hasMore
  }
  const target=new URL('source-settings.json',dataDir)
  const key=read(new URL('panel-key',dataDir))
@@ -204,6 +206,21 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
  const lxStream=createLXStream({monitorFactory,getConfig:()=>current,getProfile:()=>profile,enabled:savedStream?.enabled===true,mode:savedStream?.mode||'proxy',
   persist:value=>{if(!testing)atomic(lxStreamFile,value)},fallbackSearch,transcodeOgg,helper})
  const lxExtras=createLXExtras({helper,open})
+ const fetchArtistInfo=createArtistInfoFetcher({readText:async url=>{
+  const res=await (open||openPublic)(url,{method:'GET',headers:{'User-Agent':'Mozilla/5.0'},timeoutMs:2500})
+  try{
+   if(res.statusCode!==200)return null
+   const chunks=[];let size=0
+   for await(const chunk of res){
+    const buf=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)
+    size+=buf.byteLength
+    if(size>262144){res.destroy();return null}
+    chunks.push(buf)
+   }
+   return Buffer.concat(chunks,size).toString('utf8')
+  }finally{res.destroy()}
+ }})
+ const lxArtistInfo=name=>lxStream.enabled&&fallbackSearch?fetchArtistInfo(name):Promise.resolve(null)
  const playlistJson=(url,signal)=>readPlaylistJson(url,open,undefined,signal)
  function primePlaylist(tracks,user){
   for(const t of tracks)if(t.coverUrl)lxExtras.primeCover(t,t.coverUrl,user)
@@ -815,6 +832,7 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
   lxChart:getChart,
   lxFindTrack:id=>lxCharts.findTrack(id),
   lxSearchArtist,
+  lxArtistInfo,
   lxLyrics:(action,row,username)=>lxStream.enabled?lxExtras.getLyrics(action,row,username):null,
   lxLyricsByMeta,
   recordPlayed,

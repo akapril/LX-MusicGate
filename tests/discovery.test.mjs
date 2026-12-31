@@ -76,6 +76,25 @@ test('only rated albums appear in highest, song and album ratings support replac
  assert.throws(()=>api('setRating',{id:'unknown',rating:1}),code(70))
 })
 
+test('artist and album ratings are returned by getArtist, getArtists and getAlbum',async t=>{
+ const {collection}=await import('../src/library/collection.mjs')
+ const c=collection(':memory:',{username:'u1'})
+ t.after(()=>c.close())
+ const local=[{id:'local-1',title:'T1',artist:'周杰伦',artistId:'lxr-jay',album:'A1',albumId:'lxa-a1',duration:200,fileId:'local-1',onlinePlayable:true}]
+ c.handle('setRating',new URLSearchParams({id:'lxr-jay',rating:'5'}),local,'GET')
+ c.handle('setRating',new URLSearchParams({id:'lxa-a1',rating:'4'}),local,'GET')
+ const artist=c.handle('getArtist',new URLSearchParams({id:'lxr-jay'}),local,'GET').artist
+ assert.equal(artist.userRating,5)
+ assert.equal(artist.averageRating,5)
+ const listed=c.handle('getArtists',new URLSearchParams(),local,'GET').artists.index.flatMap(i=>i.artist)
+ assert.equal(listed.find(a=>a.id==='lxr-jay').userRating,5)
+ const album=c.handle('getAlbum',new URLSearchParams({id:'lxa-a1'}),local,'GET').album
+ assert.equal(album.userRating,4)
+ assert.equal(album.averageRating,4)
+ c.handle('setRating',new URLSearchParams({id:'lxr-jay',rating:'0'}),local,'GET')
+ assert.equal(c.handle('getArtist',new URLSearchParams({id:'lxr-jay'}),local,'GET').artist.userRating,undefined)
+})
+
 test('queue round trip preserves duplicates, corrections after removal, validation and clear',t=>{
  const {api,restart}=setup(t)
  const q=()=>api('getPlayQueue').playQueue

@@ -17,7 +17,7 @@ export function versionSignature(title){
 }
 
 function artistCredits(artist){
- const names=(stripParens(artist)||String(artist??'')).replace(/\\&|&amp;/gi,'&')
+ const names=(stripParens(artist)||String(artist??'')).replace(/\\+(?:&|u0026)|&amp;/gi,'&')
  return names.normalize('NFKC').split(/[、,;&/]|(?:\s+(?:feat(?:uring)?|ft)\.?\s+)/iu).map(normText).filter(Boolean)
 }
 

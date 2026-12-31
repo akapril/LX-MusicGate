@@ -242,7 +242,19 @@ export default {async fetch(req,env){
   }
  }
  if(result?.scanStatus)result.scanStatus.scanning=!!local?.scanning
- if(result&&!dailyCover)return reply(result)
+ if(result&&!dailyCover){
+  if((action==='getArtistInfo'||action==='getArtistInfo2')&&env.panel?.lxArtistInfo){
+   const key=action==='getArtistInfo2'?'artistInfo2':'artistInfo'
+   const info=result[key]
+   if(info&&typeof info.biography==='string'){
+    const name=info.biography.replace(/ · 当前曲库收录 \d+ 张专辑、\d+ 首歌曲$/,'').trim()
+    const live=name&&await env.panel.lxArtistInfo(name).catch(()=>null)
+    if(live?.biography)info.biography=live.biography
+    if(live?.imageUrl)info.smallImageUrl=info.mediumImageUrl=info.largeImageUrl=live.imageUrl
+   }
+  }
+  return reply(result)
+ }
  const missing={error:{code:70,message:'Not found'}}
  switch(action){
  case 'ping':return reply({})

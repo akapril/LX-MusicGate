@@ -83,6 +83,13 @@ CREATE TABLE IF NOT EXISTS user_daily (
   entries TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS playlist_order (
+  username TEXT NOT NULL,
+  sourceId TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (username, sourceId)
+);
+
 CREATE TABLE IF NOT EXISTS user_marks (
   username TEXT NOT NULL,
   id TEXT NOT NULL,

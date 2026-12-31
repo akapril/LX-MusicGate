@@ -56,10 +56,14 @@ if(!testing){
   finally{setTimeout(tick,60000).unref()}
  }
  void tick()
+ let lastScriptCheck=0
  const sync=async()=>{
-  try{await panel.runScheduledSync(user=>userCollections.has(user)||existsSync(new URL(user+'.db',usersDir)))}
+  let delay=60000
+  const skipScriptCheck=Date.now()-lastScriptCheck<60000
+  if(!skipScriptCheck)lastScriptCheck=Date.now()
+  try{if(await panel.runScheduledSync(user=>userCollections.has(user)||existsSync(new URL(user+'.db',usersDir)),{skipScriptCheck}))delay=10000}
   catch{console.warn('Playlist sync deferred')}
-  finally{setTimeout(sync,60000).unref()}
+  finally{setTimeout(sync,delay).unref()}
  }
  setTimeout(sync,15000).unref()
 }

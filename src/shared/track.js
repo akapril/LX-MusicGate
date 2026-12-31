@@ -5,7 +5,7 @@ export const digest32=value=>createHash('sha256').update(JSON.stringify(value)).
 export const clean=s=>String(s??'').replace(/[\x00-\x1f\x7f]/g,' ').trim()
 
 const htmlEntities={amp:'&',lt:'<',gt:'>',nbsp:' ',quot:'"',apos:"'"}
-export const decodeHtml=s=>String(s||'').replace(/\\(?:&|u0026)/gi,'&').replace(/<\/?em>/gi,'').replace(/&(amp|lt|gt|nbsp|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi,(_,n)=>{
+export const decodeHtml=s=>String(s||'').replace(/\\+(?:&|u0026)/gi,'&').replace(/<\/?em>/gi,'').replace(/&(amp|lt|gt|nbsp|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi,(_,n)=>{
  const k=n.toLowerCase()
  if(k[0]!=='#')return htmlEntities[k]
  const c=k.startsWith('#x')?parseInt(k.slice(2),16):Number(k.slice(1))

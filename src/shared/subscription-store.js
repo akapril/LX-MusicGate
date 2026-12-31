@@ -15,8 +15,26 @@ export const subscriptionSchema=[
   PRIMARY KEY (username,sourceId,trackId),
   FOREIGN KEY (username,sourceId) REFERENCES playlist_subscriptions(username,sourceId) ON DELETE CASCADE
  )`,
- 'CREATE INDEX IF NOT EXISTS idx_playlist_sync_due ON playlist_subscriptions(dueAt)'
+ 'CREATE INDEX IF NOT EXISTS idx_playlist_sync_due ON playlist_subscriptions(dueAt)',
+ `CREATE TABLE IF NOT EXISTS playlist_order (
+  username TEXT NOT NULL, sourceId TEXT NOT NULL, position INTEGER NOT NULL,
+  PRIMARY KEY (username,sourceId)
+ )`
 ]
+export function sortPlaylistsByOrder(rows,orderRows){
+ if(!Array.isArray(orderRows)||!orderRows.length)return rows
+ const positions=new Map(orderRows.map(r=>[String(r.sourceId),r.position]))
+ return rows.map((row,idx)=>{
+  const m=typeof row.importKey==='string'&&/^wy:(\d{1,20}):/.exec(row.importKey)
+  const pos=m&&positions.has(m[1])?positions.get(m[1]):null
+  return {row,idx,pos}
+ }).sort((a,b)=>{
+  if(a.pos!==null&&b.pos!==null)return a.pos-b.pos||a.idx-b.idx
+  if(a.pos!==null)return -1
+  if(b.pos!==null)return 1
+  return a.idx-b.idx
+ }).map(x=>x.row)
+}
 const owner='username=? AND sourceId=?'
 // Invalidate pending writes even if the account is re-enabled before they return.
 export const revokeLeases=`UPDATE playlist_subscriptions SET leaseUntil=0,revision=? || ':' || sourceId
@@ -36,8 +54,13 @@ export function subscriptionStore(db,user,cloud,identify,allowed=()=>true){
  const find=id=>db.first('SELECT id,entries,importKey FROM '+lists+' WHERE '+owned+'importKey GLOB ?',
   [...who,'wy:'+id+':*'])
  async function list(){
-  const rows=await db.all('SELECT summary FROM playlist_subscriptions WHERE username=? ORDER BY rowid DESC',[user])
-  return rows.map(r=>JSON.parse(r.summary))
+  const rows=await db.all(`SELECT s.summary,o.position AS sortOrder FROM playlist_subscriptions s
+   LEFT JOIN playlist_order o ON o.username=s.username AND o.sourceId=s.sourceId
+   WHERE s.username=? ORDER BY CASE WHEN o.position IS NULL THEN 1 ELSE 0 END,o.position ASC,s.rowid DESC`,[user])
+  return rows.map(r=>{
+   const s=JSON.parse(r.summary)
+   return Number.isInteger(r.sortOrder)?{...s,sortOrder:r.sortOrder}:s
+  })
  }
  async function add(id){
   const now=Date.now()
@@ -148,11 +171,33 @@ export function subscriptionStore(db,user,cloud,identify,allowed=()=>true){
    [priorityDue,new Date(now).toISOString(),user,now,...account])
   return changes(result)
  }
+ async function retryUnmatched(){
+  if(!allowed())return 0
+  const now=Date.now()
+  const result=await db.run(`UPDATE playlist_subscriptions
+   SET dueAt=?,
+       summary=json_set(summary,'$.status','syncing','$.nextSync',?,'$.message','等待重新匹配','$.processed',coalesce(json_extract(summary,'$.matched'),0)),
+       progress=json_remove(progress,'$.backoff','$.pending')
+   WHERE username=? AND leaseUntil<=?
+     AND coalesce(json_extract(summary,'$.paused'),0)=0
+     AND json_extract(summary,'$.status')='ready'
+     AND json_extract(summary,'$.total')>coalesce(json_extract(summary,'$.matched'),0)`+gate,
+   [now,new Date(now).toISOString(),user,now,...account])
+  return changes(result)
+ }
+ async function saveOrder(ids){
+  if(!allowed())return 0
+  await db.batch([
+   ['DELETE FROM playlist_order WHERE username=?'+gate,[user,...account]],
+   ['INSERT OR REPLACE INTO playlist_order(username,sourceId,position) SELECT ?,value,key FROM json_each(?) WHERE 1'+gate,[user,JSON.stringify(ids),...account]]
+  ])
+  return ids.length
+ }
  function snapshot({track,coverUrl}){
   return {id:identify(track),source:track.source,sourceId:track.sourceId,title:track.title,artist:track.artist,
    album:track.album||'',duration:track.duration||0,refs:refsForStorage(track),coverUrl:coverUrl||track.coverUrl||null}
  }
- return {list,find,add,remove,pause,retryFailed,claim,save,snapshot,
+ return {list,find,add,remove,pause,retryFailed,retryUnmatched,saveOrder,claim,save,snapshot,
   withAccess:check=>subscriptionStore(db,user,cloud,identify,check),
   revoke:()=>db.run(revokeLeases,[randomUUID(),user]),
   taskRows:()=>db.all('SELECT username,summary,revision,leaseUntil FROM playlist_subscriptions WHERE username=? ORDER BY rowid',[user]),

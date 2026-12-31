@@ -102,11 +102,12 @@ test('metadata-only requests reject unexpected content types and malformed ident
 
 test('Kuwo decodes escaped ampersands in single-quoted and standard JSON metadata',async()=>{
  const raw=String.raw`{'abslist':[{'MUSICRID':'MUSIC_91','SONGNAME':'A\u0026B','ARTIST':'韩红\&陈奕迅','ALBUM':'C\\u0026amp;D','DURATION':'142'}]}`
+ const quadRaw=String.raw`{'abslist':[{'MUSICRID':'MUSIC_92','SONGNAME':'A\\\\u0026B','ARTIST':'张靓颖\\\\u0026李荣浩','ALBUM':'C\\\\&D','DURATION':'142'}]}`
  const row={...kw,SONGNAME:'A\\u0026B',ARTIST:'韩红\\&陈奕迅',ALBUM:'C\\&amp;D'}
- for(const fetchImpl of [()=>new Response(raw),()=>kuwo([row]),()=>respond({abslist:[row]})]){
+ for(const fetchImpl of [()=>new Response(raw),()=>new Response(quadRaw),()=>kuwo([row]),()=>respond({abslist:[row]})]){
   const search=createProviderSearch({fetchImpl})
   const results=await search('韩红',['kw'])
-  assert.deepEqual(results.map(r=>[r.title,r.artist,r.album]),[['A&B','韩红&陈奕迅','C&D']])
+  assert.deepEqual(results.map(r=>[r.title,r.artist,r.album]),fetchImpl.toString().includes('quadRaw')?[['A&B','张靓颖&李荣浩','C&D']]:[['A&B','韩红&陈奕迅','C&D']])
  }
 })
 
