@@ -10,7 +10,7 @@ const endpoints={
  kg:'https://songsearch.kugou.com/song_search_v2?platform=WebFilter&pagesize=20&page=1&keyword='
 }
 const maxBytes=512*1024, maxTracks=20, maxActive=9, maxQueued=6, maxCached=90, ttl=180000
-const defaultTimeout=1800
+const defaultTimeout=1800,graceMs=400,missTtl=15000,maxQueries=200
 export function keyword(input){
  if(typeof input!=='string'||input.length>180||/[\p{Cc}\p{Cf}]/u.test(input))return ''
  const q=input.normalize('NFKC').trim().replace(/\s+/gu,' ')
@@ -157,7 +157,7 @@ function rank(rows,query){
 }
 
 export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defaultTimeout,decorate,helper}={}){
- const cache=new Map(),pending=new Map(),waiting=new Set()
+ const cache=new Map(),pending=new Map(),waiting=new Set(),queries=new Map()
  const timeout=Number.isFinite(timeoutMs)?Math.max(1,Math.min(10000,timeoutMs)):defaultTimeout
  let active=0
  async function request(source,q){
@@ -198,30 +198,68 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defau
   }
  }
  function lookup(source,q){
-  const key=source+':'+q
+  const key=source+':'+q.toLowerCase()
   const saved=cache.get(key)
-  if(saved&&saved.expires>Date.now())return saved.items
+  if(saved&&saved.expires>Date.now())return saved
   if(pending.has(key))return pending.get(key)
-  if(waiting.size>=maxQueued)return []
+  if(waiting.size>=maxQueued)return null
   const task=request(source,q).then(items=>{
+   const hit={items,expires:Date.now()+(items.length?ttl:missTtl)}
    cache.delete(key)
    if(cache.size>=maxCached)cache.delete(cache.keys().next().value)
-   cache.set(key,{items,expires:Date.now()+ttl})
-   return items
-  }).catch(()=>[]).finally(()=>pending.delete(key))
+   cache.set(key,hit)
+   return hit
+  }).catch(()=>null).finally(()=>pending.delete(key))
   pending.set(key,task)
   return task
+ }
+ function results(entry,selected,q){
+  // Share one cache entry across permutations without changing tie order.
+  const order=selected.join(',')
+  if(entry.order===order)return structuredClone(entry.rows)
+  const groups=selected.map(s=>entry.groups.get(s)||[])
+  const tracks=[]
+  for(let i=0;i<maxTracks;i++)for(const rows of groups){
+   const item=rows[i]
+   if(item)tracks.push(item)
+  }
+  entry.rows=rank(selected.length>1?mergeSearchRows(tracks):tracks,q)
+  entry.order=order
+  return structuredClone(entry.rows)
  }
  return async (query,sources=['kw','tx','kg'])=>{
   const q=keyword(query)
   if(!q||!Array.isArray(sources))return []
   const selected=[...new Set(sources.filter(s=>typeof s==='string'&&Object.hasOwn(endpoints,s)))]
-  const groups=await Promise.all(selected.map(s=>lookup(s,q)))
-  const tracks=[]
-  for(let i=0;i<maxTracks;i++)for(const rows of groups){
-   const item=rows[i]
-   if(item)tracks.push({...item,refs:{...item.refs}})
+  if(!selected.length)return []
+  const key=[...selected].sort().join(',')+':'+q.toLowerCase()
+  const saved=queries.get(key)
+  if(saved?.expires>Date.now())return results(saved,selected,q)
+  const entry={groups:new Map(),expires:Date.now()+ttl}
+  const ready=Promise.withResolvers()
+  let timer,remaining=selected.length
+  // Only start the grace period after a useful result. Shared requests keep
+  // their own deadlines and late successes enrich subsequent cache hits.
+  function grace(){
+   // A single warm source can beat every network request by a full window.
+   if(remaining>1)timer=setTimeout(ready.resolve,graceMs)
+   else ready.resolve()
   }
-  return rank(selected.length>1?mergeSearchRows(tracks):tracks,q)
+  const complete=Promise.all(selected.map(async source=>{
+   const hit=await lookup(source,q)
+   remaining--
+   entry.expires=Math.min(entry.expires,hit?.expires??Date.now()+missTtl)
+   if(!hit?.items.length)return
+   entry.groups.set(source,hit.items)
+   entry.order=null
+   if(!timer&&remaining)timer=setTimeout(grace,graceMs)
+  }))
+  await Promise.race([complete,ready.promise])
+  clearTimeout(timer)
+  if(!entry.groups.size)return []
+  queries.delete(key)
+  if(queries.size>=maxQueries)queries.delete(queries.keys().next().value)
+  queries.set(key,entry)
+  return results(entry,selected,q)
  }
 }

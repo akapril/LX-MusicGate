@@ -1,5 +1,6 @@
 // Same request handler as the Worker. Only Tailscale Serve terminates TLS.
 import http from 'node:http'
+import {createHash} from 'node:crypto'
 import {accessReader} from './access-links.mjs'
 import {readFileSync,existsSync,mkdirSync} from 'node:fs'
 import {Readable} from 'node:stream'
@@ -63,6 +64,21 @@ if(!testing){
 }
 const gzipAsync=promisify(gzip)
 const compressibleType=/^(?:application\/(?:json|xml|javascript)|text\/)/i
+const metadataPath=/^\/rest\/(?:getAlbumList2?|getArtists|getIndexes|getPlaylists|search3)(?:\.view)?$/
+function varyEncoding(headers){
+ const vary=headers.vary
+ if(!vary)headers.vary='Accept-Encoding'
+ else if(!vary.toLowerCase().includes('accept-encoding'))headers.vary+=', Accept-Encoding'
+}
+function validateMetadata(raw,headers,condition){
+ // Subsonic sends even authentication failures with HTTP 200.
+ if(!/("status":"ok"| status="ok")/.test(raw.toString('utf8',0,160)))return false
+ const tag='"'+createHash('sha256').update(raw).digest('hex')+'"'
+ headers.etag='W/'+tag
+ headers['cache-control']='private, no-cache'
+ varyEncoding(headers)
+ return condition?.split(',').some(value=>value.trim()==='*'||value.trim().replace(/^W\//,'')===tag)
+}
 function acceptsGzip(header){
  return typeof header==='string'&&header.split(',').some(part=>{
   const [name,...params]=part.trim().toLowerCase().split(';')
@@ -115,6 +131,18 @@ const server=http.createServer(async(req,res)=>{
    for(const [k,v] of new URLSearchParams(postBody.toString('utf8')))qp.set(k,v)
   }
   const safePath=parsed.pathname
+  const outHeaders=Object.fromEntries(response.headers)
+  const ct=outHeaders['content-type']||''
+  if(/^\/rest\/getCoverArt(?:\.view)?$/.test(safePath)&&response.status===200&&ct.startsWith('image/')){
+   outHeaders['cache-control']='private, max-age=3600'
+  }
+  const compressible=response.status===200&&response.body&&!outHeaders['content-encoding']&&
+   !outHeaders['content-range']&&compressibleType.test(ct)
+  const metadata=compressible&&(method==='GET'||method==='HEAD')&&metadataPath.test(safePath)&&
+   /^(?:application\/(?:json|xml)|text\/xml)(?:;|$)/i.test(ct)
+  const canGzip=compressible&&method!=='HEAD'&&acceptsGzip(req.headers['accept-encoding'])
+  const raw=metadata||canGzip?Buffer.from(await response.arrayBuffer()):null
+  const unchanged=metadata&&validateMetadata(raw,outHeaders,req.headers['if-none-match'])
   if(safePath.startsWith('/rest/')&&!safePath.includes('ping')){
    const client=(qp.get('c')||'').replace(/[\x00-\x1f\x7f\s]/g,'').slice(0,24)
    const folder=qp.get('musicFolderId')||''
@@ -127,27 +155,24 @@ const server=http.createServer(async(req,res)=>{
    const idTag=safePath.includes('getCoverArt')&&rawId?' idp='+(rawId.match(/^(?:[a-z]+-){1,2}/)?.[0]||rawId.slice(0,14)):''
    const typeTag=/getAlbumList/.test(safePath)&&qp.get('type')?' type='+qp.get('type').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,24):''
    const reqUser=(qp.get('u')||'').replace(/[\x00-\x1f\x7f\s]/g,'').slice(0,16)
-   console.log(new Date().toISOString(),method,safePath,response.status,Date.now()-started+'ms','u='+reqUser,'c='+client,'f='+fmt,'folder='+folder,'qlen='+qlen,'hasId='+hasId+idTag+typeTag,'ct='+ct,...(src?['src='+src]:[]))
+   console.log(new Date().toISOString(),method,safePath,unchanged?304:response.status,Date.now()-started+'ms','u='+reqUser,'c='+client,'f='+fmt,'folder='+folder,'qlen='+qlen,'hasId='+hasId+idTag+typeTag,'ct='+ct,...(src?['src='+src]:[]))
   }
-  const outHeaders=Object.fromEntries(response.headers)
-  const ct=outHeaders['content-type']||''
-  const canGzip=method!=='HEAD'&&response.status===200&&response.body&&
-   !outHeaders['content-encoding']&&!outHeaders['content-range']&&
-   compressibleType.test(ct)&&acceptsGzip(req.headers['accept-encoding'])
-  if(canGzip){
-   const raw=Buffer.from(await response.arrayBuffer())
-   if(raw.length>=1024){
+  if(unchanged){
+   delete outHeaders['content-length']
+   res.writeHead(304,outHeaders).end();return
+  }
+  if(raw){
+   if(canGzip&&raw.length>=1024){
     const packed=await gzipAsync(raw,{level:1})
     if(packed.length<raw.length){
      outHeaders['content-encoding']='gzip'
      outHeaders['content-length']=String(packed.length)
-     const vary=outHeaders['vary']
-     outHeaders['vary']=vary?(vary.toLowerCase().includes('accept-encoding')?vary:vary+', Accept-Encoding'):'Accept-Encoding'
+     varyEncoding(outHeaders)
      res.writeHead(response.status,outHeaders).end(packed);return
     }
    }
    outHeaders['content-length']=String(raw.length)
-   res.writeHead(response.status,outHeaders).end(raw);return
+   res.writeHead(response.status,outHeaders).end(method==='HEAD'?undefined:raw);return
   }
   res.writeHead(response.status,outHeaders)
   if(response.body&&method!=='HEAD')await pipeline(Readable.fromWeb(response.body),res)
