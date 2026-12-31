@@ -82,7 +82,7 @@ function validate(b){
   integer(q.idx)&&q.idx<Math.max(1,q.ids.length)&&integer(q.position)&&stamp(q.changed)&&text(q.changedBy,256))
  if(b.settings!==undefined){
   const s=b.settings
-  check(fields(s,['display','quality','streamMode'])&&fields(s.display,['titleSuffix','includeChartsInPlaylists','enabledCharts'])&&validDisplay(s.display))
+  check(fields(s,['display','quality','streamMode'])&&fields(s.display,['titleSuffix','includeChartsInPlaylists','enabledCharts','dedupeTracks','includePoolInSearch'])&&validDisplay(s.display))
   check(['auto','proxy','redirect'].includes(s.streamMode)&&['auto','128k','320k','flac','flac24bit'].includes(s.quality))
  }
 }

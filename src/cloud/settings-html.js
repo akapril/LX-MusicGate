@@ -174,10 +174,12 @@ $('probeBtn').onclick=async()=>{
  $('statusMsg').textContent='正在实测 CF 出口搜索与 QuickJS WASM 解析…'
  try{
   const d=await call('probe')
-  const sc=d.searchCounts||{}
+  const sc=d.searchCounts||{},sh=d.searchHealth||{}
+  const hLabel={ok:'',empty:'空',timeout:'超时',restricted:'受限'}
+  const pTag=(k,n)=>n+' '+(sc[k]??0)+(hLabel[sh[k]?.status]?'('+hLabel[sh[k].status]+')':'')
   const w=typeof d.wasmInit==='string'?d.wasmInit:d.wasmInit?.ok?'初始化 '+d.wasmInit.ms+' ms（'+(d.wasmInit.sources||[]).join('/')+'）':'失败'
   const fmt=r=>r?(r.ok?'成功':'失败')+' '+r.ms+' ms'+(r.host?' · '+r.host:''):'无'
-  $('statusMsg').textContent=['搜索 '+d.searchMs+' ms（酷我 '+sc.kw+' / QQ '+sc.tx+' / 酷狗 '+sc.kg+'）','WASM · '+w,'试解 1 · '+fmt(d.firstResolve),'试解 2 · '+fmt(d.secondResolve)].join('\\n')
+  $('statusMsg').textContent=['搜索 '+d.searchMs+' ms（'+[pTag('kw','酷我'),pTag('tx','QQ'),pTag('kg','酷狗'),pTag('wy','网易'),pTag('mg','咪咕')].join(' / ')+'）','WASM · '+w,'试解 1 · '+fmt(d.firstResolve),'试解 2 · '+fmt(d.secondResolve)].join('\\n')
  }catch(e){$('statusMsg').textContent=e.message}
 }
 ${playlistBatchesJs}

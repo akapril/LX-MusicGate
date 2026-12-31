@@ -11,7 +11,7 @@ import {canRefreshUrl,waitForLookup} from '../shared/playback-policy.js'
 import {failure} from '../shared/diagnostics.js'
 import {openAudio} from './audio-proxy.js'
 import {normalizeLrc} from '../shared/lyrics.js'
-import {catalog,publicSong} from '../shared/catalog.js'
+import {catalog as rawCatalog,dedupeSongs,publicSong} from '../shared/catalog.js'
 import {poolActions} from '../providers/discovery-pool.js'
 import {routeSearch} from '../providers/search-routing.js'
 import {cloudSettingsHtml} from './settings-html.js'
@@ -171,13 +171,21 @@ export default {
   }
   if(action==='getMusicFolders')return reply({musicFolders:{musicFolder:[{id:1,name:'云端曲库'}]}})
   const display=['stream','download'].includes(action)?null:await preferences(env)
-  const toSong=(row,added)=>formatSong(row,added,display.titleSuffix)
+  const dedupeActions=new Set(['search','search2','search3','getAlbumList','getAlbumList2','getArtists','getArtist','getAlbum','getIndexes','getMusicDirectory'])
+  const catalog=(songs,op,...args)=>rawCatalog(display?.dedupeTracks===true&&dedupeActions.has(op)?dedupeSongs(songs):songs,op,...args)
+  const toSong=(row,added)=>{
+   const song=formatSong(row,added,display.titleSuffix)
+   return display.dedupeTracks===true?{...song,originalTitle:row.title}:song
+  }
   const visibleCharts=async()=>(await loadCharts(db)).filter(c=>display.enabledCharts.includes(c.id))
   if(action==='getScanStatus'||action==='startScan'){
    const charts=await visibleCharts()
-   const pool=action==='getScanStatus'?(await loadPool(db)).rows:[]
-   const saved=action==='getScanStatus'?(await db.prepare('SELECT id FROM user_tracks WHERE username=?').bind(currentUser).all()).results||[]:[]
-   const count=new Set([...charts.flatMap(c=>c.tracks),...pool,...saved].map(t=>t.id)).size
+   const pool=action==='getScanStatus'&&display.includePoolInSearch!==false?(await loadPool(db)).rows:[]
+   const saved=action==='getScanStatus'?(await db.prepare(display.dedupeTracks===true?'SELECT id,source,title,artist FROM user_tracks WHERE username=?':'SELECT id FROM user_tracks WHERE username=?').bind(currentUser).all()).results||[]:[]
+   const seen=new Map()
+   for(const t of [...charts.flatMap(c=>c.tracks),...pool,...saved])if(!seen.has(t.id))seen.set(t.id,t)
+   const rows=[...seen.values()]
+   const count=display.dedupeTracks===true?dedupeSongs(rows).length:rows.length
    return reply({scanStatus:{scanning:false,count}})
   }
 
@@ -225,7 +233,7 @@ export default {
     if(ctx?.waitUntil)ctx.waitUntil(resolveWithFallback(db,remote[0],ctx,{prewarm:true}).catch(()=>{}))
    }
    let hits=remote.length?remote.map(r=>({...toSong(r),remoteHit:true})):await ensureBaseSongs()
-   if(!remote.length&&!['local','service'].includes(selected||'')){
+   if(display.includePoolInSearch!==false&&!remote.length&&!['local','service'].includes(selected||'')){
     const ids=new Set(hits.map(s=>s.id))
     const {rows,updatedAt}=await loadPool(db)
     for(const row of rows)if(!ids.has(row.id))hits.push(toSong(row,updatedAt))
@@ -548,7 +556,7 @@ export default {
   }
   if(['getAlbumList','getAlbumList2','getAlbum','getArtist','getArtists','getIndexes','getMusicDirectory','getSong','getGenres','getSongsByGenre'].includes(action)){
    const [baseSongs,stars,charts]=await Promise.all([ensureBaseSongs(),ensureStars(),(action==='getAlbumList'||action==='getAlbumList2')?ensureCharts():Promise.resolve([])])
-   if(poolActions.has(action)){
+   if(poolActions.has(action)&&(action!=='getIndexes'||display.includePoolInSearch!==false)){
     const ids=new Set(baseSongs.map(s=>s.id))
     const {rows,updatedAt}=await loadPool(db)
     for(const row of rows)if(!ids.has(row.id))baseSongs.push(toSong(row,updatedAt))
