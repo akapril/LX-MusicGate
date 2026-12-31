@@ -135,6 +135,7 @@ function bindSubscriptions(api,inputId){
   signedIn=active&&!noSubscription
   schedule(true)
   for(const id of ['wyBtn','importNetease','listNetease','neteaseSearch','importHint'])if(el(id))el(id).hidden=noImport
+  el('playlistSource').value='wy'
   el('neteaseQuery').value=''
   el('neteaseList').replaceChildren()
   el('neteaseList').hidden=true

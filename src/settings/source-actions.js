@@ -11,13 +11,17 @@ export const playlistBatchesJs=String.raw`async function importBatches(requestBa
 }`
 
 export const playlistSearchControls=`<form class="linkbox" id="neteaseSearch" role="search">
- <input type="text" id="neteaseQuery" maxlength="100" autocomplete="off" enterkeyhint="search" placeholder="输入歌单关键词" aria-label="搜索网易云公开歌单">
+ <select id="playlistSource" aria-label="歌单平台">
+  <option value="wy">网易云</option><option value="tx">QQ 音乐</option><option value="kg">酷狗</option>
+ </select>
+ <input type="text" id="neteaseQuery" maxlength="100" autocomplete="off" enterkeyhint="search" placeholder="输入歌单关键词" aria-label="搜索公开歌单">
  <button type="submit" id="searchNetease">搜索歌单</button>
 </form>`
 
 export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lock,show){
  const el=id=>document.getElementById(id)
- const box=el('neteaseList'),query=el('neteaseQuery')
+ const box=el('neteaseList'),query=el('neteaseQuery'),source=el('playlistSource')
+ source.onchange=()=>{box.replaceChildren();box.hidden=true}
  function button(text,click){
   const btn=document.createElement('button')
   btn.type='button'
@@ -25,7 +29,7 @@ export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lo
   btn.onclick=click
   return btn
  }
- function render(pl){
+ function render(pl,platform){
   const row=document.createElement('div')
   row.className='line'
   const label=document.createElement('span')
@@ -33,8 +37,8 @@ export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lo
   const info=document.createElement('small')
   info.textContent=[pl.creator,pl.trackCount+' 首',pl.playCount!=null&&'播放 '+pl.playCount+' 次'].filter(Boolean).join(' · ')
   label.append(info)
-  row.append(label,button('导入',()=>importPlaylist(pl.id)))
-  if(!el('subscribePlaylist').hidden)row.append(button('订阅',()=>subscriptions.subscribe(pl.id)))
+  row.append(label,button('导入',()=>importPlaylist(pl.id,platform)))
+  if(platform==='wy'&&!el('subscribePlaylist').hidden)row.append(button('订阅',()=>subscriptions.subscribe(pl.id)))
   box.append(row)
  }
  async function load(search){
@@ -43,20 +47,20 @@ export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lo
    show(search?'请输入歌单关键词。':'请先输入网易云用户 UID 或个人主页链接。','err')
    return
   }
-  const account=auth
+  const account=auth,platform=search?source.value:'wy'
   box.replaceChildren()
   box.hidden=true
-  show(search?'正在搜索网易云歌单…':'正在读取公开歌单列表…')
+  show(search?'正在搜索公开歌单…':'正在读取公开歌单列表…')
   lock(true)
   try{
-   const result=search?await api('searchNeteasePlaylists',{query:value}):await api('listNeteasePlaylists',{input:value})
-   if(account!==auth)return
+   const result=search?await api('searchNeteasePlaylists',{query:value,source:platform}):await api('listNeteasePlaylists',{input:value})
+   if(account!==auth||search&&source.value!==platform)return
    const rows=result.playlists
    show(result.message||(rows.length?'找到 '+rows.length+' 张公开歌单。':'未找到相关公开歌单，请换个关键词。'))
-   rows.forEach(render)
+   rows.forEach(pl=>render(pl,platform))
    box.hidden=!rows.length
   }catch(e){
-   if(account===auth)show(e.publicMessage||(e.name==='Error'&&e.message)||'读取网易云歌单失败，请稍后重试。','err')
+   if(account===auth)show(e.publicMessage||(e.name==='Error'&&e.message)||'读取歌单失败，请稍后重试。','err')
   }finally{if(account===auth)lock(false)}
  }
  el('neteaseSearch').onsubmit=event=>{
@@ -224,12 +228,12 @@ byId('testLXStream').onclick=async()=>{
  }finally{if(id===version)busy(false)}
 }
 ${playlistBatchesJs}
-async function importNeteaseByInput(rawInput){
+async function importNeteaseByInput(rawInput,source='wy'){
  const id=version
- notice('neteaseMessage','正在读取网易云歌单并匹配可播曲目，可能需要数秒…')
+ notice('neteaseMessage',source!=='wy'?'正在导入公开歌单…':'正在读取网易云歌单并匹配可播曲目，可能需要数秒…')
  busy(true)
  try{
-  await importBatches(next=>send('importNeteasePlaylist',{input:rawInput,next}),
+  await importBatches(next=>send('importNeteasePlaylist',{input:rawInput,next,source}),
    message=>notice('neteaseMessage',lxMessage(message,'正在导入歌单。'),'ok'),()=>id===version)
  }catch(e){
   if(id===version)notice('neteaseMessage',lxMessage(errorText(e),'导入失败，请确认歌单已设为公开。'),'err')

@@ -1,3 +1,5 @@
+import {virtualPlaylistActions,virtualPlaylists} from '../shared/virtual-playlists.js'
+import {readJson} from '../providers/netease-import.mjs'
 import {dailyId} from '../shared/recommendations.js'
 import {poolActions} from '../providers/discovery-pool.js'
 import {routeSearch} from '../providers/search-routing.js'
@@ -136,9 +138,21 @@ export default {async fetch(req,env){
  const currentUser=reqUser
  env.panel?.recordActivity?.(currentUser)
  const action=u.pathname.match(/^\/rest\/(\w+)(?:\.view)?$/)?.[1]
- const downloadRole=env.panel?.permissions?.(currentUser)?.download!==false
+ const permissions=env.panel?.permissions?.(currentUser)
+ const downloadRole=permissions?.download!==false
  if(action==='download'&&!downloadRole)return reply({error:{code:50,message:'Not authorized'}})
  const userCollections=env.collectionsFor?.(currentUser)??(currentUser==='lx'?env.collections:null)
+ const virtual=virtualPlaylistActions.has(action)&&await virtualPlaylists(action,p,req.method,{
+  readJson:env.panel?.playlistJson||readJson,canImport:permissions?.import!==false,
+  save:action==='star'&&env.panel?.playlistSave?env.panel.playlistSave(currentUser):(key,list)=>userCollections.saveSearchedPlaylist(key,list),
+  register:tracks=>{
+   const rows=userCollections.previewPlaylist(tracks)
+   env.panel?.primePlaylist?.(rows,currentUser)
+   return rows
+  },
+  image:env.panel?.playlistImage,suffix:env.panel?.display?.titleSuffix
+ })
+ if(virtual)return virtual instanceof Response?virtual:reply(virtual)
  const local=env.localLibrary
  // Keep the original English tags for matching imported lists. Give clients
  // that only index the track title the Chinese name of the public MP3 too.

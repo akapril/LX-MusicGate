@@ -63,8 +63,8 @@ ${settingsHeader}
     ${poolCard}
     <fieldset id="playlistEditing">
     <details class="card" id="neteasePanel" open>
-      <summary>网易云公开歌单<span id="neteaseStatus">粘贴歌单链接 / ID 或用户 UID，免登录导入</span></summary>
-      <p class="note" id="importHint">仅读取公开歌单，自动匹配酷我、QQ 和酷狗曲目。导入时分批保存到「我的歌单」，再次导入只补齐缺失曲目。</p>
+      <summary>公开歌单<span id="neteaseStatus">搜索网易云、QQ 音乐和酷狗，或粘贴网易云链接 / ID / UID</span></summary>
+      <p class="note" id="importHint">网易云歌单分批匹配导入，支持订阅。QQ 音乐和酷狗可导入前 100 首，再次导入会更新曲目列表。</p>
       <fieldset id="subscriptionControls" disabled>
       <div class="linkbox">
         <input type="text" id="neteaseInput" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="粘贴网易云歌单链接、歌单 ID 或用户 UID" aria-label="网易云歌单链接、歌单 ID 或用户 UID">

@@ -130,6 +130,8 @@ details{margin-top:4px;font-size:14px}
 summary{color:var(--brand);font-weight:550;cursor:pointer;padding:9px 0}
 .linkbox{gap:7px;margin:3px 0 7px}
 .linkbox button{white-space:nowrap}
+#playlistSource{width:auto;flex:none;padding-inline:7px}
+@media(max-width:480px){#neteaseSearch{flex-wrap:wrap}#neteaseQuery{flex:1 1 140px}#searchNetease{flex:1 0 auto}}
 #profile{padding:12px 14px;background:var(--tint);border-radius:12px;overflow-wrap:anywhere;margin:12px 0}
 #profile strong{color:var(--brand)}
 #custom h2{margin-bottom:9px}

@@ -54,10 +54,10 @@ ${temporary?'<aside class="card"><strong>FunctionGraph · 临时存储</strong><
  <section role="tabpanel" id="playlists" aria-labelledby="tab-playlists" hidden>
   ${displayCard}
   <div class="card">
-   <h2><label for="wyInput">网易云公开歌单</label></h2>
-   <p class="note" id="importHint">导入时分批保存到「我的歌单」，再次导入只补齐缺失曲目。</p>
+   <h2><label for="wyInput">公开歌单</label></h2>
+   <p class="note" id="importHint">网易云歌单分批匹配导入，支持订阅。QQ 音乐和酷狗可导入前 100 首，再次导入会更新曲目列表。</p>
    <fieldset id="subscriptionControls" disabled>
-   <div class="tools"><input type="text" id="wyInput" placeholder="粘贴歌单链接 / 歌单 ID"></div>
+   <div class="tools"><input type="text" id="wyInput" placeholder="粘贴网易云歌单链接 / 歌单 ID"></div>
    <div class="tools"><button class="primary" id="wyBtn">导入歌单</button>${subscribeButton}</div>
    ${playlistSearchControls}
    <div id="neteaseList" hidden></div>
@@ -192,11 +192,11 @@ function showPlaylistMessage(message){
 }
 bindPlaylistSearch(call,importNeteaseByInput,subscriptions.lock,showPlaylistMessage)
 $('wyBtn').onclick=()=>importNeteaseByInput($('wyInput').value.trim())
-async function importNeteaseByInput(input){
+async function importNeteaseByInput(input,source='wy'){
  subscriptions.lock(true)
- showPlaylistMessage('正在读取网易云歌单并匹配曲目…')
+ showPlaylistMessage(source!=='wy'?'正在导入公开歌单…':'正在读取网易云歌单并匹配曲目…')
  try{
-  await importBatches(next=>call('importNetease',{input,next}),showPlaylistMessage,()=>true)
+  await importBatches(next=>call('importNetease',{input,next,source}),showPlaylistMessage,()=>true)
  }catch(e){showPlaylistMessage(e.message)}
  finally{subscriptions.lock(false)}
 }

@@ -10,6 +10,7 @@ import {cloudMaintenance} from './maintenance.js'
 import {accountBackup,backupActions} from '../shared/account-backup.js'
 import {cloudBackup} from './account-backup.js'
 import {cloudDashboard} from './admin-dashboard.js'
+import {searchPlaylistsBySource,importSearchedPlaylist} from '../providers/playlist-search.js'
 import {parseNeteaseInput,searchNeteasePlaylists} from '../providers/netease-core.js'
 import {importCloudPlaylist,readJson} from './netease-import.js'
 import {displaySettings,validDisplay} from '../settings/display-settings.js'
@@ -25,7 +26,7 @@ import {privateHeaders,safeEq} from './auth.js'
 import {activeUsers,accountIdentity,recordActivity,manageAccounts} from './accounts.js'
 import {denied,restricted} from '../shared/permissions.js'
 import {userActions} from '../shared/accounts.js'
-import {clearTrackCache,trackCacheSize} from './track-store.js'
+import {clearTrackCache,trackCacheSize,saveSearchedPlaylist} from './track-store.js'
 import {clearCoverCache} from './extras.js'
 import {preferences,poolStatus,hasFreshCharts,clearChartCache} from './discovery.js'
 import {history,playback,sourceHealth,getActiveScript,ensureCircuitHydrated,checkAudio,clearPlaybackCache,playbackCacheStats} from './playback.js'
@@ -114,15 +115,28 @@ async function dispatch(env,data,identity){
  }
  if(data.action==='searchNeteasePlaylists'){
   try{
-   const playlists=await searchNeteasePlaylists(data.query,readJson)
+   const playlists=data.source===undefined?await searchNeteasePlaylists(data.query,readJson):
+    await searchPlaylistsBySource(data.source,data.query,readJson)
    return Response.json({ok:true,playlists},{headers:privateHeaders})
   }catch(e){
    const invalid=e.code==='INVALID_QUERY'
-   const message=invalid?'请输入 1 至 100 个字符的歌单关键词。':'云端节点暂无法搜索网易云歌单，可改用链接/ID 导入或在本机端搜索。'
+   const message=invalid?'请输入 1 至 100 个字符的歌单关键词。':data.source&&data.source!=='wy'?'云端节点暂无法搜索该平台歌单。':'云端节点暂无法搜索网易云歌单，可改用链接/ID 导入或在本机端搜索。'
    return Response.json({ok:false,message},{status:invalid?400:502,headers:privateHeaders})
   }
  }
  if(data.action==='importNetease'){
+  if(data.source!==undefined&&data.source!=='wy'){
+   const fail=(message,status)=>Response.json({ok:false,message},{status,headers:privateHeaders})
+   if(!['tx','kg'].includes(data.source))return fail('无效的歌单平台。',400)
+   try{
+    const save=(key,list)=>saveSearchedPlaylist(db,u,identity.revision,key,list)
+    return Response.json(await importSearchedPlaylist(data.source,data.input,readJson,save),{headers:privateHeaders})
+   }catch(e){
+    if(e.code==='INVALID_PLAYLIST')return fail('无效的歌单 ID。',400)
+    if(e.code==='IMPORT_DENIED')return fail('账号权限已变化，请重新登录。',403)
+    return fail('导入失败，请确认歌单已公开。',502)
+   }
+  }
   const parsed=parseNeteaseInput(data.input,'playlist')
   if(parsed?.type!=='playlist')return Response.json({ok:false,message:'请输入有效网易云歌单链接或 ID'},{status:400})
   try{

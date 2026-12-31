@@ -2,14 +2,15 @@
 // Never requests, accepts or stores NetEase cookies, passwords or tokens.
 import {openPublic} from '../lx/stream-http.mjs'
 
-import {defaultHeaders,readNeteasePlaylist} from './netease-core.js'
+import {playlistHeaders} from './playlist-search.js'
+import {readNeteasePlaylist} from './netease-core.js'
 import {importPlaylistBatch} from './netease-batches.js'
 export {matchNeteaseTracks,parseNeteaseInput} from './netease-core.js'
 
 const maxBodyBytes=2*1024*1024
 
 export async function readJson(url,open=openPublic,timeoutMs=6000){
- const res=await open(url,{method:'GET',headers:{Accept:'application/json',...defaultHeaders},timeoutMs})
+ const res=await open(url,{method:'GET',headers:{Accept:'application/json',...playlistHeaders(url)},timeoutMs})
  try{
   if(res.statusCode!==200)return null
   const chunks=[]

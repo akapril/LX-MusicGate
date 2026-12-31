@@ -144,6 +144,19 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       return stats
     })
   }
+  function saveSearchedPlaylist(key,{name,tracks}){
+    return atomic(()=>{
+      const ids=tracks.map(t=>storeTrack(t,trackId(t)))
+      if(!seen.get(key))add(name,ids,key)
+      else db.prepare('UPDATE playlists SET entries=?,changed=? WHERE importKey=?').run(JSON.stringify(ids),now(),key)
+      return true
+    })
+  }
+  function previewPlaylist(tracks){
+    const rows=tracks.map(t=>({...t,id:trackId(t)}))
+    registerTracks(rows)
+    return rows
+  }
   const netease={
     load:prefix=>db.prepare('SELECT id,entries,importKey FROM playlists WHERE importKey GLOB ?').get(prefix+'*'),
     save:({prefix,before,name,hits,assemble})=>atomic(()=>{
@@ -467,5 +480,5 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     const reports=db.prepare(playTotals).all(JSON.stringify([username]),day-89,day,day)
     return {...totals,reports}
   }
-  return {backup,subscriptions,dashboardCounts,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
+  return {backup,subscriptions,dashboardCounts,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,previewPlaylist,saveSearchedPlaylist,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
 }

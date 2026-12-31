@@ -1,11 +1,11 @@
 import {refsForStorage} from '../shared/track-match.js'
-import {defaultHeaders} from '../providers/netease-core.js'
+import {playlistHeaders} from '../providers/playlist-search.js'
 import {importPlaylistBatch} from '../providers/netease-batches.js'
 import {searchAll} from './search.js'
 import {evictUserTrack} from './track-store.js'
 
 export async function readJson(url){
- const res=await fetch(url,{headers:defaultHeaders,redirect:'manual',signal:AbortSignal.timeout(6000)})
+ const res=await fetch(url,{headers:playlistHeaders(url),redirect:'manual',signal:AbortSignal.timeout(6000)})
  if(res.status!==200||!res.body)throw Error('NETEASE_UNAVAILABLE')
  let size=0,text=''
  const decoder=new TextDecoder()

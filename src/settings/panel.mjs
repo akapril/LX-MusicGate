@@ -26,6 +26,7 @@ import {createLXStream,createLXPort,openPublic} from '../lx/lx-stream.mjs'
 import {probeScript} from '../lx/script-probe.js'
 import {createLXExtras} from '../lx/lx-extras.mjs'
 import {createLXCharts} from '../providers/lx-charts.mjs'
+import {searchPlaylistsBySource,importSearchedPlaylist} from '../providers/playlist-search.js'
 import {searchNeteasePlaylists} from '../providers/netease-core.js'
 import {parseNeteaseInput,fetchNeteaseUserPlaylists,importNeteasePlaylist,readJson as readPlaylistJson} from '../providers/netease-import.mjs'
 import {authorizedService} from '../library/authorized-service.mjs'
@@ -195,7 +196,20 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
  }catch{}
  const lxStream=createLXStream({getConfig:()=>current,getProfile:()=>profile,enabled:savedStream?.enabled===true,mode:savedStream?.mode||'proxy',
   persist:value=>{if(!testing)atomic(lxStreamFile,value)},fallbackSearch,transcodeOgg,helper})
- const lxExtras=createLXExtras({helper})
+ const lxExtras=createLXExtras({helper,open})
+ const playlistJson=url=>readPlaylistJson(url,open)
+ function primePlaylist(tracks,user){
+  for(const t of tracks)if(t.coverUrl)lxExtras.primeCover(t,t.coverUrl,user)
+ }
+ function playlistSave(user){
+  const allowed=guardImport(user),store=accountCollection(user)
+  return (key,list)=>{
+   if(!allowed())return false
+   store.saveSearchedPlaylist(key,list)
+   primePlaylist(list.tracks,user)
+   return true
+  }
+ }
  const poolFile=new URL('discovery-pool.json',dataDir)
  let pool={tracks:[],updatedAt:null},poolFlight
  try{
@@ -461,10 +475,12 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
   }
   if(data.action==='searchNeteasePlaylists'){
    try{
-    const playlists=await searchNeteasePlaylists(data.query,url=>readPlaylistJson(url,open))
+    const playlists=data.source===undefined?await searchNeteasePlaylists(data.query,playlistJson):
+     await searchPlaylistsBySource(data.source,data.query,playlistJson)
     return send({ok:true,playlists})
    }catch(e){
     if(e.code==='INVALID_QUERY')return fail('请输入 1 至 100 个字符的歌单关键词。')
+    if(data.source&&data.source!=='wy')return fail('暂时无法搜索该平台歌单，请稍后重试。',502)
     return fail('暂时无法搜索网易云歌单，请稍后重试。',502)
    }
   }
@@ -477,6 +493,15 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
    }catch{return fail('读取网易云公开歌单失败，请确认 UID 正确且歌单已设为公开。',502)}
   }
   if(data.action==='importNeteasePlaylist'){
+   if(data.source!==undefined&&data.source!=='wy'){
+    if(!['tx','kg'].includes(data.source))return fail('无效的歌单平台。')
+    try{return send(await importSearchedPlaylist(data.source,data.input,playlistJson,playlistSave(data.u)))}
+    catch(e){
+     if(e.code==='INVALID_PLAYLIST')return fail('无效的歌单 ID。')
+     if(e.code==='IMPORT_DENIED')return fail('账号权限已变化，请重新登录。',403)
+     return fail('导入失败，请确认歌单已公开。',502)
+    }
+   }
    const parsed=parseNeteaseInput(data.input,'playlist')
    if(!parsed||parsed.type!=='playlist')return fail('请输入有效的网易云歌单链接或歌单 ID。')
    if(!fallbackSearch)return fail('当前未开启在线搜索，无法匹配歌单曲目。')
@@ -759,7 +784,7 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
   const res=await lxExtras.getLyrics('getLyrics',match,username)
   return res?.lyrics?.value?{lyrics:{artist:artist||res.lyrics.artist,title:title||res.lyrics.title,value:res.lyrics.value}}:null
  }
- return {users,recordActivity,permissions,syncSubscriptions,refreshScripts:async()=>!!await editScripts(null),get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
+ return {playlistJson,playlistSave,primePlaylist,playlistImage:lxExtras.getCoverByUrl,users,recordActivity,permissions,syncSubscriptions,refreshScripts:async()=>!!await editScripts(null),get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
   get recommendations(){return recommendations},
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,

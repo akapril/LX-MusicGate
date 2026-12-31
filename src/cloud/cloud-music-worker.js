@@ -1,3 +1,5 @@
+import {virtualPlaylistActions,virtualPlaylists} from '../shared/virtual-playlists.js'
+import {readJson} from './netease-import.js'
 // Pure Cloudflare Workers Subsonic server backed by D1 + QuickJS WASM.
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
 import {dailyId} from '../shared/recommendations.js'
@@ -22,7 +24,7 @@ import {accountIdentity,recordActivity} from './accounts.js'
 import {syncCloudSubscriptions} from './subscriptions.js'
 import {handleApi,refreshCloudScripts} from './settings-api.js'
 import {queueSelection,restoreQueue} from '../shared/play-queue.js'
-import {findTracks,persistTracks,findTrack,findTrackByMeta,beginCatalogRead,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
+import {saveSearchedPlaylist,findTracks,persistTracks,findTrack,findTrackByMeta,beginCatalogRead,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
 import {searchAll} from './search.js'
 import {fetchCoverUrl,fetchCoverImage,fetchLyrics,parseStructured} from './extras.js'
 import {cloudMaintenance} from './maintenance.js'
@@ -171,6 +173,13 @@ export default {
   }
   if(action==='getMusicFolders')return reply({musicFolders:{musicFolder:[{id:1,name:'云端曲库'}]}})
   const display=['stream','download'].includes(action)?null:await preferences(env)
+  const virtual=virtualPlaylistActions.has(action)&&await virtualPlaylists(action,p,req.method,{
+   readJson,canImport:identity.permissions?.import!==false,suffix:display?.titleSuffix,
+   save:(key,list)=>saveSearchedPlaylist(db,currentUser,identity.revision,key,list),
+   register:async tracks=>{await rememberTracks(tracks,db);return tracks},
+   image:url=>fetchCoverImage(url,currentUser,isSafePublicHttpUrl)
+  })
+  if(virtual)return virtual instanceof Response?virtual:reply(virtual)
   const dedupeActions=new Set(['search','search2','search3','getAlbumList','getAlbumList2','getArtists','getArtist','getAlbum','getIndexes','getMusicDirectory'])
   const catalog=(songs,op,...args)=>rawCatalog(display?.dedupeTracks===true&&dedupeActions.has(op)?dedupeSongs(songs):songs,op,...args)
   const toSong=(row,added)=>{
