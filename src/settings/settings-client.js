@@ -137,7 +137,7 @@ function send(action,fields={}){
 ${managementJs}
 const management=bindManagement(send)
 ${dashboardJs}
-const resetDashboard=bindDashboard(send)
+const resetDashboard=bindDashboard(send,()=>origin||location.origin)
 ${systemJs}
 const resetSystem=bindSystem(send)
 ${auditJs}

@@ -53,11 +53,16 @@ export const dashboardCard=`<div id="guestNote" hidden>
  ${link('diagnostics','查看播放诊断')}
  </section>
  </div>
+ <section class="card" id="accessCard" hidden>
+  <div class="line"><h2>播放器连接</h2><span class="tag" id="tailState"></span></div>
+  <div id="accessLinks"></div>
+  <small id="accessNote" role="status"></small>
+ </section>
  <section class="card"><h2>待处理事项</h2><div id="dashboardIssues"></div></section>
 </div>`
 
 export const dashboardJs=`
-function bindDashboard(api){
+function bindDashboard(api,currentOrigin=()=>location.origin){
  const el=id=>document.getElementById(id)
  let generation=0,active=false,ready=false
  const status=el('dashStatus'),button=el('refreshDashboard')
@@ -133,7 +138,44 @@ function bindDashboard(api){
   }
   graph.append(scale)
  }
+ function renderAccess(info){
+  const list=el('accessLinks'),note=el('accessNote')
+  list.replaceChildren()
+  el('accessCard').hidden=!info
+  el('tailState').textContent=''
+  note.textContent=''
+  if(!info)return
+  const states={online:'Tailscale 在线',offline:'Tailscale 离线',unavailable:'未检测到 Tailscale',container:'Docker',unknown:'无法识别 Tailscale 域名'}
+  el('tailState').textContent=states[info.tailscale]||'状态未知'
+  const labels={lan:'局域网',serve:'私网 Serve',funnel:'公网 Funnel',current:'当前入口'}
+  const rows=info.links.slice()
+  const current=new URL(currentOrigin())
+  if(!rows.some(row=>row.url===current.origin))rows.push({kind:'current',url:current.origin})
+  for(const {kind,url,manual} of rows){
+   const row=document.createElement('div'),label=document.createElement('span')
+   const field=document.createElement('input'),copy=document.createElement('button')
+   label.textContent=labels[kind]+(manual?' · 手动':'')
+   field.readOnly=true
+   field.value=url
+   field.setAttribute('aria-label',labels[kind]+'地址')
+   field.onclick=()=>field.select()
+   copy.type='button'
+   copy.className='quiet'
+   copy.textContent='复制'
+   copy.setAttribute('aria-label','复制'+labels[kind]+'地址')
+   copy.onclick=async()=>{
+    try{await navigator.clipboard.writeText(url);copy.textContent='已复制'}
+    catch{if(row.isConnected){field.focus();field.select();copy.textContent='请手动复制'}}
+   }
+   row.append(label,field,copy)
+   list.append(row)
+  }
+  note.textContent='在播放器填写根地址。'+(rows.some(row=>row.kind==='funnel')?'Funnel 地址可从公网访问，请使用强密码。':'')+
+   (info.tailscale==='container'?'容器仅显示手动配置和当前地址。':'')+
+   (['localhost','127.0.0.1','[::1]'].includes(current.hostname)?'本机地址仅限本机。':'')+'请在目标设备上验证连通性。'
+ }
  function render(data){
+  renderAccess(data.access)
   const {plays,users,playlists,scripts,pool,playback}=data
   for(const [key,value] of Object.entries({plays,users,playlists,sources:scripts.enabled+' / '+scripts.total})){
    el('metric-'+key).querySelector('strong').textContent=value.toLocaleString('zh-CN')
@@ -187,6 +229,7 @@ function bindDashboard(api){
  return (admin=false,available=false)=>{
   generation++
   ready=false
+  renderAccess(null)
   chart=null
   period.hidden=true
   period.value='1'

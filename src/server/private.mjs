@@ -1,5 +1,6 @@
 // Same request handler as the Worker. Only Tailscale Serve terminates TLS.
 import http from 'node:http'
+import {accessReader} from './access-links.mjs'
 import {readFileSync,existsSync,mkdirSync} from 'node:fs'
 import {Readable} from 'node:stream'
 import {pipeline} from 'node:stream/promises'
@@ -39,7 +40,10 @@ const collectionsFor=user=>{
 const helper=nodeFunctionGraph(process.env,testing?null:new URL('../.release/setup/node.fg.json',import.meta.url))
 const rawProviderSearch=process.env.LX_CATALOG_SEARCH==='0'?null:createProviderSearch({helper})
 const transcodeOgg=process.env.LX_OGG_TRANSCODE!=='0'
-const panel=createPanel({dataDir,pass:MUSIC_PASS,collectionsFor,testing,localLibrary,publicTrack,streamPublic,collections,fallbackSearch:rawProviderSearch,transcodeOgg,helper})
+const port=testing?(process.env.PORT==='0'?0:18728):(Number(process.env.PORT)||18726)
+const host=testing?'127.0.0.1':(process.env.LX_HOST||'127.0.0.1')
+const accessInfo=accessReader({host,port})
+const panel=createPanel({accessInfo:testing?undefined:accessInfo,dataDir,pass:MUSIC_PASS,collectionsFor,testing,localLibrary,publicTrack,streamPublic,collections,fallbackSearch:rawProviderSearch,transcodeOgg,helper})
 const users=panel.users
 if(!testing){
  const tick=async()=>{
@@ -56,8 +60,6 @@ if(!testing){
  setTimeout(sync,15000).unref()
 }
 const providerSearch=rawProviderSearch?panel.search(rawProviderSearch):null
-const port=testing?(process.env.PORT==='0'?0:18728):(Number(process.env.PORT)||18726)
-const host=testing?'127.0.0.1':(process.env.LX_HOST||'127.0.0.1')
 const server=http.createServer(async(req,res)=>{
  const started=Date.now()
  try {

@@ -22,6 +22,14 @@ tailscale funnel status
 - 一键安装默认关闭自动 Serve。手动启动 Node 时可设置 `LX_TAILSCALE_SERVE=0`，避免与手动配置重复。已有可用入口时可直接[连接播放器](#连接播放器)。
 - 以下示例选用两个不同的 HTTPS 端口。选择一种方式即可。先确认端口空闲，同一端口不能同时用于 Serve 和 Funnel。按命令提示启用 MagicDNS 和 HTTPS 证书。
 
+### 在后台查看地址
+
+使用主账号进入 `/settings` 的「仪表盘 → 播放器连接」。刷新后可复制当前入口、局域网地址和已识别的 Tailscale 入口。只有管理员可以查看。
+
+- Node 仅在监听局域网接口时列出该接口的私有 IPv4 地址。默认监听回环地址即可使用 Serve 或 Funnel。
+- Node 通过宿主机 Tailscale CLI 只读查询本机状态，只列出根路径转发至该服务端口的 HTTPS 规则。显示在线表示本机已连接 Tailscale，手机是否能访问还取决于访问策略和网络。
+- Docker 无需挂载 Tailscale 管理套接字。可在宿主机的 Compose 环境中填写 `LX_LAN_URL`、`LX_TAILSCALE_URL`、`LX_FUNNEL_URL`，留空的项目不展示。填写完整根地址，后两项要求 HTTPS。重新创建容器后生效。这些地址标为「手动」，不会自动开启转发，也不会探测对应主机。
+
 ## Serve 私网访问
 
 推荐个人使用。让手机或电脑登录同一 Tailscale 网络，保持连接，并确认访问策略允许连接宿主机的 TCP 10443 端口。

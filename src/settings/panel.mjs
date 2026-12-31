@@ -59,7 +59,7 @@ function atomic(file,value){
   renameSync(temp,file)
  }finally{rmSync(temp,{force:true})}
 }
-export function createPanel({dataDir,pass,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true,helper}){
+export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true,helper}){
  const {users,recordActivity,manage,permissions,guardImport}=localAccounts({dataDir,pass,testing,atomic})
  const audit=localAudit(dataDir,testing,atomic)
  const recommendationsFile=new URL('recommendations.json',dataDir)
@@ -398,7 +398,11 @@ export function createPanel({dataDir,pass,collectionsFor,testing=false,collectio
    const names=Object.keys(users)
    const {counts,hours}=nodeTotals(names,accountCollection)
    try{counts.taskErrors+=await jobs.errors()}catch{counts.tasksUnavailable=true}
-   return send({ok:true,dashboard:dashboard('Node.js',names.length,counts,hours,scriptList(current,profile),poolStatus(),lxStream.diagnostics())})
+   const report=dashboard('Node.js',names.length,counts,hours,scriptList(current,profile),poolStatus(),lxStream.diagnostics())
+   if(accessInfo){
+    try{report.access=await accessInfo()}catch{report.access={links:[],tailscale:'unavailable'}}
+   }
+   return send({ok:true,dashboard:report})
   }
   if(userActions.includes(data.action)||data.action==='setDisplaySettings'){
    if(pathname!=='/api/sources')return fail('需要管理员权限',403)

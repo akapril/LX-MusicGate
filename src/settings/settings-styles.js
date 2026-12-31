@@ -238,6 +238,11 @@ nav{position:sticky;top:20px;grid-area:1/1/3;z-index:4}
 .tag{display:inline-flex;gap:6px;align-items:center;border-radius:20px;background:var(--tint);color:var(--brand);font-weight:600;padding:4px 10px}
 .tag:not(:empty)::before{content:'';width:6px;height:6px;border-radius:100%;background:#1eaf87}
 #serviceSnapshot{display:grid;grid-template-columns:1fr auto;gap:10px;font-size:14px;margin:20px 0;min-height:142px}
+#accessLinks>div{display:grid;grid-template-columns:minmax(112px,auto) minmax(0,1fr) auto;gap:10px;align-items:center;margin:10px 0}
+#accessLinks span{color:var(--muted);font-size:14px}
+#accessLinks input{min-width:0;font-size:14px}
+#accessCard .line{flex-wrap:wrap}
+@media(max-width:600px){#accessLinks>div{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}#accessLinks span{grid-column:1/-1}}
 #serviceSnapshot dt,#dashboardIssues{color:var(--muted)}
 #serviceSnapshot dd{margin:0;text-align:right;font-weight:600}
 .dashLink{display:flex;justify-content:flex-start;gap:12px;color:var(--brand);font-size:14px;padding:14px 0 3px;border:0;border-top:1px solid var(--rule);width:100%;background:transparent;border-radius:0;text-align:left}
