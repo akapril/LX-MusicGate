@@ -2,6 +2,7 @@ import {spawn} from 'node:child_process'
 import {ffmpeg} from '../shared/ffmpeg.mjs'
 import {canRefreshUrl} from '../shared/playback-policy.js'
 import {followPublic,maxRedirects,isAudioMime,isHtmlLike,isOggStream,pickAudioContentType} from './stream-http.mjs'
+import {requestedRange,audioInterval,audioBody} from './stream-range.mjs'
 
 let activeTranscodes=0
 const maxTranscodes=4
@@ -85,18 +86,10 @@ export function transcodeOggToMp3(upstreamRes,firstBuf,{ffmpegPath=ffmpeg,signal
  return new Response(stream,{status:200,headers})
 }
 
-function makeRangeHeader(req){
- const raw=req.headers.get('range')
- if(!raw)return null
- const m=/^bytes=(\d*-\d*)$/.exec(raw.trim())
- if(!m||m[1]==='-')return 'INVALID'
- return 'bytes='+m[1]
-}
-
 export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
  // Keep client cancellation active after the timer is cleared. This also covers
  // DNS and redirects, without extending the deadline on each hop.
- async function openAudio(req,url,headers,timeoutMs=8000){
+ async function openAudio(req,url,headers,timeoutMs=8000,hops=maxRedirects){
   req.signal.throwIfAborted()
   const timeout=()=>new DOMException('Audio startup timed out','TimeoutError')
   if(timeoutMs<=0)throw timeout()
@@ -109,7 +102,7 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
   const stop=()=>{res?.destroy();cancelled.reject(signal.reason)}
   signal.addEventListener('abort',stop,{once:true})
   async function start(){
-   const opened=await followPublic(url,{method,headers,signal,streaming:true,timeoutMs},maxRedirects,open)
+   const opened=await followPublic(url,{method,headers,signal,streaming:true,timeoutMs},hops,open)
    res=opened.res
    if(signal.aborted){res.destroy();throw signal.reason}
    const type=res.headers['content-type']
@@ -130,11 +123,12 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
  }
 
  async function proxyOnce(req,targetUrl,{allowOgg=true,deferOgg=false,timeoutMs=8000}={}){
-  const range=makeRangeHeader(req)
-  if(range==='INVALID')return new Response(null,{status:416,headers:privateHeaders})
+  const range=requestedRange(req.headers)
+  if(range===false)return new Response(null,{status:416,headers:privateHeaders})
   const method=req.method==='HEAD'?'HEAD':'GET'
   const reqHeaders={Accept:'audio/*, application/ogg, application/octet-stream;q=0.9, */*;q=0.5'}
-  if(range)reqHeaders.Range=range
+  if(range)reqHeaders.Range=range.value
+  if(range?.validator)reqHeaders['If-Range']=range.validator
   const end=Date.now()+timeoutMs
   const {res,finalUrl,iter,first}=await openAudio(req,targetUrl,reqHeaders,timeoutMs)
   if(res.statusCode===416){
@@ -153,18 +147,27 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
    res.destroy()
    return {retryable:true,status:502,badMime:true}
   }
+  const interval=audioInterval(res,range)
+  if(!interval||interval.length!=null&&first?.value?.length>interval.length){
+   res.destroy()
+   return {retryable:true,status:502}
+  }
   const outHeaders=new Headers(privateHeaders)
   const mime=pickAudioContentType(rawType,finalUrl)
   outHeaders.set('Content-Type',mime)
-  outHeaders.set('Accept-Ranges',res.headers['accept-ranges']||'bytes')
-  for(const [k,h] of [['content-length','Content-Length'],['content-range','Content-Range'],['etag','ETag'],['last-modified','Last-Modified']]){
+  if(res.statusCode===206){
+   outHeaders.set('Accept-Ranges','bytes')
+   outHeaders.set('Content-Range',res.headers['content-range'])
+  }else if(res.headers['accept-ranges'])outHeaders.set('Accept-Ranges',res.headers['accept-ranges'])
+  if(interval.length!=null)outHeaders.set('Content-Length',String(interval.length))
+  for(const [k,h] of [['etag','ETag'],['last-modified','Last-Modified']]){
    if(typeof res.headers[k]==='string')outHeaders.set(h,res.headers[k])
   }
   outHeaders.set('X-LX-Source','lx-stream')
   if(method==='HEAD'){
    const ogg=isOggStream(rawType,finalUrl)
    res.destroy()
-   if(ogg&&deferOgg)return {deferredOgg:true,head:true,targetUrl}
+   if(ogg&&deferOgg)return {deferredOgg:true,head:true,targetUrl,rawStatus:res.statusCode,rawHeaders:outHeaders}
    if(ogg&&transcodeOgg){
     const h=new Headers(privateHeaders)
     h.set('Content-Type','audio/mpeg')
@@ -186,10 +189,10 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
    return {retryable:true,status:502,badMime:true}
   }
   if(isOggStream(rawType,finalUrl,firstBuf)){
-   if(deferOgg)return {deferredOgg:true,res,iter,firstBuf,targetUrl,rawStatus:res.statusCode,rawHeaders:outHeaders}
+   if(deferOgg)return {deferredOgg:true,res,iter,firstBuf,targetUrl,interval,finalUrl,rawStatus:res.statusCode,rawHeaders:outHeaders}
    if(transcodeOgg){
     // Transcoding requires reading from byte 0; reopen without Range if client sent a partial range.
-    if(range&&!/^bytes=0-/.test(range)){
+    if(res.statusCode===206&&(interval.start!==0||interval.length!==interval.total)){
      res.destroy()
      return await transcodeFromStart(req,targetUrl,end-Date.now())||{retryable:false,status:502}
     }else{
@@ -202,17 +205,7 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
     return {retryable:false,status:415,isOgg:true}
    }
   }
-  const stream=new ReadableStream({
-   start(controller){controller.enqueue(firstBuf)},
-   async pull(controller){
-    try{
-     const next=await iter.next()
-     if(next.done)controller.close()
-     else controller.enqueue(Buffer.isBuffer(next.value)?next.value:Buffer.from(next.value))
-    }catch(err){controller.error(err)}
-   },
-   cancel(){res.destroy()}
-  })
+  const stream=audioBody(req,{res,iter,firstBuf,interval,finalUrl},openAudio)
   return new Response(stream,{status:res.statusCode,headers:outHeaders})
  }
 
@@ -225,11 +218,11 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
     h.set('X-LX-Source','lx-stream-transcode')
     return new Response(null,{status:200,headers:h})
    }
-   return new Response(null,{status:200,headers:{...privateHeaders,'Content-Type':'audio/ogg','Accept-Ranges':'bytes','X-LX-Source':'lx-stream'}})
+   return new Response(null,{status:deferred.rawStatus,headers:deferred.rawHeaders})
   }
   if(transcodeOgg){
-   const range=makeRangeHeader(req)
-   if(range&&!/^bytes=0-/.test(range)){
+   const {interval}=deferred
+   if(deferred.rawStatus===206&&(interval.start!==0||interval.length!==interval.total)){
     deferred.res.destroy()
     return transcodeFromStart(req,deferred.targetUrl)
    }else{
@@ -237,18 +230,7 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
     if(transcoded)return transcoded
    }
   }
-  const iter=deferred.iter||deferred.res[Symbol.asyncIterator]()
-  const stream=new ReadableStream({
-   start(controller){controller.enqueue(deferred.firstBuf)},
-   async pull(controller){
-    try{
-     const next=await iter.next()
-     if(next.done)controller.close()
-     else controller.enqueue(Buffer.isBuffer(next.value)?next.value:Buffer.from(next.value))
-    }catch(err){controller.error(err)}
-   },
-   cancel(){deferred.res.destroy()}
-  })
+  const stream=audioBody(req,deferred,openAudio)
   return new Response(stream,{status:deferred.rawStatus,headers:deferred.rawHeaders})
  }
 
