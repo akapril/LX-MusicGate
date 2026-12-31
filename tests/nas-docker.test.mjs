@@ -118,3 +118,11 @@ test('NAS builds use the tested mirror first, with explicit override and officia
   assert.equal(JSON.parse(result.stdout).services[service].build.args.DEBIAN_MIRROR,mirror||'mirrors.ustc.edu.cn')
  }
 })
+
+test('Buildx checks the bundle natively before running each target image',()=>{
+ const workflow=read('.github/workflows/nas-image.yml')
+ assert.match(workflow,/FROM --platform=\$BUILDPLATFORM node:22-slim AS builder/)
+ assert.match(workflow,/docker buildx build -f Dockerfile.ci --platform "linux\/\$arch"/)
+ assert.match(workflow,/file: Dockerfile.ci/)
+ assert.match(workflow,/docker run --rm --platform "linux\/\$arch"/)
+})
