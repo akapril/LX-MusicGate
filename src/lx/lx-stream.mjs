@@ -27,7 +27,7 @@ function redirectTarget(req,target,mode){
  try{
   const {url,host}=parsePublicUrl(https)
   const family=isIP(host)
-  if(family&&!isPublic({address:host,family})||/\.ts\.net\.?$/i.test(host))return
+  if(family&&!isPublic({address:host,family})||host.endsWith('.')||/\.ts\.net$/i.test(host))return
   if(mode==='auto'){
    // Avoid a speculative CDN connection for ordinary starts. Keep byte probes,
    // seeks, clients sensitive to redirects and custom endpoints on the NAS.
@@ -68,9 +68,9 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   if(typeof nextEnabled!=='boolean')return null
   const normalizedMode=modes.includes(nextMode)?nextMode:streamMode
   if(nextEnabled&&!available())return null
+  persist?.({enabled:nextEnabled,mode:normalizedMode})
   enabled=nextEnabled
   streamMode=normalizedMode
-  persist?.({enabled,mode:streamMode})
   reset()
   return state()
  }

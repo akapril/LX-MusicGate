@@ -48,8 +48,20 @@ test('auto keeps Apple clients, partial reads, POST, downloads, HEAD and untrust
 })
 
 test('redirect mode does not hand local or credential-bearing targets to players',async()=>{
+ const local=stream({mode:'redirect',helper:{resolve:async()=>({url:'https://nas.local./a'})},open:async()=>{throw Error('unreachable')}})
+ assert.equal(await local.stream(req(),row,direct),null)
  for(const target of ['https://127.0.0.1/file','https://100.64.0.1/a','https://[::1]/','https://device.tailnet.ts.net/a','https://user:key@cdn.kuwo.cn/a']){
   const player=stream({mode:'redirect',helper:{resolve:async()=>({url:target,quality:'128k'})},open:async()=>{throw Error('unreachable')}})
   assert.equal(await player.stream(req(),row,direct),null)
  }
+})
+
+test('a failed mode write keeps the last saved enabled state, mode and cache',async()=>{
+ const player=stream({mode:'auto',persist:()=>{throw Error('disk full')}})
+ await player.resolve(row)
+ assert.throws(()=>player.set(false,'proxy'),/disk full/)
+ assert.equal(player.mode,'auto')
+ assert.equal(player.enabled,true)
+ assert.equal(player.diagnostics().cache.cache,1)
+ assert.equal((await player.stream(req(),row,direct)).status,302)
 })
