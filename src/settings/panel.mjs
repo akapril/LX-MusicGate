@@ -121,7 +121,7 @@ function atomic(file,value){
   renameSync(temp,file)
  }finally{rmSync(temp,{force:true})}
 }
-export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true,helper}){
+export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsFor,testing=false,collections,localLibrary,publicTrack,streamPublic,open,importer=importPublicScript,fallbackSearch,transcodeOgg=true,helper}){
  const {users,recordActivity,manage,permissions,guardImport}=localAccounts({dataDir,pass,testing,atomic})
  const audit=localAudit(dataDir,testing,atomic)
  const recommendationsFile=new URL('recommendations.json',dataDir)
@@ -194,7 +194,7 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
   if(typeof rawStream==='boolean')savedStream={enabled:rawStream,mode:'proxy'}
   else if(rawStream&&typeof rawStream==='object')savedStream={enabled:rawStream.enabled===true,mode:['auto','redirect'].includes(rawStream.mode)?rawStream.mode:'proxy'}
  }catch{}
- const lxStream=createLXStream({getConfig:()=>current,getProfile:()=>profile,enabled:savedStream?.enabled===true,mode:savedStream?.mode||'proxy',
+ const lxStream=createLXStream({monitorFactory,getConfig:()=>current,getProfile:()=>profile,enabled:savedStream?.enabled===true,mode:savedStream?.mode||'proxy',
   persist:value=>{if(!testing)atomic(lxStreamFile,value)},fallbackSearch,transcodeOgg,helper})
  const lxExtras=createLXExtras({helper,open})
  const playlistJson=(url,signal)=>readPlaylistJson(url,open,undefined,signal)
@@ -555,6 +555,7 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
    const {counts,hours}=nodeTotals(names,accountCollection)
    try{counts.taskErrors+=await jobs.errors()}catch{counts.tasksUnavailable=true}
    const report=dashboard('Node.js',names.length,counts,hours,scriptList(current,profile),poolStatus(),lxStream.diagnostics())
+   if(lxStream.monitor)report.performance=lxStream.monitor.snapshot()
    if(accessInfo){
     try{report.access=await accessInfo()}catch{report.access={links:[],tailscale:'unavailable'}}
    }
@@ -797,6 +798,7 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,
   lxCoverForId,
+  stopMonitor:lxStream.monitor?.stop,
   runScheduledSync,runMaintenance:()=>Promise.all([jobs.execute('charts',true),jobs.execute('pool',true)]),
   poolStatus,refreshPool:()=>jobs.execute('pool'),discoveryPool:()=>pool,findPoolTrack:id=>poolIndex.get(id),
   lxCharts:loadCharts,

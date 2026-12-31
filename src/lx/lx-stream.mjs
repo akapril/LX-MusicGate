@@ -40,12 +40,13 @@ function redirectTarget(req,target,mode){
  }catch{return}
 }
 
-export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',open=openPublic,persist,fallbackSearch,transcodeOgg=true,ffmpegPath,helper}={}){
+export function createLXStream({monitorFactory,getConfig,getProfile,enabled=false,mode='proxy',open=openPublic,persist,fallbackSearch,transcodeOgg=true,ffmpegPath,helper}={}){
  let streamMode=modes.includes(mode)?mode:'proxy'
  const history=createHistory()
- const playback=createPlaybackStats()
  const health=createSourceHealth()
  const {available,canResolve,reset,resolve,warm:preload,cacheStats,evict}=createStreamResolver({getConfig,getProfile,open,history,health,helper})
+ const monitor=monitorFactory?.({cache:()=>cacheStats().cache})
+ const playback=createPlaybackStats(Date.now,monitor?.record)
  const {proxyOnce,finalizeOgg}=createStreamProxy({open,transcodeOgg,ffmpegPath})
  function playableAlternatives(row){
   return storedFallbackTracks(row).filter(item=>canResolve(item.source))
@@ -286,7 +287,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
  }
 
  return {
-  state,set,resolve,stream,test,warm,diagnostics,probe,clearCache:reset,scriptStats:health.summary,
+  monitor,state,set,resolve,stream,test,warm,diagnostics,probe,clearCache:reset,scriptStats:health.summary,
   reset(){reset();health.reset()},
   resetHostCircuit(){resetHostCircuit();health.reset()},
   get enabled(){return available()&&enabled},

@@ -47,7 +47,7 @@ async function fixture(t,cloud){
     collections[username]=lib
     lib.importLists([{name,tracks:[{title:name,artist:'Secret artist',source:'kw',sourceId:'1'}]}])
    }
-   const panel=createPanel({testing:true,accessInfo:async()=>({tailscale:"online",links:[]}),dataDir:pathToFileURL(dir+'/'),pass:password,collections:collections.lx,collectionsFor:u=>collections[u]})
+   const panel=createPanel({testing:true,monitorFactory:({cache})=>({snapshot:()=>({samples:[],entries:cache()})}),accessInfo:async()=>({tailscale:"online",links:[]}),dataDir:pathToFileURL(dir+'/'),pass:password,collections:collections.lx,collectionsFor:u=>collections[u]})
    panel.users.guest=password
    settings=req=>panel.handle(req)
    report=async(user,fields={})=>collections[user].handle('scrobble',new URLSearchParams({id:'local-1',...fields}),[{title:name,id:'local-1',duration:200,artist:'Test'}],'POST')
@@ -78,6 +78,7 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' dashboard is admin
  assert.equal(result.ok,true)
  const {dashboard:d}=result
  assert.equal(d.access?.tailscale,cloud?undefined:'online')
+ assert.deepEqual(d.performance,cloud?undefined:{samples:[],entries:0})
  assert.equal(d.users,2)
  assert.equal(d.playlists,2)
  assert.equal(d.tracks,2)
