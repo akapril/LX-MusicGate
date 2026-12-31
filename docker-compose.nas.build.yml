@@ -1,0 +1,9 @@
+# 与 docker-compose.nas.yml 叠加，保留端口、权限和原数据卷。
+services:
+  lx-music-gate:
+    image: lx-music-gate:nas-local
+    build:
+      context: .
+      args:
+        DEBIAN_MIRROR: ${DEBIAN_MIRROR:-deb.debian.org}
+        LX_NPM_REGISTRY: ${LX_NPM_REGISTRY:-https://registry.npmjs.org}

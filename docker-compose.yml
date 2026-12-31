@@ -6,6 +6,8 @@ services:
         DEBIAN_MIRROR: ${DEBIAN_MIRROR:-deb.debian.org}
         LX_NPM_REGISTRY: ${LX_NPM_REGISTRY:-https://registry.npmjs.org}
     container_name: lx-music-gate
+    # 保留旧版 ./data 的属主兼容性，目录可写时可改用 NAS 的 UID:GID。
+    user: "${LX_DOCKER_USER:-0:0}"
     restart: unless-stopped
     ports:
       - "${LX_DOCKER_PORT:-18726}:18726"
@@ -17,6 +19,10 @@ services:
       LX_HOST: "0.0.0.0"
       PORT: "18726"
       LX_TAILSCALE_SERVE: "0"
+      LX_CONTAINER: "1"
+      LX_LAN_URL: ${LX_LAN_URL:-}
+      LX_TAILSCALE_URL: ${LX_TAILSCALE_URL:-}
+      LX_FUNNEL_URL: ${LX_FUNNEL_URL:-}
       LX_OGG_TRANSCODE: ${LX_OGG_TRANSCODE:-1}
       LX_CHART_REFRESH_MS: ${LX_CHART_REFRESH_MS:-1800000}
       # 可选华为云 FunctionGraph 辅助节点

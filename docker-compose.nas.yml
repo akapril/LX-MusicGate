@@ -1,0 +1,31 @@
+# 预构建版。完整步骤见 docs/nas.md。请为项目设置独立的 MUSIC_PASS。
+services:
+  lx-music-gate:
+    image: ${LX_NAS_IMAGE:-ghcr.io/akapril/lx-musicgate:latest}
+    restart: unless-stopped
+    init: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${LX_DOCKER_BIND:-127.0.0.1}:${LX_DOCKER_PORT:-18726}:18726"
+    environment:
+      MUSIC_PASS: ${MUSIC_PASS:?请设置 MUSIC_PASS}
+      USERS_JSON: ${USERS_JSON:-}
+      LX_CONTAINER: "1"
+      LX_TAILSCALE_SERVE: "0"
+      LX_LAN_URL: ${LX_LAN_URL:-}
+      LX_TAILSCALE_URL: ${LX_TAILSCALE_URL:-}
+      LX_FUNNEL_URL: ${LX_FUNNEL_URL:-}
+      LX_OGG_TRANSCODE: ${LX_OGG_TRANSCODE:-1}
+      LX_CHART_REFRESH_MS: ${LX_CHART_REFRESH_MS:-1800000}
+      LX_FG_KEY: ${LX_FG_KEY:-}
+      LX_FG_URN: ${LX_FG_URN:-}
+      LX_FG_AK: ${LX_FG_AK:-}
+      LX_FG_SK: ${LX_FG_SK:-}
+      LX_FG_URL: ${LX_FG_URL:-}
+    volumes:
+      - lxmg-data:/app/data
+
+volumes:
+  lxmg-data:
