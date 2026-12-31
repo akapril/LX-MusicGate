@@ -55,7 +55,7 @@ ${temporary?'<aside class="card"><strong>FunctionGraph · 临时存储</strong><
   ${displayCard}
   <div class="card">
    <h2><label for="wyInput">公开歌单</label></h2>
-   <p class="note" id="importHint">网易云歌单分批匹配导入，支持订阅。QQ 音乐和酷狗可导入前 100 首，再次导入会更新曲目列表。</p>
+   <p class="note" id="importHint">网易云歌单分批匹配导入，支持订阅；读取 UID 后可一键「全部导入」或「全部订阅」。QQ 音乐和酷狗可导入前 100 首。也可直接在播放器搜索 <code>歌单 关键词</code>、<code>QQ歌单 关键词</code>、<code>酷狗歌单 关键词</code> 或 <code>用户歌单 UID</code>，收藏虚拟专辑即可导入。</p>
    <fieldset id="subscriptionControls" disabled>
    <div class="tools"><input type="text" id="wyInput" placeholder="粘贴网易云歌单链接 / 歌单 ID"></div>
    <div class="tools"><button class="primary" id="wyBtn">导入歌单</button>${subscribeButton}</div>

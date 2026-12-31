@@ -1,4 +1,4 @@
-import {defaultHeaders,searchNeteasePlaylists,readNeteasePlaylist} from './netease-core.js'
+import {defaultHeaders,parseNeteaseInput,searchNeteasePlaylists,searchNeteaseUsers,readNeteasePlaylist} from './netease-core.js'
 import {neteaseRow,kugouRows} from './chart-tracks.js'
 import {decodeHtml,digest32} from '../shared/track.js'
 import {platforms} from '../shared/lx-platforms.js'
@@ -17,9 +17,23 @@ export function parsePlaylistSearchQuery(rawQuery){
  return {source,query:m[2].trim()}
 }
 
+const userPrefix=/^(?:网易云|网易|wy)?用户(?:歌单)?(?:\s*[:：]\s*|\s+)(.*)$/iu
+export function parseUserPlaylistQuery(rawQuery){
+ if(typeof rawQuery!=='string'||/\p{Cc}/u.test(rawQuery))return null
+ const m=userPrefix.exec(rawQuery.trim())
+ if(!m||!validTerm(m[1]))return null
+ const parsed=parseNeteaseInput(m[1],'uid')
+ return parsed?.type==='uid'?{source:'wy',uid:parsed.id}:{source:'wy',nickname:m[1].trim()}
+}
+
 export function parseVirtualPlaylistId(id){
  const m=typeof id==='string'&&/^plsearch-(wy|tx|kg)-([A-Za-z0-9]{1,32})$/.exec(id)
  return m?{source:m[1],id:m[2]}:null
+}
+
+export function parseVirtualUserPlaylistId(id){
+ const m=typeof id==='string'&&/^plsearch-wyuser-(\d{1,20})$/.exec(id)
+ return m?{source:'wy',uid:m[1]}:null
 }
 
 export function playlistHeaders(url){
@@ -99,6 +113,38 @@ export async function searchPlaylistsBySource(source,query,readJson,limit=15,cac
  })
  for(const row of lists)cache(cacheReader).put(keyFor(source,row.id),row)
  return lists
+}
+
+export async function searchUserPlaylists(uid,readJson,limit=50){
+ if(!numeric(uid))throw error('INVALID_QUERY')
+ const max=Number.isSafeInteger(limit)?Math.min(100,Math.max(1,limit)):50
+ const lists=await load(readJson,'user:wy:'+max+':'+uid,async()=>{
+  const out=[],seen=new Set(),pageSize=100,maxOffset=500
+  for(let offset=0;offset<maxOffset&&out.length<max;offset+=pageSize){
+   const data=await readJson('https://music.163.com/api/user/playlist/?offset='+offset+'&limit='+pageSize+'&uid='+encodeURIComponent(uid))
+   if(!data||data.code!==200||!Array.isArray(data.playlist)){
+    if(offset===0)throw error('PLAYLIST_SEARCH_UNAVAILABLE')
+    break
+   }
+   for(const row of data.playlist){
+    if(!row||row.privacy)continue
+    const id=numeric(row.id),name=text(row.name)
+    if(!id||!name||seen.has(id))continue
+    seen.add(id)
+    out.push({id,source:'wy',name,creator:text(row.creator?.nickname),
+     trackCount:count(row.trackCount),playCount:count(row.playCount),coverUrl:cover(row.coverImgUrl)})
+    if(out.length===max)break
+   }
+   if(!data.more||data.playlist.length<pageSize)break
+  }
+  return out
+ })
+ for(const row of lists)cache(readJson).put(keyFor('wy',row.id),row)
+ return lists
+}
+
+export async function findNeteaseUsers(nickname,readJson,limit=10){
+ return searchNeteaseUsers(nickname,readJson,limit)
 }
 
 function qqTrack(song){

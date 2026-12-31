@@ -55,6 +55,29 @@ export async function searchNeteasePlaylists(query,readJson,limit=15){
  return playlists
 }
 
+export async function searchNeteaseUsers(query,readJson,limit=10){
+ const term=typeof query==='string'?query.trim():''
+ if(!term||term.length>100||/\p{Cc}/u.test(query)||!term.isWellFormed())throw searchError('INVALID_QUERY')
+ const size=Number.isSafeInteger(limit)?Math.min(20,Math.max(1,limit)):10
+ let data
+ try{
+  data=await readJson('https://music.163.com/api/search/get?s='+encodeURIComponent(term)+'&type=1002&limit='+size+'&offset=0')
+ }catch{throw searchError('NETEASE_UNAVAILABLE')}
+ const rows=data?.result?.userprofiles
+ if(data?.code!==200||!Array.isArray(rows))throw searchError('NETEASE_UNAVAILABLE')
+ const text=value=>typeof value==='string'?value.replace(/\p{Cc}/gu,'').trim().slice(0,120).toWellFormed():''
+ const users=[]
+ for(const row of rows){
+  const id=row?.userId
+  if((typeof id!=='string'&&!Number.isSafeInteger(id))||!/^\d{1,20}$/.test(id))continue
+  const nickname=text(row.nickname)
+  if(!nickname)continue
+  users.push({id:String(id),nickname,signature:text(row.signature).slice(0,60)})
+  if(users.length===size)break
+ }
+ return users
+}
+
 function mapTrack(raw){
  const id=raw?.id
  const title=String(raw?.name||'').trim()

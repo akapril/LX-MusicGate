@@ -29,16 +29,28 @@ export async function readJson(url,open=openPublic,timeoutMs=6000,signal){
 export async function fetchNeteaseUserPlaylists(uid,{open=openPublic}={}){
  const id=String(uid||'').trim()
  if(!/^\d{1,20}$/.test(id))throw Error('INVALID_UID')
- const data=await readJson('https://music.163.com/api/user/playlist/?offset=0&limit=30&uid='+encodeURIComponent(id),open)
- if(!data||data.code!==200||!Array.isArray(data.playlist))throw Error('NETEASE_UNAVAILABLE')
- return data.playlist
-  .filter(p=>p&&p.id&&p.name&&!p.privacy)
-  .map(p=>({
-   id:String(p.id),
-   name:String(p.name).trim().slice(0,120),
-   trackCount:Number(p.trackCount)||0,
-   coverUrl:typeof p.coverImgUrl==='string'&&/^https?:\/\//i.test(p.coverImgUrl)?p.coverImgUrl.replace(/^http:\/\//i,'https://'):null
-  }))
+ const limit=100,maxOffset=500,seen=new Set(),out=[]
+ for(let offset=0;offset<maxOffset;offset+=limit){
+  const data=await readJson('https://music.163.com/api/user/playlist/?offset='+offset+'&limit='+limit+'&uid='+encodeURIComponent(id),open)
+  if(!data||data.code!==200||!Array.isArray(data.playlist)){
+   if(offset===0)throw Error('NETEASE_UNAVAILABLE')
+   break
+  }
+  for(const p of data.playlist){
+   if(!p||!p.id||!p.name||p.privacy)continue
+   const pid=String(p.id)
+   if(seen.has(pid))continue
+   seen.add(pid)
+   out.push({
+    id:pid,
+    name:String(p.name).trim().slice(0,120),
+    trackCount:Number(p.trackCount)||0,
+    coverUrl:typeof p.coverImgUrl==='string'&&/^https?:\/\//i.test(p.coverImgUrl)?p.coverImgUrl.replace(/^http:\/\//i,'https://'):null
+   })
+  }
+  if(!data.more||data.playlist.length<limit)break
+ }
+ return out
 }
 
 export async function fetchNeteasePlaylist(playlistId,{open=openPublic,maxTracks=200}={}){

@@ -64,7 +64,7 @@ ${settingsHeader}
     <fieldset id="playlistEditing">
     <details class="card" id="neteasePanel" open>
       <summary>公开歌单<span id="neteaseStatus">搜索网易云、QQ 音乐和酷狗，或粘贴网易云链接 / ID / UID</span></summary>
-      <p class="note" id="importHint">网易云歌单分批匹配导入，支持订阅。QQ 音乐和酷狗可导入前 100 首，再次导入会更新曲目列表。</p>
+      <p class="note" id="importHint">网易云歌单分批匹配导入，支持订阅；读取 UID 后可一键「全部导入」或「全部订阅」。QQ 音乐和酷狗可导入前 100 首。也可直接在播放器搜索 <code>歌单 关键词</code>、<code>QQ歌单 关键词</code>、<code>酷狗歌单 关键词</code> 或 <code>用户歌单 UID</code>，收藏虚拟专辑即可导入。</p>
       <fieldset id="subscriptionControls" disabled>
       <div class="linkbox">
         <input type="text" id="neteaseInput" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="粘贴网易云歌单链接、歌单 ID 或用户 UID" aria-label="网易云歌单链接、歌单 ID 或用户 UID">

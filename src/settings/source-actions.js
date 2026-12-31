@@ -41,6 +41,28 @@ export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lo
   if(platform==='wy'&&!el('subscribePlaylist').hidden)row.append(button('订阅',()=>subscriptions.subscribe(pl.id)))
   box.append(row)
  }
+ async function runAll(rows,subscribe){
+  if(!rows.length)return
+  const label=subscribe?'订阅':'导入'
+  if(!confirm('确认依次'+label+'这 '+rows.length+' 张公开歌单吗？可能需要一些时间。'))return
+  const account=auth
+  let ok=0,failed=0
+  lock(true)
+  try{
+   for(let i=0;i<rows.length;i++){
+    if(account!==auth)return
+    const pl=rows[i]
+    show('正在'+label+'第 '+(i+1)+' / '+rows.length+' 张：'+pl.name+'…')
+    try{
+     if(subscribe)await subscriptions.subscribe(pl.id)
+     else await importBatches(next=>api('importNeteasePlaylist',{input:pl.id,next,source:'wy'}),
+      message=>show('['+(i+1)+'/'+rows.length+'] '+message),()=>account===auth)
+     ok++
+    }catch{failed++}
+   }
+   if(account===auth)show('已完成批量'+label+'：成功 '+ok+' / '+rows.length+' 张'+(failed?'，失败 '+failed+' 张。':'。'),failed?'err':'ok')
+  }finally{if(account===auth)lock(false)}
+ }
  async function load(search){
   const value=(search?query:el('neteaseInput')).value.trim()
   if(!value){
@@ -55,8 +77,34 @@ export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lo
   try{
    const result=search?await api('searchNeteasePlaylists',{query:value,source:platform}):await api('listNeteasePlaylists',{input:value})
    if(account!==auth||search&&source.value!==platform)return
+   const users=!search&&Array.isArray(result.users)?result.users:[]
+   if(users.length){
+    show(result.message||'找到 '+users.length+' 位网易云用户。')
+    for(const user of users){
+     const row=document.createElement('div')
+     row.className='line'
+     const label=document.createElement('span')
+     label.textContent=user.nickname
+     const info=document.createElement('small')
+     info.textContent=['UID '+user.id,user.signature].filter(Boolean).join(' · ')
+     label.append(info)
+     row.append(label,button('查看歌单',()=>{el('neteaseInput').value=user.id;void load(false)}))
+     box.append(row)
+    }
+    box.hidden=false
+    return
+   }
    const rows=result.playlists
    show(result.message||(rows.length?'找到 '+rows.length+' 张公开歌单。':'未找到相关公开歌单，请换个关键词。'))
+   if(!search&&rows.length>1){
+    const bar=document.createElement('div')
+    bar.className='line'
+    const tip=document.createElement('span')
+    tip.textContent='共 '+rows.length+' 张公开歌单'
+    bar.append(tip,button('全部导入 ('+rows.length+')',()=>runAll(rows,false)))
+    if(!el('subscribePlaylist').hidden)bar.append(button('全部订阅 ('+rows.length+')',()=>runAll(rows,true)))
+    box.append(bar)
+   }
    rows.forEach(pl=>render(pl,platform))
    box.hidden=!rows.length
   }catch(e){

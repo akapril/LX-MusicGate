@@ -29,6 +29,22 @@ test('fetchNeteaseUserPlaylists filters private playlists and normalizes cover U
  assert.equal(list[0].coverUrl,'https://p1.music.126.net/a.jpg')
 })
 
+test('fetchNeteaseUserPlaylists paginates past 30 and deduplicates overlapping IDs',async()=>{
+ const seen=[]
+ const page1=Array.from({length:100},(_,i)=>({id:i+1,name:'歌单'+(i+1),trackCount:1,privacy:0}))
+ const page2=[{id:100,name:'歌单100',trackCount:1,privacy:0},{id:101,name:'歌单101',trackCount:2,privacy:0}]
+ const list=await fetchNeteaseUserPlaylists('42',{
+  open:async url=>{
+   seen.push(url)
+   const offset=Number(new URL(url).searchParams.get('offset'))
+   return jsonRes({code:200,more:offset===0,playlist:offset===0?page1:page2})
+  }
+ })
+ assert.equal(seen.length,2)
+ assert.equal(list.length,101)
+ assert.equal(list[100].id,'101')
+})
+
 test('fetchNeteasePlaylist fills truncated tracks via v3/song/detail',async()=>{
  const pl=await fetchNeteasePlaylist('3778678',{
   open:async url=>{

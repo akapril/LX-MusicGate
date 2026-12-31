@@ -1,4 +1,4 @@
-import {parsePlaylistSearchQuery,parseVirtualPlaylistId,searchPlaylistsBySource,fetchPlaylistTracksBySource,playlistSummary,importSearchedPlaylist} from '../providers/playlist-search.js'
+import {parsePlaylistSearchQuery,parseUserPlaylistQuery,parseVirtualPlaylistId,parseVirtualUserPlaylistId,searchPlaylistsBySource,searchUserPlaylists,findNeteaseUsers,fetchPlaylistTracksBySource,playlistSummary,importSearchedPlaylist} from '../providers/playlist-search.js'
 import {platforms} from './lx-platforms.js'
 import {formatSong} from './track.js'
 import {publicSong} from './catalog.js'
@@ -13,11 +13,18 @@ function albumFor(row,legacy){
   songCount:row.trackCount,duration:0,coverArt:id,...(legacy?{title:name,isDir:true}:{})}
 }
 
+function bulkAlbumFor(uid,rows,legacy){
+ const id='plsearch-wyuser-'+uid,name='全部导入 · '+rows.length+'张公开歌单'
+ const coverArt=rows[0]?'plsearch-wy-'+rows[0].id:id
+ return {id,name,artist:'网易云用户 '+uid+' · 收藏此项批量导入',
+  songCount:rows.length,duration:0,coverArt,...(legacy?{title:name,isDir:true}:{})}
+}
+
 function implicitPlaylistTerm(action,p,query,scope,display,method){
  if(display?.includePlaylistsInSearch===false||!['search2','search3'].includes(action)||
     p.get('albumCount')==='0'||(Number(p.get('albumOffset'))||0)!==0||
     (scope?.selected&&scope.selected!=='wy')||typeof query!=='string'||/\p{Cc}/u.test(query)||
-    parsePlaylistSearchQuery(query))return ''
+    parsePlaylistSearchQuery(query)||parseUserPlaylistQuery(query))return ''
  const {selected,term}=parseSearchTerm(query)
  if((selected&&selected!=='wy')||term.length<2||blocksCatalogSearch(p,term,selected,method))return ''
  return keyword(term)
@@ -62,12 +69,28 @@ export function appendVirtualPlaylistAlbums(result,action,playlists,limit=5){
 
 async function search(action,p,method,readJson){
  const raw=action==='search'?p.get('any')||p.get('query')||[p.get('artist'),p.get('album'),p.get('title')].filter(Boolean).join(' '):p.get('query')
- const parsed=parsePlaylistSearchQuery(raw)
- if(!parsed)return null
  const legacy=action==='search'
  const offset=Math.max(0,Number(p.get(legacy?'offset':'albumOffset'))||0)
  const count=Math.max(0,Number(p.get(legacy?'count':'albumCount')??15)||0)
  const local=method==='HEAD'||p.get('scope')==='local'||!['','0','1','-1'].includes(p.get('musicFolderId')||'')
+ const userQuery=parseUserPlaylistQuery(raw)
+ if(userQuery){
+  if(userQuery.nickname){
+   const users=local||!count?[]:await findNeteaseUsers(userQuery.nickname,readJson,Math.min(10,count))
+   const album=users.map(u=>({id:'plsearch-wyuser-'+u.id,name:u.nickname+' · 网易云用户',
+    artist:['UID '+u.id,u.signature].filter(Boolean).join(' · ')||'收藏批量导入',
+    songCount:0,duration:0,coverArt:'plsearch-wyuser-'+u.id,...(action!=='search3'?{title:u.nickname+' · 网易云用户',isDir:true}:{})}))
+   if(legacy)return {searchResult:{offset,totalHits:album.length,match:album}}
+   return {[action==='search2'?'searchResult2':'searchResult3']:{artist:[],song:[],album}}
+  }
+  const rows=local||!count?[]:await searchUserPlaylists(userQuery.uid,readJson,Math.min(100,offset+count))
+  const bulk=offset===0&&rows.length>1?[bulkAlbumFor(userQuery.uid,rows,action!=='search3')]:[]
+  const album=bulk.concat(rows.slice(offset,offset+count).map(row=>albumFor(row,action!=='search3')))
+  if(legacy)return {searchResult:{offset,totalHits:rows.length+bulk.length,match:album}}
+  return {[action==='search2'?'searchResult2':'searchResult3']:{artist:[],song:[],album}}
+ }
+ const parsed=parsePlaylistSearchQuery(raw)
+ if(!parsed)return null
  const rows=local||!count?[]:await searchPlaylistsBySource(parsed.source,parsed.query,readJson,Math.min(30,offset+count))
  const album=rows.slice(offset,offset+count).map(row=>albumFor(row,action!=='search3'))
  if(legacy)return {searchResult:{offset,totalHits:rows.length,match:album}}
@@ -87,18 +110,40 @@ export async function virtualPlaylists(action,p,method,{readJson,canImport,save,
    if(['artistId','artistId[]'].some(field=>p.getAll(field).some(id=>id.startsWith('plsearch-'))))return missing
    if(!ids.size)return null
    if(!['GET','POST'].includes(method)||ids.size>10)return {error:{code:10,message:'Invalid request'}}
-   const lists=[...ids].map(parseVirtualPlaylistId)
+   const lists=[...ids].map(id=>parseVirtualUserPlaylistId(id)||parseVirtualPlaylistId(id))
    if(lists.some(list=>!list))return missing
    if(action==='star'){
     if(!canImport)return denied
-    if(lists.some(list=>!/^\d{1,20}$/.test(list.id)))return missing
-    for(const {source,id} of lists)await importSearchedPlaylist(source,id,readJson,save)
+    for(const item of lists){
+     if(item.uid){
+      const rows=await searchUserPlaylists(item.uid,readJson,50)
+      let ok=0
+      for(const row of rows){
+       try{await importSearchedPlaylist('wy',row.id,readJson,save);ok++}
+       catch(e){if(e.code==='IMPORT_DENIED')throw e}
+      }
+      if(!ok&&rows.length)return missing
+     }else{
+      if(!/^\d{1,20}$/.test(item.id))return missing
+      await importSearchedPlaylist(item.source,item.id,readJson,save)
+     }
+    }
    }
    for(const field of fields)for(const id of ids)p.delete(field,id)
    return [...fields,'artistId','artistId[]'].some(field=>p.has(field))?null:{}
   }
   if(!['getAlbum','getMusicDirectory','getCoverArt'].includes(action))return null
-  const virtual=p.get('id'),parsed=parseVirtualPlaylistId(virtual)
+  const virtual=p.get('id'),bulkUser=parseVirtualUserPlaylistId(virtual)
+  if(bulkUser){
+   const rows=await searchUserPlaylists(bulkUser.uid,readJson,50)
+   if(action==='getCoverArt'){
+    const url=rows[0]?.coverUrl
+    return url&&await image(url)||missing
+   }
+   const album=bulkAlbumFor(bulkUser.uid,rows,action==='getMusicDirectory')
+   return action==='getAlbum'?{album:{...album,song:[]}}:{directory:{...album,child:[]}}
+  }
+  const parsed=parseVirtualPlaylistId(virtual)
   if(!parsed)return null
   const {source,id}=parsed
   const summary=playlistSummary(source,id,readJson)

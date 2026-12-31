@@ -14,7 +14,7 @@ import {createPanel} from '../src/settings/panel.mjs'
 import {collection} from '../src/library/collection.mjs'
 import {defaults} from '../src/shared/permissions.js'
 import {digest32} from '../src/cloud/track.js'
-import {parsePlaylistSearchQuery,parseVirtualPlaylistId,searchPlaylistsBySource,fetchPlaylistTracksBySource} from '../src/providers/playlist-search.js'
+import {parsePlaylistSearchQuery,parseUserPlaylistQuery,parseVirtualPlaylistId,parseVirtualUserPlaylistId,searchPlaylistsBySource,fetchPlaylistTracksBySource} from '../src/providers/playlist-search.js'
 
 test('only explicit playlist prefixes and well-formed virtual IDs are recognized',()=>{
  for(const [source,prefixes] of Object.entries({wy:['歌单','网易歌单','网易云歌单','wy歌单'],tx:['QQ歌单','qq歌单','QQ音乐歌单'],kg:['酷狗歌单','kg歌单']})){
@@ -238,4 +238,47 @@ test('mobile platform selector binds imports to the result source and only offer
   }
   await page.close()
  }
+})
+
+test('user playlist search prefix lists public NetEase playlists and bulk star imports them',async()=>{
+ assert.deepEqual(parseUserPlaylistQuery('用户歌单 12345'),{source:'wy',uid:'12345'})
+ assert.deepEqual(parseUserPlaylistQuery('网易用户 https://music.163.com/#/user/home?id=67890'),{source:'wy',uid:'67890'})
+ assert.deepEqual(parseUserPlaylistQuery('用户歌单 小明'),{source:'wy',nickname:'小明'})
+ assert.equal(parseUserPlaylistQuery('用户歌单   '),null)
+ assert.deepEqual(parseVirtualUserPlaylistId('plsearch-wyuser-12345'),{source:'wy',uid:'12345'})
+ assert.equal(parseVirtualUserPlaylistId('plsearch-wyuser-abc'),null)
+ const saved=[]
+ const readJson=async url=>{
+  const u=new URL(url)
+  if(u.pathname==='/api/search/get'&&u.searchParams.get('type')==='1002')return {
+   code:200,
+   result:{userprofiles:[{userId:12345,nickname:'小明',signature:'听歌人'}]}
+  }
+  if(u.pathname==='/api/user/playlist/')return {
+   code:200,more:false,
+   playlist:[
+    {id:101,name:'我喜欢的',creator:{nickname:'小明'},trackCount:2,privacy:0,coverImgUrl:'http://img.example.org/101.jpg'},
+    {id:102,name:'私密列表',creator:{nickname:'小明'},trackCount:1,privacy:10},
+    {id:103,name:'开车听',creator:{nickname:'小明'},trackCount:1,privacy:0,coverImgUrl:'http://img.example.org/103.jpg'}
+   ]
+  }
+  if(u.pathname==='/api/v6/playlist/detail'){
+   const id=u.searchParams.get('id')
+   return {code:200,playlist:{id,name:'List '+id,coverImgUrl:'http://img.example.org/'+id+'.jpg',tracks:[{id:Number(id),name:'Song '+id,ar:[{name:'Artist'}],al:{name:'Album'},dt:180000}]}}
+  }
+  return null
+ }
+ const {virtualPlaylists,shouldImplicitPlaylistSearch}=await import('../src/shared/virtual-playlists.js')
+ assert.equal(shouldImplicitPlaylistSearch('search3',new URLSearchParams({query:'用户歌单 12345'}),'用户歌单 12345',null,{},'GET'),false)
+ const byName=await virtualPlaylists('search3',new URLSearchParams({query:'用户歌单 小明'}),'GET',{readJson,canImport:true})
+ assert.deepEqual(byName.searchResult3.album.map(a=>a.id),['plsearch-wyuser-12345'])
+ const res=await virtualPlaylists('search3',new URLSearchParams({query:'用户歌单 12345'}),'GET',{readJson,canImport:true})
+ assert.deepEqual(res.searchResult3.album.map(a=>a.id),['plsearch-wyuser-12345','plsearch-wy-101','plsearch-wy-103'])
+ const denied=await virtualPlaylists('star',new URLSearchParams({id:'plsearch-wyuser-12345'}),'GET',{readJson,canImport:false,save:async()=>true})
+ assert.equal(denied.error.code,50)
+ const starred=await virtualPlaylists('star',new URLSearchParams({id:'plsearch-wyuser-12345'}),'GET',{
+  readJson,canImport:true,save:async(key,list)=>{saved.push([key,list.name]);return true}
+ })
+ assert.deepEqual(starred,{})
+ assert.deepEqual(saved,[['plsearch:wy:101','List 101'],['plsearch:wy:103','List 103']])
 })

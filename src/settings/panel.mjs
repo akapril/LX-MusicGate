@@ -27,7 +27,7 @@ import {probeScript} from '../lx/script-probe.js'
 import {createLXExtras} from '../lx/lx-extras.mjs'
 import {createLXCharts} from '../providers/lx-charts.mjs'
 import {searchPlaylistsBySource,importSearchedPlaylist} from '../providers/playlist-search.js'
-import {searchNeteasePlaylists} from '../providers/netease-core.js'
+import {searchNeteasePlaylists,searchNeteaseUsers} from '../providers/netease-core.js'
 import {parseNeteaseInput,fetchNeteaseUserPlaylists,importNeteasePlaylist,readJson as readPlaylistJson} from '../providers/netease-import.mjs'
 import {authorizedService} from '../library/authorized-service.mjs'
 import {connectedLibrary} from '../library/connected-library.mjs'
@@ -486,7 +486,15 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
   }
   if(data.action==='listNeteasePlaylists'){
    const parsed=parseNeteaseInput(data.input,'uid')
-   if(!parsed||parsed.type!=='uid')return fail('请输入有效的网易云用户 UID 或个人主页链接。')
+   if(!parsed||parsed.type!=='uid'){
+    try{
+     const users=await searchNeteaseUsers(data.input,playlistJson,10)
+     return send({ok:true,playlists:[],users,message:users.length?'找到 '+users.length+' 位网易云用户，点击「查看歌单」读取公开歌单。':'未找到匹配该昵称的网易云用户。'})
+    }catch(e){
+     if(e.code==='INVALID_QUERY')return fail('请输入网易云用户 UID、个人主页链接或昵称。')
+     return fail('按昵称搜索网易云用户失败，请稍后重试。',502)
+    }
+   }
    try{
     const playlists=await fetchNeteaseUserPlaylists(parsed.id,{open})
     return send({ok:true,playlists,message:playlists.length?'找到 '+playlists.length+' 张公开歌单。':'未找到公开歌单（私密歌单无法免登录读取）。'})
