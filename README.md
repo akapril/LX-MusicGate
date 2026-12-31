@@ -13,7 +13,8 @@
 | 适用场景 | 命令 | 运行位置与数据 | 准备工作 |
 | --- | --- | --- | --- |
 | 云端长期使用 | `npm run setup:cloud` | Cloudflare Workers + D1 | 登录 Wrangler，启用 workers.dev |
-| NAS 或自有服务器 | `npm run setup:docker` | Docker 容器，数据保存在宿主机 `data/` | 安装 Docker Compose，默认端口 18726 |
+| NAS 独立数据卷 | [NAS 一键部署](docs/nas.md) | Docker Compose，默认仅本机可访问，可配合 Tailscale | amd64 或 arm64，无需挂载音乐目录 |
+| Docker 宿主机目录 | `npm run setup:docker` | Docker 容器，数据保存在宿主机 `data/` | 安装 Docker Compose，默认端口 18726 |
 | 本机试用与开发 | `npm run setup:node` | Node.js 进程，数据保存在 `data/` | 安装 FFmpeg，默认仅本机访问 |
 | 华为云函数体验 | `npm run setup:functiongraph` | FunctionGraph + Cloudflare Worker，数据暂存于 `/tmp` | 登录 KooCLI 和 Wrangler，启用 workers.dev，安装 zip 和 unzip |
 
@@ -109,6 +110,8 @@ npx wrangler deploy -c wrangler.cloud.jsonc
 
 ## 管理后台
 
+Node 主账号可在仪表盘复制播放器地址。Docker 用户可在 `.env` 中指定局域网、Serve 和 Funnel 地址，详见 [Tailscale 设置](docs/tailscale.md)。
+
 登录 `/settings`。主账号 `lx` 默认进入仪表盘，其他账号进入个人中心，按权限管理自己的歌单、订阅和备份。桌面端使用左侧导航，手机端点击当前页面名称展开管理菜单。右上角可切换深浅主题。
 
 | 管理入口 | 用途 |
@@ -160,6 +163,8 @@ Node 和 Cloud 各自保存设置，主账号修改后对当前服务的全部�
 每天北京时间零点后首次访问时生成只读歌单，推荐设置不变时，当天顺序保持稳定。没有可用曲目时隐藏，稍后刷新会重新检查。
 
 ## 歌单与备份
+
+**迁移整台 Node 或 NAS 服务**请先停服，按[整站加密备份与恢复](docs/backup.md)操作。备份包含账号密钥、歌单、音源和设置，恢复需使用空目录。另行保存主密码、环境变量和备份口令。
 
 登录 `/settings`，主账号打开「歌单与榜单」，其他账号打开「我的歌单」。
 
