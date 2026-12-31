@@ -53,6 +53,21 @@ export const dashboardCard=`<div id="guestNote" hidden>
  ${link('diagnostics','查看播放诊断')}
  </section>
  </div>
+ <section class="card" id="perfCard" hidden>
+  <div class="line"><h2>进程性能</h2>
+   <select id="perfMetric" aria-label="性能趋势指标">
+    <option value="cpu">CPU 占用</option><option value="rssMiB">常驻内存</option>
+    <option value="heapMiB">JS 堆使用量</option><option value="workers">解析线程峰值</option>
+    <option value="cacheEntries">地址缓存</option><option value="starts">起播请求</option>
+    <option value="cacheHits">缓存命中</option><option value="p95Ms">起播响应 P95</option>
+   </select>
+  </div>
+  <small id="perfWindow"></small>
+  <div id="perfStats"></div>
+  <div id="perfReading" aria-live="polite"></div>
+  <div id="perfChart"></div>
+  <small>CPU 按单核计算，可超过 100%。仅统计 Node 进程。起播响应含失败和 302，每个周期按最近 200 次计算 P95。</small>
+ </section>
  <section class="card" id="accessCard" hidden>
   <div class="line"><h2>播放器连接</h2><span class="tag" id="tailState"></span></div>
   <div id="accessLinks"></div>
@@ -89,18 +104,23 @@ function bindDashboard(api,currentOrigin=()=>location.origin){
   const label=i=>days?days[i].date+' · '+totals(values[i],days[i].active):String(i).padStart(2,'0')+':00  ·  '+values[i]+' 次'
   const summary=days?totals(values.reduce((sum,n)=>sum+n,0),chart.trend.active[range]):
    peak?'高峰时段  '+label(values.indexOf(peak)):'今天还没有播放记录'
+  const ticks=days?[0,.25,.5,.75,1].map(f=>days[Math.round((range-1)*f)].date.slice(5)):
+   ['00','04','08','12','16','20','24']
+  bars(graph,reading,values,peak,label,summary,ticks,(days?'近 '+range+' 天每日':'今日每小时')+'播放次数')
+ }
+ function bars(graph,reading,values,peak,label,summary,ticks,title){
   graph.replaceChildren()
   reading.textContent=summary
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
   const height=138,width=480
   svg.setAttribute('viewBox','0 0 '+width+' '+height)
   svg.setAttribute('preserveAspectRatio','none')
-  svg.setAttribute('aria-label',(days?'近 '+range+' 天每日':'今日每小时')+'播放次数，左右方向键查看详情')
+  svg.setAttribute('aria-label',title+'，左右方向键查看详情')
   svg.setAttribute('tabindex','0')
   const step=width/values.length,barWidth=Math.min(32,step*.72)
   for(const [i,value] of values.entries()){
    const bar=document.createElementNS(svg.namespaceURI,'rect')
-   const h=peak&&value?Math.max(4,Math.round(value/peak*(height-5))):3
+   const h=value==null?0:peak&&value?Math.max(4,Math.round(value/peak*(height-5))):3
    for(const [key,n] of Object.entries({x:i*step+(step-barWidth)/2,width:barWidth,y:height-h,height:h,rx:Math.min(3,barWidth/3)}))bar.setAttribute(key,n)
    bar.setAttribute('class',!value?'empty':peak===value?'peak':'played')
    bar.setAttribute('aria-label',label(i))
@@ -129,14 +149,48 @@ function bindDashboard(api,currentOrigin=()=>location.origin){
   }
   graph.append(svg)
   const scale=document.createElement('div')
-  const ticks=days?[0,.25,.5,.75,1].map(f=>days[Math.round((range-1)*f)].date.slice(5)):
-   ['00','04','08','12','16','20','24']
   for(const h of ticks){
    const tick=document.createElement('span')
    tick.textContent=h
    scale.append(tick)
   }
   graph.append(scale)
+ }
+ function renderPerformance(info){
+  const metric=el('perfMetric'),graph=el('perfChart'),reading=el('perfReading'),stats=el('perfStats'),windowLabel=el('perfWindow')
+  el('perfCard').hidden=!info
+  metric.onchange=null
+  for(const field of [graph,reading,stats,windowLabel])field.replaceChildren()
+  if(!info){metric.value='cpu';return}
+  const {intervalSec,samples,peakWorkers,peakRssMiB,uptimeSec}=info
+  const last=samples.at(-1)
+  metric.hidden=!last
+  const time=uptimeSec<60?uptimeSec+' 秒':(uptimeSec>=3600?Math.floor(uptimeSec/3600)+' 小时 ':'')+Math.floor(uptimeSec/60)%60+' 分钟'
+  windowLabel.textContent='已运行 '+time+' · 每 '+intervalSec+' 秒采样 · 使用仪表盘刷新按钮更新'
+  if(!last){reading.textContent='等待首次采样';return}
+  const unit={cpu:'%',rssMiB:' MiB',heapMiB:' MiB',workers:' 个',cacheEntries:' 条',starts:' 次',cacheHits:' 次',p95Ms:' ms'}
+  const value=(key,v=last[key])=>v==null?'暂无起播':v+unit[key]
+  for(const [title,n] of [
+   ['CPU 平均占用',value('cpu')],['常驻内存 RSS',value('rssMiB')],['JS 堆使用量',value('heapMiB')],['启动以来 RSS 峰值',value('rssMiB',peakRssMiB)],
+   ['解析线程峰值 · 本期 / 启动以来',last.workers+' / '+peakWorkers],['地址缓存',value('cacheEntries')],['缓存命中 / 起播请求',last.cacheHits+' / '+last.starts],['起播响应 P95',value('p95Ms')]
+  ]){
+   const item=document.createElement('div'),number=document.createElement('strong')
+   item.textContent=title
+   number.textContent=n
+   item.append(number)
+   stats.append(item)
+  }
+  const clock=new Intl.DateTimeFormat('zh-CN',{timeStyle:'medium',hour12:false})
+  const stamps=samples.map(point=>clock.format(point.at))
+  metric.onchange=()=>{
+   const key=metric.value,title=metric.selectedOptions[0].textContent
+   const values=samples.map(point=>point[key])
+   const label=i=>stamps[i]+' · '+title+' '+value(key,values[i])
+   if(values.every(n=>n==null)){graph.replaceChildren();reading.textContent='此时段暂无起播';return}
+   const ticks=samples.length>1?[stamps[0],stamps.at(-1)]:[stamps[0]]
+   bars(graph,reading,values,Math.max(...values),label,'最近一期 '+label(samples.length-1),ticks,title)
+  }
+  metric.onchange()
  }
  function renderAccess(info){
   const list=el('accessLinks'),note=el('accessNote')
@@ -176,6 +230,7 @@ function bindDashboard(api,currentOrigin=()=>location.origin){
  }
  function render(data){
   renderAccess(data.access)
+  renderPerformance(data.performance)
   const {plays,users,playlists,scripts,pool,playback}=data
   for(const [key,value] of Object.entries({plays,users,playlists,sources:scripts.enabled+' / '+scripts.total})){
    el('metric-'+key).querySelector('strong').textContent=value.toLocaleString('zh-CN')
@@ -230,6 +285,7 @@ function bindDashboard(api,currentOrigin=()=>location.origin){
   generation++
   ready=false
   renderAccess(null)
+  renderPerformance(null)
   chart=null
   period.hidden=true
   period.value='1'

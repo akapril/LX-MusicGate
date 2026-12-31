@@ -230,14 +230,14 @@ nav{position:sticky;top:20px;grid-area:1/1/3;z-index:4}
 .metric:hover{background:var(--panel);border-color:var(--brand)}
 .hourly{display:flex;flex-direction:column}
 .hourly .muted,.hourly small,#hourReading,.tag{font-size:12px}
-#playPeriod{width:auto;font-size:14px;padding:6px 10px}
-#hourReading{color:var(--brand);margin:7px 0 18px;min-height:19px}
+#playPeriod,#perfMetric{width:auto;font-size:14px;padding:6px 10px}
+#hourReading,#perfReading{color:var(--brand);margin:7px 0 18px;min-height:19px}
 #hourChart{flex:1;min-height:146px;display:flex;flex-direction:column;margin-bottom:10px}
-#hourChart svg{min-height:120px;height:100%;width:100%;flex:1;background:repeating-linear-gradient(to top,var(--rule) 0px,var(--rule) 1px,transparent 1px,transparent 25%)}
-#hourChart rect{fill:var(--bar)}
-#hourChart rect.peak,#hourChart rect[data-current]{fill:var(--brand)}
-#hourChart rect.empty{fill:var(--rule)}
-#hourChart div{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;margin-top:6px}
+:is(#hourChart,#perfChart) svg{min-height:120px;height:100%;width:100%;flex:1;background:repeating-linear-gradient(to top,var(--rule) 0px,var(--rule) 1px,transparent 1px,transparent 25%)}
+:is(#hourChart,#perfChart) rect{fill:var(--bar)}
+:is(#hourChart,#perfChart) rect:is(.peak,[data-current]){fill:var(--brand)}
+:is(#hourChart,#perfChart) rect.empty{fill:var(--rule)}
+:is(#hourChart,#perfChart) div{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;margin-top:6px}
 .tag{display:inline-flex;gap:6px;align-items:center;border-radius:20px;background:var(--tint);color:var(--brand);font-weight:600;padding:4px 10px}
 .tag:not(:empty)::before{content:'';width:6px;height:6px;border-radius:100%;background:#1eaf87}
 #serviceSnapshot{display:grid;grid-template-columns:1fr auto;gap:10px;font-size:14px;margin:20px 0;min-height:142px}
@@ -270,6 +270,14 @@ nav{position:sticky;top:20px;grid-area:1/1/3;z-index:4}
 #userList [data-state=disabled] .userDetails span,.taskRow[data-status=paused] .taskStatus{background:var(--entry);color:var(--muted)}
 #userList [data-state=reset] .userDetails span,.taskRow:is([data-status=error],[data-status=conflict]) .taskStatus,#taskNotice[data-kind=err]{color:var(--danger);background:var(--alert)}
 #taskNotice{font-size:14px;margin-top:12px;padding:10px 14px;background:var(--tint);color:var(--brand);border-radius:10px}
+#perfCard{font-variant-numeric:tabular-nums}
+#perfCard .line{flex-wrap:wrap}
+#perfCard small,#perfReading{font-size:12px}
+#perfStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:16px 0;font-size:12px;color:var(--muted)}
+#perfStats strong{display:block;color:var(--ink);font-size:18px;margin-top:3px}
+#perfChart{margin-bottom:10px}
+#perfChart svg{display:block;min-height:0;height:86px}
+@media(max-width:960px){#perfStats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #taskList{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,355px),1fr));align-items:start}
 .taskRow{margin:0;min-width:0}
 .taskRow h3{margin:0;font-size:16px}

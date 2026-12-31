@@ -19,6 +19,11 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
  page.on('pageerror',error=>errors.push(error.message))
  page.setDefaultTimeout(3000)
  let fail=false
+ const performance={uptimeSec:3720,intervalSec:30,peakRssMiB:188.5,peakWorkers:6,samples:[]}
+ const fill=()=>performance.samples=Array.from({length:120},(_,i)=>({
+  at:Date.UTC(2026,11,31)+i*30000,cpu:i+1.5,rssMiB:91.3,heapMiB:48,workers:4,cacheEntries:87,
+  starts:i===119?3:0,cacheHits:i===119?2:0,p95Ms:i===119?184:null
+ }))
  await page.route('**/*',async r=>{
   if(r.request().url().endsWith('/settings'))return r.fulfill({contentType:'text/html',body:cloud?cloudSettingsHtml():settingsPage('fixture')})
   if(!r.request().url().endsWith('/api/sources'))return r.abort()
@@ -28,7 +33,7 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
   if(action==='read')return r.fulfill({json:{ok:true,user:u,admin,display,dashboard:admin,config:admin?{mode:cloud?'lx':'library',providers:['kw'],quality:'auto',script:'test',name:'Private name'}:null,scripts:[]}})
   if(action==='listUsers')return r.fulfill({json:{ok:true,users:[{username:'lx',primary:true,playlists:21}]}})
   if(action==='listTasks')return r.fulfill({json:{ok:true,tasks:[{id:'charts',name:'榜单刷新',status:'error',processed:1,total:2,message:'部分榜单未返回数据'}]}})
-  if(action==='dashboard')return fail?r.fulfill({status:503,json:{ok:false,message:'unavailable'}}):r.fulfill({json:{ok:true,dashboard:cloud?dashboard:{...dashboard,access:{tailscale:'online',links:[{kind:'funnel',url:'https://test-device.long-tailnet-name.ts.net:10000',manual:false}]}}}})
+  if(action==='dashboard')return fail?r.fulfill({status:503,json:{ok:false,message:'unavailable'}}):r.fulfill({json:{ok:true,dashboard:cloud?dashboard:{...dashboard,performance,access:{tailscale:'online',links:[{kind:'funnel',url:'https://test-device.long-tailnet-name.ts.net:10000',manual:false}]}}}})
   return r.fulfill({json:{ok:true,tasks:[],subscriptions:[],cache:{},logs:[],circuit:[]}})
  })
  await page.goto('https://dashboard.test/settings')
@@ -50,11 +55,26 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
   assert.ok(summary.includes(total+' 次')&&summary.includes(users+' 个活跃账号'),summary)
  }
  if(!cloud){
+  assert.ok(await page.isVisible('#perfCard'))
+  assert.match(await page.innerText('#perfCard'),/等待首次采样/)
+  fill()
+  await page.click('#refreshDashboard')
+  await page.waitForSelector('#perfChart svg')
+  const snapshot=await page.innerText('#perfCard')
+  for(const value of ['120.5%','91.3 MiB','48 MiB','188.5 MiB','2 / 3','184 ms','87 条','4 / 6'])assert.ok(snapshot.includes(value),snapshot)
+  await page.press('#perfChart svg','ArrowLeft')
+  assert.match(await page.innerText('#perfReading'),/119\.5%/)
+  await page.selectOption('#perfMetric','p95Ms')
+  await page.press('#perfChart svg','ArrowLeft')
+  assert.match(await page.innerText('#perfReading'),/暂无起播/)
   assert.match(await page.innerText('#accessLinks'),/公网/)
   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>window.copied=t}}))
   await page.click('#accessLinks button')
   assert.equal(await page.evaluate(()=>window.copied),'https://test-device.long-tailnet-name.ts.net:10000')
- }else assert.ok(!await page.isVisible('#accessCard'))
+ }else{
+  assert.ok(!await page.isVisible('#accessCard'))
+  assert.ok(!await page.isVisible('#perfCard'))
+ }
  await choosePeriod(7,19,4)
  await page.press('#hourChart svg','ArrowLeft')
  assert.match(await page.innerText('#hourReading'),/12-28/)
@@ -86,6 +106,11 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
  assert.match(await page.innerText('#metric-plays'),/13/)
  await fits()
  await page.setViewportSize({width:375,height:810})
+ if(!cloud){
+  assert.equal(await page.locator('#perfChart rect').count(),120)
+  await page.selectOption('#perfMetric','rssMiB')
+  assert.match(await page.innerText('#perfReading'),/91.3 MiB/)
+ }
  await choosePeriod(90,102,6)
  await fits()
  assert.ok(!await page.isVisible('#tab-users'))
@@ -109,9 +134,14 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' landing pages, liv
  await page.click('#logout')
  await page.waitForSelector(cloud?'#loginCard':'#login')
  assert.equal(await page.locator('#accessLinks input').count(),0)
+ assert.equal(await page.locator('#perfChart rect').count(),0)
+ assert.equal(await page.textContent('#perfStats'),'')
+ assert.equal(await page.textContent('#perfReading'),'')
+ assert.ok(!await page.isVisible('#perfCard'))
  await login('guest')
  assert.ok(await page.isVisible('#guestNote'))
  assert.ok(!await page.isVisible('#dashboard'))
+ assert.ok(!await page.isVisible('#perfCard'))
  assert.equal(await page.locator('#hourChart rect').count(),0)
  assert.equal(await page.inputValue('#playPeriod'),'1')
  assert.ok(!await page.isVisible('#tab-users'))
