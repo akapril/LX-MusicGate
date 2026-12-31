@@ -1,17 +1,19 @@
 import {stripParens} from '../shared/track-match.js'
 import {Buffer} from 'node:buffer'
-import {defaultHeaders,readNeteaseLyrics,readNeteaseCover,neteaseImageUrl} from '../providers/netease-core.js'
+import {defaultHeaders,readNeteaseLyrics,readNeteaseCover,readNeteaseCovers,neteaseImageUrl} from '../providers/netease-core.js'
 import {metadataCache,metadataKey,imageResponse} from '../shared/metadata-cache.js'
 import {kuwoLrc,decodeLyricText} from '../shared/lyrics.js'
 export {structuredLyrics as parseStructured} from '../shared/lyrics.js'
 import {searchProvider} from './search.js'
 import {functionGraph} from './functiongraph.js'
 
-const covers=metadataCache({entries:500,ttl:6*60*60*1000})
+const covers=metadataCache({entries:1000,ttl:6*60*60*1000})
 const images=metadataCache(),lyrics=metadataCache({bytes:4*1024*1024})
+const wyFlights=new Map()
 
 export function clearCoverCache(){
  for(const cache of [covers,images,lyrics])cache.clear()
+ wyFlights.clear()
 }
 
 async function bounded(res,limit){
@@ -63,9 +65,49 @@ function scopedKey(row,user){
  return (functionGraph()?.scope||'')+metadataKey(row,user)
 }
 
+export function primeCoverUrls(rows,user){
+ if(!Array.isArray(rows)||!rows.length)return Promise.resolve(0)
+ const pending=[],seen=new Set()
+ for(const row of rows){
+  if(row?.source!=='wy'||row.coverUrl)continue
+  const wyId=String(row?.refs?.wyId||row?.sourceId||'').trim()
+  if(!/^\d{1,20}$/.test(wyId))continue
+  const key=scopedKey(row,user)
+  if(seen.has(key)||covers.get(key)!==undefined||wyFlights.has(key)||wyFlights.size+pending.length>=400)continue
+  seen.add(key)
+  pending.push({row,key,wyId})
+  if(pending.length>=200)break
+ }
+ if(!pending.length)return Promise.resolve(0)
+ const jobs=[]
+ for(let i=0;i<pending.length;i+=50){
+  const chunk=pending.slice(i,i+50)
+  const batch=readNeteaseCovers(chunk.map(x=>x.row),async u=>json(await fetch(u,{headers:defaultHeaders,signal:AbortSignal.timeout(3500)})))
+  for(const {key,wyId} of chunk){
+   const entry=batch.then(map=>map.get(wyId)??null).catch(()=>null)
+   wyFlights.set(key,entry)
+   entry.then(url=>{
+    if(wyFlights.get(key)===entry){
+     if(url)covers.put(key,url)
+     wyFlights.delete(key)
+    }
+   })
+  }
+  jobs.push(batch.then(map=>chunk.filter(({wyId})=>map.has(wyId)).length).catch(()=>0))
+ }
+ return Promise.all(jobs).then(counts=>counts.reduce((a,b)=>a+b,0))
+}
+
 export async function fetchCoverUrl(row,user){
  if(row.coverUrl)return row.coverUrl
- return covers.load(scopedKey(row,user),()=>lookupCover(row))
+ const key=scopedKey(row,user)
+ const hit=covers.get(key)
+ if(hit!==undefined)return hit
+ if(wyFlights.has(key)){
+  const warmed=await wyFlights.get(key)
+  if(warmed!==undefined)return warmed
+ }
+ return covers.load(key,()=>lookupCover(row))
 }
 async function lookupCover(row){
  let found=null
@@ -79,12 +121,28 @@ async function lookupCover(row){
    const r=await fetch('https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg?songmid='+encodeURIComponent(mid)+'&tpl=yqq_song_detail&format=json',{headers:{Referer:'https://y.qq.com/'},signal:AbortSignal.timeout(3500)})
    const d=await json(r)
    const am=d?.data?.[0]?.album?.mid
-   found=am?'https://y.gtimg.cn/music/photo_new/T002R300x300M000'+am+'.jpg':null
+   found=typeof am==='string'&&/^[A-Za-z0-9]{4,40}$/.test(am)?'https://y.gtimg.cn/music/photo_new/T002R300x300M000'+am+'.jpg':null
   }catch{found=null}
  }else if(row.source==='wy'){
   try{
    found=await readNeteaseCover(row,async u=>json(await fetch(u,{headers:defaultHeaders,signal:AbortSignal.timeout(3500)})))
   }catch{found=null}
+ }else if(row.source==='mg'){
+  const cid=row.refs?.copyrightId||row.sourceId
+  if(typeof cid==='string'&&/^[A-Za-z0-9]{4,40}$/.test(cid)){
+   try{
+    const r=await fetch('https://c.musicapp.migu.cn/MIGUM2.0/v1.0/content/resourceinfo.do?copyrightId='+encodeURIComponent(cid)+'&resourceType=2',{headers:{'User-Agent':'Mozilla/5.0','Referer':'https://music.migu.cn/'},signal:AbortSignal.timeout(3500)})
+    const imgs=(await json(r))?.resource?.[0]?.albumImgs
+    if(Array.isArray(imgs)){
+     const valid=u=>{
+      if(typeof u!=='string'||u.length>2048||!/^https?:\/\//i.test(u)||/\p{Cc}/u.test(u))return null
+      try{const parsed=new URL(u);parsed.protocol='https:';return !parsed.username&&!parsed.password&&parsed.href.length<=2048?parsed.href:null}catch{return null}
+     }
+     found=['02','03','01'].map(k=>valid(imgs.find(x=>x?.imgSizeType===k)?.img)).find(Boolean)
+      ||imgs.map(x=>valid(x?.img)).find(Boolean)||null
+    }
+   }catch{found=null}
+  }
  }else if(row.source==='kg'){
   const rows=await searchProvider('kg',((stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist)).trim())
   const hash=row.refs?.hash?.toUpperCase()

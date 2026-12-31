@@ -148,21 +148,50 @@ export async function readNeteaseLyrics(row,readJson){
  return typeof lyric==='string'&&lyric.trim()?lyric:null
 }
 
+function safeSongId(id){
+ return /^\d{1,15}$/.test(id)?Number(id):id
+}
+
 export async function readNeteaseCover(row,readJson){
  const id=String(row?.refs?.wyId||row?.sourceId||'').trim()
  if(!/^\d{1,20}$/.test(id))return null
- const data=await readJson('https://music.163.com/api/v3/song/detail?c='+encodeURIComponent(JSON.stringify([{id:Number(id)}])))
+ const data=await readJson('https://music.163.com/api/v3/song/detail?c='+encodeURIComponent(JSON.stringify([{id:safeSongId(id)}])))
  return playlistCover(data?.songs?.[0]?.al?.picUrl||data?.songs?.[0]?.album?.picUrl)
+}
+
+export async function readNeteaseCovers(rows,readJson){
+ const out=new Map(),ids=[]
+ const seen=new Set()
+ for(const row of rows||[]){
+  if(row?.source!=='wy')continue
+  const id=String(row?.refs?.wyId||row?.sourceId||'').trim()
+  if(!/^\d{1,20}$/.test(id)||seen.has(id))continue
+  seen.add(id)
+  ids.push(id)
+  if(ids.length>=200)break
+ }
+ for(let i=0;i<ids.length;i+=50){
+  const batch=ids.slice(i,i+50).map(id=>({id:safeSongId(id)}))
+  try{
+   const data=await readJson('https://music.163.com/api/v3/song/detail?c='+encodeURIComponent(JSON.stringify(batch)))
+   for(const song of data?.songs||[]){
+    const sid=String(song?.id||'')
+    const url=playlistCover(song?.al?.picUrl||song?.album?.picUrl)
+    if(/^\d{1,20}$/.test(sid)&&url)out.set(sid,url)
+   }
+  }catch{}
+ }
+ return out
 }
 
 export function neteaseImageUrl(raw){
  if(typeof raw!=='string'||raw.length>2048)return raw
  try{
   const u=new URL(raw)
-  if(!/(?:^|\.)music\.126\.net$/i.test(u.hostname)||u.searchParams.has('param'))return raw
+  if(!/(?:^|\.)music\.126\.net$/i.test(u.hostname))return raw
   if(u.protocol!=='https:'&&u.protocol!=='http:')return raw
   u.protocol='https:'
-  u.searchParams.set('param','300y300')
+  if(!u.searchParams.has('param'))u.searchParams.set('param','300y300')
   return u.href
  }catch{return raw}
 }

@@ -55,7 +55,7 @@ send(EVENT_NAMES.inited,{sources:{tx:{type:'music',actions:['musicUrl'],qualitys
  assert.equal(check.profile.name,'Demo')
  assert.equal(check.profile.version,'3.5')
  await settings('save',{config:cfg})
- const song=(await rest('search3',{query:'Test'})).searchResult3.song[0]
+ const song=(await rest('search3',{query:'Test',albumCount:'0'})).searchResult3.song[0]
  assert.equal(song.title,'Test')
  const params={id:song.id}
  assert.equal((await rest('stream',params)).error.code,70)

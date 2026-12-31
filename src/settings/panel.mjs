@@ -784,7 +784,7 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
   const res=await lxExtras.getLyrics('getLyrics',match,username)
   return res?.lyrics?.value?{lyrics:{artist:artist||res.lyrics.artist,title:title||res.lyrics.title,value:res.lyrics.value}}:null
  }
- return {playlistJson,playlistSave,primePlaylist,playlistImage:lxExtras.getCoverByUrl,users,recordActivity,permissions,syncSubscriptions,refreshScripts:async()=>!!await editScripts(null),get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
+ return {playlistJson,playlistSave,primePlaylist,primePlaylistCovers:(rows,username)=>lxStream.enabled?lxExtras.primePlaylistCovers(rows,username):Promise.resolve(0),playlistImage:lxExtras.getCoverByUrl,users,recordActivity,permissions,syncSubscriptions,refreshScripts:async()=>!!await editScripts(null),get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
   get recommendations(){return recommendations},
   get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
   lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,

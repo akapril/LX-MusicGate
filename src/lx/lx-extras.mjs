@@ -1,7 +1,7 @@
 import {stripParens} from '../shared/track-match.js'
 import {metadataCache,metadataKey,imageResponse} from '../shared/metadata-cache.js'
 import {normalizeLrc,structuredLyrics,kuwoLrc,decodeLyricText} from '../shared/lyrics.js'
-import {defaultHeaders,readNeteaseLyrics,readNeteaseCover,neteaseImageUrl} from '../providers/netease-core.js'
+import {defaultHeaders,readNeteaseLyrics,readNeteaseCover,readNeteaseCovers,neteaseImageUrl} from '../providers/netease-core.js'
 // Optional online cover art and lyrics lookup for search/playlist tracks.
 // Uses SSRF-safe public requests with bounded size, timeouts and memory cache.
 import {followPublic,openPublic} from './stream-http.mjs'
@@ -48,6 +48,7 @@ async function fetchJson(url,{headers={},open=openPublic}={}){
 
 export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(url,opts,4,open),helper}={}){
  const meta=metadataCache({entries:2000,ttl:6*60*60*1000}),lyrics=metadataCache(),images=metadataCache({entries:600,bytes:24*1024*1024})
+ const wyFlights=new Map()
 
  async function findCover(row){
   let url=null
@@ -83,6 +84,23 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
      const raw=await fetchJson(u,{open,headers:defaultHeaders})
      return raw?JSON.parse(raw):null
     })
+   }else if(row.source==='mg'){
+    const cid=row.refs?.copyrightId||row.sourceId
+    if(typeof cid==='string'&&/^[A-Za-z0-9]{4,40}$/.test(cid)){
+     const raw=await fetchJson('https://c.musicapp.migu.cn/MIGUM2.0/v1.0/content/resourceinfo.do?copyrightId='+encodeURIComponent(cid)+'&resourceType=2',{
+      open,headers:{'User-Agent':'Mozilla/5.0','Referer':'https://music.migu.cn/'}
+     })
+     const imgs=raw&&JSON.parse(raw)?.resource?.[0]?.albumImgs
+     if(Array.isArray(imgs)){
+      const valid=u=>{
+       if(typeof u!=='string'||u.length>2048||!/^https?:\/\//i.test(u)||/\p{Cc}/u.test(u))return null
+       try{const parsed=new URL(u);parsed.protocol='https:';return !parsed.username&&!parsed.password&&parsed.href.length<=2048?parsed.href:null}catch{return null}
+      }
+      const pick=['02','03','01'].map(k=>valid(imgs.find(x=>x?.imgSizeType===k)?.img)).find(Boolean)
+       ||imgs.map(x=>valid(x?.img)).find(Boolean)
+      if(pick)url=pick
+     }
+    }
    }else if(row.source==='kg'){
     const hash=row.refs?.hash
     const raw=await fetchJson('https://songsearch.kugou.com/song_search_v2?platform=WebFilter&pagesize=5&page=1&keyword='+encodeURIComponent(row.title+' '+row.artist),{open})
@@ -119,10 +137,53 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
   }))
  }
 
+ function primePlaylistCovers(rows,user){
+  if(!Array.isArray(rows)||!rows.length)return Promise.resolve(0)
+  const pending=[],seen=new Set()
+  for(const row of rows){
+   if(row?.source!=='wy'||row.coverUrl)continue
+   const wyId=String(row?.refs?.wyId||row?.sourceId||'').trim()
+   if(!/^\d{1,20}$/.test(wyId))continue
+   const key=metadataKey(row,user)
+   if(seen.has(key)||meta.get(key)!==undefined||wyFlights.has(key)||wyFlights.size+pending.length>=400)continue
+   seen.add(key)
+   pending.push({row,key,wyId})
+   if(pending.length>=200)break
+  }
+  if(!pending.length)return Promise.resolve(0)
+  const jobs=[]
+  for(let i=0;i<pending.length;i+=50){
+   const chunk=pending.slice(i,i+50)
+   const batch=readNeteaseCovers(chunk.map(x=>x.row),async u=>{
+    const raw=await fetchJson(u,{open,headers:defaultHeaders})
+    return raw?JSON.parse(raw):null
+   })
+   let hits=0
+   for(const {key,wyId} of chunk){
+    const entry=batch.then(map=>map.get(wyId)??null).catch(()=>null)
+    wyFlights.set(key,entry)
+    entry.then(url=>{
+     if(wyFlights.get(key)===entry){
+      if(url)meta.put(key,url)
+      wyFlights.delete(key)
+     }
+    })
+   }
+   jobs.push(batch.then(map=>{
+    for(const {wyId} of chunk)if(map.has(wyId))hits++
+    return hits
+   }).catch(()=>0))
+  }
+  return Promise.all(jobs).then(counts=>counts.reduce((a,b)=>a+b,0))
+ }
+
  async function getCover(row,user){
   if(!row)return null
   const key=metadataKey(row,user)
-  const url=meta.get(key)||(user&&meta.get(metadataKey(row)))||await meta.load(key,()=>findCover(row))
+  let url=meta.get(key)
+  if(url===undefined&&user)url=meta.get(metadataKey(row))
+  if(url===undefined&&wyFlights.has(key))url=await wyFlights.get(key)
+  if(url===undefined)url=await meta.load(key,()=>findCover(row))
   return fetchImage(url,user)
  }
 
@@ -148,11 +209,6 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
     })
     const data=raw&&JSON.parse(raw)
     if(typeof data?.lyric==='string'&&data.lyric.trim())lrc=data.lyric
-   }else if(row.source==='wy'){
-    url=await readNeteaseCover(row,async u=>{
-     const raw=await fetchJson(u,{open,headers:defaultHeaders})
-     return raw?JSON.parse(raw):null
-    })
    }else if(row.source==='kg'){
     const hash=row.refs?.hash
     if(hash){
@@ -181,6 +237,6 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
   return null
  }
 
- return {getCover,getCoverByUrl:url=>fetchImage(url),primeCover,getLyrics,getLyricText,
-  clear(){meta.clear();images.clear();lyrics.clear()}}
+ return {getCover,getCoverByUrl:url=>fetchImage(url),primeCover,primePlaylistCovers,getLyrics,getLyricText,
+  clear(){meta.clear();images.clear();lyrics.clear();wyFlights.clear()}}
 }

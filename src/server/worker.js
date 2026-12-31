@@ -231,6 +231,8 @@ export default {async fetch(req,env){
  if(playlists)appendVirtualPlaylistAlbums(result,action,await playlists)
  if(action==='getPlaylist'&&env.panel?.lxStreamEnabled&&Array.isArray(result?.playlist?.entry)){
   rememberList(currentUser,result.playlist.entry)
+  const picked=result.playlist.entry.map(s=>userCollections?.identify?.(s.id)||env.panel.lxFindTrack?.(s.id)||env.panel.findPoolTrack?.(s.id)).filter(Boolean)
+  if(picked.length)void env.panel.primePlaylistCovers?.(picked,currentUser)
  }
  if(action==='getRandomSongs'&&env.panel?.lxStreamEnabled&&Array.isArray(result?.randomSongs?.song)){
   const picked=result.randomSongs.song.map(s=>userCollections?.identify?.(s.id)||env.panel.lxFindTrack?.(s.id)).filter(Boolean)

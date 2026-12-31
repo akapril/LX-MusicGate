@@ -26,7 +26,7 @@ import {handleApi,refreshCloudScripts} from './settings-api.js'
 import {queueSelection,restoreQueue} from '../shared/play-queue.js'
 import {saveSearchedPlaylist,findTracks,persistTracks,findTrack,findTrackByMeta,beginCatalogRead,rememberTracks,rememberPlayback,saveTrackIfNeeded} from './track-store.js'
 import {searchAll} from './search.js'
-import {fetchCoverUrl,fetchCoverImage,fetchLyrics,parseStructured} from './extras.js'
+import {fetchCoverUrl,fetchCoverImage,primeCoverUrls,fetchLyrics,parseStructured} from './extras.js'
 import {cloudMaintenance} from './maintenance.js'
 import {preferences,loadPool,loadCharts,cachedCharts} from './discovery.js'
 import {history,playback,getActiveScript,ensureCircuitHydrated,resolveWithFallback,hasRecentFailure,evictTrackUrl} from './playback.js'
@@ -284,6 +284,7 @@ export default {
     const mix=await dailyForUser(true)
     if(!mix)return reply(missing)
     lastListByUser.set(currentUser,mix.rows)
+    if(ctx?.waitUntil&&mix.rows.length)ctx.waitUntil(primeCoverUrls(mix.rows,currentUser).catch(()=>{}))
     markStars(mix.playlist,await ensureStars())
     return reply({playlist:mix.playlist})
    }
@@ -293,8 +294,9 @@ export default {
     if(ch){
      rememberTracks(ch.tracks,null)
      lastListByUser.set(currentUser,ch.tracks)
-     if(ctx?.waitUntil&&ch.tracks.length&&shouldPrewarmPlaylist(ch.id)){
-      ctx.waitUntil(resolveWithFallback(db,ch.tracks[0],ctx,{prewarm:true}).catch(()=>{}))
+     if(ctx?.waitUntil&&ch.tracks.length){
+      ctx.waitUntil(primeCoverUrls(ch.tracks,currentUser).catch(()=>{}))
+      if(shouldPrewarmPlaylist(ch.id))ctx.waitUntil(resolveWithFallback(db,ch.tracks[0],ctx,{prewarm:true}).catch(()=>{}))
      }
      return reply({playlist:{id:ch.id,name:ch.name,owner:'system',comment:ch.comment,public:true,created:ch.updated,changed:ch.updated,songCount:ch.tracks.length,duration:ch.tracks.reduce((s,t)=>s+(t.duration||0),0),coverArt:ch.id,entry:ch.tracks.map(t=>publicSong(toSong(t,ch.updated)))}})
     }
@@ -307,8 +309,9 @@ export default {
    lastListByUser.set(currentUser,validTracks)
    let dur=0
    const entry=validTracks.map(tr=>{const ps=publicSong(toSong(tr));dur+=ps.duration||0;return ps})
-   if(ctx?.waitUntil&&validTracks.length&&shouldPrewarmPlaylist(row.id)){
-    ctx.waitUntil(resolveWithFallback(db,validTracks[0],ctx,{prewarm:true}).catch(()=>{}))
+   if(ctx?.waitUntil&&validTracks.length){
+    ctx.waitUntil(primeCoverUrls(validTracks,currentUser).catch(()=>{}))
+    if(shouldPrewarmPlaylist(row.id))ctx.waitUntil(resolveWithFallback(db,validTracks[0],ctx,{prewarm:true}).catch(()=>{}))
    }
    return reply({playlist:{id:row.id,name:row.name,owner:currentUser,comment:row.comment,public:!!row.shared,created:row.created,changed:row.changed,songCount:entry.length,duration:dur,...(entry[0]?{coverArt:entry[0].id}:{}),entry}})
   }
@@ -461,7 +464,7 @@ export default {
    for(const cid of [rawId,cleanId]){
     if(cid.startsWith('chart-')){
      const ch=(await ensureCharts()).find(c=>c.id===cid)
-     imgUrl=ch?.coverUrl||(ch?.tracks?.[0]?await fetchCoverUrl(ch.tracks[0]):null)
+     imgUrl=ch?.coverUrl||(ch?.tracks?.[0]?await fetchCoverUrl(ch.tracks[0],currentUser):null)
      if(imgUrl)break
     }
     let tr=await findTrack(db,currentUser,cid)
