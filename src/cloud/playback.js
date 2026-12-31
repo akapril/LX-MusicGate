@@ -285,24 +285,36 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
    const declared=enabledScripts(cfg,cfg.profile).flatMap(s=>Object.keys(s.profile?.sources||{}))
    const pool=Array.isArray(cfg.providers)?cfg.providers:[...new Set(['kw','tx','kg',...declared])]
    const others=pool.filter(s=>validPlatform(s)&&s!==row.source&&enabledScripts(cfg,cfg.profile,s).length)
+   const tried=new Set()
+   const tryCandidates=async list=>{
+    for(const candidate of list){
+     if(stopped())break
+     const cid=candidate.source+':'+candidate.sourceId
+     if(tried.has(cid))continue
+     tried.add(cid)
+     const fb=await tryOne(candidate)
+     if(fb?.url&&!fb.ogg&&!fb.expired)return {url:fb.url,quality:fb.quality,src:fb.src||'lx-wasm-'+candidate.source}
+     if(fb?.ogg)sawOgg=true
+     if(fb?.expired)sawExpired=true
+    }
+    return null
+   }
    const stored=storedFallbackTracks(row)
     .filter(a=>a.source!==row.source&&enabledScripts(cfg,cfg.profile,a.source).length)
     .sort((a,b)=>(sourceRank[a.source]??9)-(sourceRank[b.source]??9))
     .slice(0,2)
-   const candidates=stored.length?stored:!others.length?[]:await (async()=>{
+   const storedHit=await tryCandidates(stored)
+   if(storedHit)return storedHit
+   if(!stopped()&&others.length){
     const q=((stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist||'')).trim()
     const list=await searchAll(q,others)
-    if(!Array.isArray(list))return []
-    return list.filter(c=>others.includes(c?.source)&&c.sourceId&&matchesFallbackTrack(row,c))
-     .sort((a,b)=>(sourceRank[a.source]??9)-(sourceRank[b.source]??9))
-     .slice(0,2)
-   })()
-   for(const candidate of candidates){
-    if(stopped())break
-    const fb=await tryOne(candidate)
-    if(fb?.url&&!fb.ogg&&!fb.expired)return {url:fb.url,quality:fb.quality,src:fb.src||'lx-wasm-'+candidate.source}
-    if(fb?.ogg)sawOgg=true
-    if(fb?.expired)sawExpired=true
+    if(Array.isArray(list)){
+     const matched=list.filter(c=>others.includes(c?.source)&&c.sourceId&&matchesFallbackTrack(row,c)&&!tried.has(c.source+':'+c.sourceId))
+      .sort((a,b)=>(sourceRank[a.source]??9)-(sourceRank[b.source]??9))
+      .slice(0,2)
+     const searchHit=await tryCandidates(matched)
+     if(searchHit)return searchHit
+    }
    }
    return Promise.reject()
   })()
