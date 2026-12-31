@@ -30,3 +30,4 @@ extract.py
 
 .release/
 release.local.json
+/docker-compose.nas.local.yml
