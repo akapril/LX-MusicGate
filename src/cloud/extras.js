@@ -1,6 +1,6 @@
 import {stripParens} from '../shared/track-match.js'
 import {Buffer} from 'node:buffer'
-import {defaultHeaders,readNeteaseLyrics} from '../providers/netease-core.js'
+import {defaultHeaders,readNeteaseLyrics,readNeteaseCover,neteaseImageUrl} from '../providers/netease-core.js'
 import {metadataCache,metadataKey,imageResponse} from '../shared/metadata-cache.js'
 import {kuwoLrc,decodeLyricText} from '../shared/lyrics.js'
 export {structuredLyrics as parseStructured} from '../shared/lyrics.js'
@@ -37,6 +37,7 @@ async function json(res){
 
 export async function fetchCoverImage(url,user,isSafe){
  if(!url||!isSafe(url))return null
+ url=neteaseImageUrl(url)
  return imageResponse(await images.load(JSON.stringify([user,url]),async()=>{
   const signal=AbortSignal.timeout(4500)
   for(let hop=0;hop<=4;hop++){
@@ -48,7 +49,8 @@ export async function fetchCoverImage(url,user,isSafe){
     if(!isSafe(url))return null
     continue
    }
-   const type=res.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+   const rawType=res.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+   const type=rawType==='image/jpg'?'image/jpeg':rawType
    if(!/^image\/(?:jpeg|png|webp|gif)$/.test(type)){await res.body?.cancel();return null}
    const data=await bounded(res,4*1024*1024)
    return data?{data,type}:null
@@ -78,6 +80,10 @@ async function lookupCover(row){
    const d=await json(r)
    const am=d?.data?.[0]?.album?.mid
    found=am?'https://y.gtimg.cn/music/photo_new/T002R300x300M000'+am+'.jpg':null
+  }catch{found=null}
+ }else if(row.source==='wy'){
+  try{
+   found=await readNeteaseCover(row,async u=>json(await fetch(u,{headers:defaultHeaders,signal:AbortSignal.timeout(3500)})))
   }catch{found=null}
  }else if(row.source==='kg'){
   const rows=await searchProvider('kg',((stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist)).trim())

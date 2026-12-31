@@ -147,3 +147,22 @@ export async function readNeteaseLyrics(row,readJson){
  const lyric=data?.lrc?.lyric
  return typeof lyric==='string'&&lyric.trim()?lyric:null
 }
+
+export async function readNeteaseCover(row,readJson){
+ const id=String(row?.refs?.wyId||row?.sourceId||'').trim()
+ if(!/^\d{1,20}$/.test(id))return null
+ const data=await readJson('https://music.163.com/api/v3/song/detail?c='+encodeURIComponent(JSON.stringify([{id:Number(id)}])))
+ return playlistCover(data?.songs?.[0]?.al?.picUrl||data?.songs?.[0]?.album?.picUrl)
+}
+
+export function neteaseImageUrl(raw){
+ if(typeof raw!=='string'||raw.length>2048)return raw
+ try{
+  const u=new URL(raw)
+  if(!/(?:^|\.)music\.126\.net$/i.test(u.hostname)||u.searchParams.has('param'))return raw
+  if(u.protocol!=='https:'&&u.protocol!=='http:')return raw
+  u.protocol='https:'
+  u.searchParams.set('param','300y300')
+  return u.href
+ }catch{return raw}
+}

@@ -1,7 +1,7 @@
 import {stripParens} from '../shared/track-match.js'
 import {metadataCache,metadataKey,imageResponse} from '../shared/metadata-cache.js'
 import {normalizeLrc,structuredLyrics,kuwoLrc,decodeLyricText} from '../shared/lyrics.js'
-import {defaultHeaders,readNeteaseLyrics} from '../providers/netease-core.js'
+import {defaultHeaders,readNeteaseLyrics,readNeteaseCover,neteaseImageUrl} from '../providers/netease-core.js'
 // Optional online cover art and lyrics lookup for search/playlist tracks.
 // Uses SSRF-safe public requests with bounded size, timeouts and memory cache.
 import {followPublic,openPublic} from './stream-http.mjs'
@@ -47,7 +47,7 @@ async function fetchJson(url,{headers={},open=openPublic}={}){
 }
 
 export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(url,opts,4,open),helper}={}){
- const meta=metadataCache(),lyrics=metadataCache(),images=metadataCache({bytes:24*1024*1024})
+ const meta=metadataCache({entries:2000,ttl:6*60*60*1000}),lyrics=metadataCache(),images=metadataCache({entries:600,bytes:24*1024*1024})
 
  async function findCover(row){
   let url=null
@@ -78,6 +78,11 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
     if(typeof albummid==='string'&&/^[A-Za-z0-9]{4,40}$/.test(albummid)){
      url='https://y.gtimg.cn/music/photo_new/T002R300x300M000'+albummid+'.jpg'
     }
+   }else if(row.source==='wy'){
+    url=await readNeteaseCover(row,async u=>{
+     const raw=await fetchJson(u,{open,headers:defaultHeaders})
+     return raw?JSON.parse(raw):null
+    })
    }else if(row.source==='kg'){
     const hash=row.refs?.hash
     const raw=await fetchJson('https://songsearch.kugou.com/song_search_v2?platform=WebFilter&pagesize=5&page=1&keyword='+encodeURIComponent(row.title+' '+row.artist),{open})
@@ -100,10 +105,12 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
 
  async function fetchImage(url,user){
   if(!url)return null
-  return imageResponse(await images.load(JSON.stringify([user,url]),async()=>{
-   const {res}=await follow(url,{method:'GET',headers:{Accept:'image/*'},timeoutMs:4000})
+  const target=neteaseImageUrl(url)
+  return imageResponse(await images.load(JSON.stringify([user,target]),async()=>{
+   const {res}=await follow(target,{method:'GET',headers:{Accept:'image/*'},timeoutMs:4000})
    try{
-    const type=String(res.headers['content-type']||'').split(';')[0].trim().toLowerCase()
+    const rawType=String(res.headers['content-type']||'').split(';')[0].trim().toLowerCase()
+    const type=rawType==='image/jpg'?'image/jpeg':rawType
     if(res.statusCode!==200||!/^image\/(?:jpeg|png|webp|gif)$/.test(type))return null
     const data=await readAll(res,maxImageBytes)
     if(!data.length)return null
@@ -141,6 +148,11 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
     })
     const data=raw&&JSON.parse(raw)
     if(typeof data?.lyric==='string'&&data.lyric.trim())lrc=data.lyric
+   }else if(row.source==='wy'){
+    url=await readNeteaseCover(row,async u=>{
+     const raw=await fetchJson(u,{open,headers:defaultHeaders})
+     return raw?JSON.parse(raw):null
+    })
    }else if(row.source==='kg'){
     const hash=row.refs?.hash
     if(hash){

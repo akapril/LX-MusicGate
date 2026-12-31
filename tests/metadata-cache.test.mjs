@@ -124,3 +124,41 @@ test('Cloud rejects oversized covers and checks redirect targets before fetching
   url=>new URL(url).hostname==='example.org'),null)
  assert.equal(requests,2)
 })
+
+test('Node and Cloud normalize non-standard image/jpg covers to image/jpeg',async t=>{
+ const extras=createLXExtras({follow:async()=>({res:mockNode('jpg-bytes','image/jpg; charset=utf-8')})})
+ const nodeRes=await extras.getCoverByUrl('https://example.org/netease.jpg','alice')
+ assert.equal(nodeRes?.headers.get('content-type'),'image/jpeg')
+ assert.equal(await nodeRes.text(),'jpg-bytes')
+ mockCloud(t,async()=>new Response('jpg-bytes',{headers:{'content-type':'image/jpg'}}))
+ const cloudRes=await cloud.fetchCoverImage('https://example.org/netease.jpg','alice',()=>true)
+ assert.equal(cloudRes?.headers.get('content-type'),'image/jpeg')
+ assert.equal(await cloudRes.text(),'jpg-bytes')
+})
+
+test('Node and Cloud recover NetEase song covers and request 300px thumbnails',async t=>{
+ const wyRow={source:'wy',sourceId:'29241088',refs:{wyId:'29241088'},title:'MR.LONELY',artist:'玉置浩二',duration:265}
+ const seen=[]
+ const extras=createLXExtras({
+  open:async url=>{seen.push(url);return mockNode(JSON.stringify({songs:[{al:{picUrl:'http://p1.music.126.net/a.jpg'}}]}))},
+  follow:async url=>{seen.push(url);return {res:mockNode('thumb','image/jpg')}}
+ })
+ const nodeRes=await extras.getCover(wyRow,'alice')
+ assert.equal(nodeRes?.headers.get('content-type'),'image/jpeg')
+ assert.equal(await nodeRes.text(),'thumb')
+ assert.match(seen[0],/api\/v3\/song\/detail/)
+ assert.equal(seen[1],'https://p1.music.126.net/a.jpg?param=300y300')
+ const cloudSeen=[]
+ mockCloud(t,async url=>{
+  cloudSeen.push(url)
+  return url.includes('song/detail')
+   ?Response.json({songs:[{al:{picUrl:'http://p1.music.126.net/b.jpg'}}]})
+   :new Response('cthumb',{headers:{'content-type':'image/jpg'}})
+ })
+ const found=await cloud.fetchCoverUrl(wyRow,'alice')
+ assert.equal(found,'https://p1.music.126.net/b.jpg')
+ const cloudRes=await cloud.fetchCoverImage(found,'alice',()=>true)
+ assert.equal(cloudRes?.headers.get('content-type'),'image/jpeg')
+ assert.equal(await cloudRes.text(),'cthumb')
+ assert.equal(cloudSeen[1],'https://p1.music.126.net/b.jpg?param=300y300')
+})
