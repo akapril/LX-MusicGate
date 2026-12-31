@@ -1,6 +1,6 @@
-# The bundles and production dependencies are JS and Wasm. Keep native
-# build tools (including esbuild) on the host architecture and out of runtime.
-FROM --platform=$BUILDPLATFORM node:22-slim AS builder
+# DSM's legacy builder lacks BuildKit's automatic platform arguments.
+# Inherit the NAS architecture locally and the Buildx target under QEMU in CI.
+FROM node:22-slim AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
 ARG LX_NPM_REGISTRY=https://registry.npmjs.org
