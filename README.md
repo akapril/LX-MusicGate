@@ -18,29 +18,18 @@
 | NAS 独立数据卷 | [NAS 一键部署](docs/nas.md) | Docker Compose，默认仅本机可访问，可配合 Tailscale | amd64 或 arm64，无需挂载音乐目录 |
 | Docker 宿主机目录 | `npm run setup:docker` | Docker 容器，数据保存在宿主机 `data/` | 安装 Docker Compose，默认端口 18726 |
 | 本机试用与开发 | `npm run setup:node` | Node.js 进程，数据保存在 `data/` | 安装 FFmpeg，默认仅本机访问 |
-| 华为云函数体验 | `npm run setup:functiongraph` | FunctionGraph + Cloudflare Worker，数据暂存于 `/tmp` | 登录 KooCLI 和 Wrangler，启用 workers.dev，安装 zip 和 unzip |
 
 - **远程访问本机或 NAS**　参见 [Tailscale 私网访问与公网分享](docs/tailscale.md)。运行音乐服务的设备需要保持在线。
-- **[FunctionGraph 独立版](docs/functiongraph-standalone.md)**　部署后可以关闭本地电脑。音乐服务运行在华为云，HTTPS 入口和音频转发仍依赖 Cloudflare。尚未验证可长期免费使用的纯华为云公网入口。主账号密码保存在函数加密配置中，实例回收或更新可能清空歌单、音源和额外账号，请定期导出备份。
+- **华为云（可选）**　[辅助节点](docs/functiongraph.md)可为已有服务分担查询。[实验性独立版](docs/functiongraph-standalone.md)依赖 Cloudflare 入口，实例回收可能丢失数据。
 
 云资源按各平台实际用量计费。首次安装、更新和停止服务详见[部署指南](docs/release.md#一键安装)。
 
 ### 连接播放器
 
-1. 安装完成后查看终端显示的服务器地址。主账号为 `lx`，安装脚本沿用已有密码，未配置时自动生成。
-2. 打开本机的 `.release/setup/login.txt` 查看登录信息。FunctionGraph 独立版使用 `.release/setup/standalone/login.txt`。文件含明文密码，请勿分享。
+1. 主账号为 `lx`。NAS 独立卷部署使用 `.env` 中设置的 `MUSIC_PASS`，地址见 [NAS 连接说明](docs/nas.md#连接播放器)。
+2. 使用上表 npm 安装命令时，在本机 `.release/setup/login.txt` 查看地址和密码。脚本沿用已有密码，未配置时自动生成。文件含明文密码，请勿分享。
 3. 在播放器中选择 Subsonic 或 OpenSubsonic，填写服务器根地址、用户名和密码。地址末尾不要添加 `/rest`。
 4. 在浏览器中打开同一地址下的 `/settings`，登录后管理音源、账号和歌单。
-
-### 华为云 FunctionGraph 辅助节点（可选）
-
-`npm run setup:huawei` 只创建辅助函数，不提供播放器登录地址。需要先配置 KooCLI 并安装 zip 和 unzip。
-
-给 Node、Docker 或 Cloudflare 接入辅助函数时，在对应安装命令后加 `-- --with-huawei`，例如 `npm run setup:cloud -- --with-huawei`。脚本会创建仅可调用目标函数的专用 IAM 身份和密钥。`npm run setup:all` 同时部署 Node、Cloudflare 和辅助函数，不包含 Docker 或 FunctionGraph 独立版。
-
-Node 和 Cloudflare 可共用一个函数，辅助五平台搜索、四平台歌词与榜单、酷我播放地址解析。默认关闭，节点不可用时自动回到原链路。现有账号、数据库、音源脚本和音频流保留在原服务。
-
-运行 `npm run build:functiongraph` 生成 `dist/functiongraph.zip`。推荐用华为云同步调用接口直接访问函数，无需另购 API 网关。配置完成后，在「播放诊断」中点击「测试节点」。详见[部署与验证指南](docs/functiongraph.md)。
 
 <details>
 <summary>手动部署与环境变量（Docker、Node.js、Cloudflare）</summary>

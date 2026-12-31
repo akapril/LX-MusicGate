@@ -1,6 +1,20 @@
 # 华为云 FunctionGraph 辅助节点
 
-需要直接连接 Subsonic 客户端时，请使用[独立部署版](functiongraph-standalone.md)，命令为 `npm run setup:functiongraph`。
+辅助节点默认关闭。它可以分担搜索、歌词、榜单和部分播放地址解析。播放器仍连接现有服务器，账号、歌单、音源和音频传输都留在原服务。节点不可用时走原有查询链路。只用 NAS 和 Tailscale 听歌可以跳过本页。
+
+需要单独的播放器地址时，参见[实验性独立版](functiongraph-standalone.md)。该方案还需要 Cloudflare。
+
+## 选择安装命令
+
+| 目标 | 在仓库根目录执行 |
+| --- | --- |
+| 仅创建辅助函数，没有播放器登录地址 | `npm run setup:huawei` |
+| 接入 Node | `npm run setup:node -- --with-huawei` |
+| 接入使用宿主机目录的 Docker 服务 | `npm run setup:docker -- --with-huawei` |
+| 接入 Cloudflare 音乐服务 | `npm run setup:cloud -- --with-huawei` |
+| 同时部署 Node、Cloudflare 和辅助函数 | `npm run setup:all` |
+
+`setup:all` 不包含 Docker 或实验性独立版。使用 NAS 独立卷时保留原 Compose 项目，按下文配置专用调用凭据，避免切到另一个数据目录。
 
 **一键接入**　先完成华为云 KooCLI 登录并准备好 `zip`、`unzip`。按[一键安装](release.md#一键安装)选择目标。脚本默认在上海一部署 `lx-node22`，使用 Node.js 22.18、128 MB、10 秒超时，不建触发器或预留实例。两端各自使用专用 IAM 身份。仅希望创建函数时用 `npm run setup:huawei`。下文介绍手工方式。
 
