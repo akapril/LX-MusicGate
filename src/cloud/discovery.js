@@ -22,23 +22,28 @@ export async function preferences(env){
  return displaySettings(JSON.parse(row?.script||'{}'),env.LX_TITLE_SUFFIX==='1')
 }
 
-const poolFlights=new WeakMap()
-let poolCache
+const poolFlights=new WeakMap(),poolCache=new WeakMap()
 export async function poolStatus(db){
  const row=await db.prepare("SELECT profile FROM lx_scripts WHERE id='pool_meta'").first()
  return row?.profile?JSON.parse(row.profile):{count:0,updatedAt:null}
 }
 export async function loadPool(db){
- if(poolCache?.db===db&&poolCache.until>Date.now())return poolCache.snapshot
+ const cached=poolCache.get(db)
+ if(cached?.until>Date.now())return cached.snapshot
  try{
   const {updatedAt}=await poolStatus(db)
-  const rows=updatedAt?(await db.prepare(`SELECT id,source,title,artist,album,duration FROM meta_tracks
+  const {results:rows,success}=updatedAt?await db.prepare(`SELECT id,source,title,artist,album,duration FROM meta_tracks
    WHERE ? IN (json_extract(refs,'$._pool'),json_extract(refs,'$._priorPool')) LIMIT 2500`)
-   .bind(updatedAt).all()).results:[]
+   .bind(updatedAt).all():{results:[]}
+  if(success===false||!Array.isArray(rows))throw Error('Invalid pool result')
   const snapshot={rows,updatedAt}
-  poolCache={db,snapshot,until:Date.now()+600000}
+  poolCache.set(db,{snapshot,until:Date.now()+600000})
   return snapshot
- }catch{return {rows:[]}}
+ }catch{
+  const stale=poolCache.get(db)
+  console.warn(stale?'D1 pool read failed, using stale snapshot':'D1 pool read failed, no snapshot')
+  return stale?.snapshot??{rows:[]}
+ }
 }
 async function updatePool(db,automatic){
  const old=await poolStatus(db)
@@ -61,7 +66,9 @@ async function updatePool(db,automatic){
   }
   await db.prepare("INSERT OR REPLACE INTO lx_scripts(id,script,profile,updatedAt) VALUES('pool_meta','{}',?,?)")
    .bind(JSON.stringify(meta),meta.updatedAt).run()
-  poolCache=null
+  // Force a read of the published version without losing the fallback.
+  const cached=poolCache.get(db)
+  if(cached)cached.until=0
   return {ok:true,...meta,message:'底库已刷新'}
  }catch{return {ok:false,...old,message:'刷新失败，请稍后重试'}}
 }

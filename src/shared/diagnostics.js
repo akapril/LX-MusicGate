@@ -17,16 +17,48 @@ export function circuitSnapshot(map){
  }
  return items
 }
+function safeId(value){
+ return typeof value==='string'&&/^[a-z0-9_-]{1,120}$/i.test(value)?label(value):''
+}
 export function createHistory(){
  const logs=[]
  function record(row,start,{url,mode,reason='',ok=!!url}){
   const at=Date.now()
-  const entry={at,title:label(row?.title),source:label(row?.source),ok,mode:label(mode),reason:label(reason),host:hostname(url),ms:at-start}
+  const entry={at,trackId:safeId(row?.id)||safeId(row?.sourceId),artist:label(row?.artist),
+   title:label(row?.title),source:label(row?.source),ok,mode:label(mode),reason:label(reason),host:hostname(url),ms:at-start}
   logs.unshift(entry)
   if(logs.length>50)logs.pop()
   return entry
  }
  return {record,read:()=>logs.slice()}
+}
+
+// Each diagnostic entry is one attempt, including retries. lastAt refers to the last failure.
+export function failureStats(logs){
+ const tracks=new Map(),platforms=new Map()
+ function count(groups,key,fields,row){
+  const item=groups.get(key)??{...fields,attempts:0,failures:0,lastAt:null,lastReason:''}
+  item.attempts++
+  if(!row.ok){
+   item.failures++
+   const at=Number.isSafeInteger(row.at)?row.at:0
+   if(item.lastAt===null||at>item.lastAt){
+    item.lastAt=at
+    item.lastReason=['timeout','expired','ogg','upstream','no-match','skipped'].includes(row.reason)?row.reason:'unavailable'
+   }
+  }
+  item.failureRate=item.failures/item.attempts
+  groups.set(key,item)
+ }
+ for(const row of logs){
+  if(typeof row?.ok!=='boolean')continue
+  const source=safeId(row.source),trackId=safeId(row.trackId??row.id)
+  const title=label(row.title),artist=label(row.artist)
+  if(source)count(platforms,source,{source},row)
+  if(trackId||title)count(tracks,JSON.stringify([source,trackId||[title,artist]]),{source,trackId,title,artist},row)
+ }
+ const rank=(a,b)=>b.failureRate-a.failureRate||b.failures-a.failures||b.lastAt-a.lastAt
+ return {tracks:[...tracks.values()].filter(r=>r.failures).sort(rank).slice(0,10),platforms:[...platforms.values()].sort(rank)}
 }
 
 // One bounded, anonymous sample per LX stream start, regardless of resolver fan-out.

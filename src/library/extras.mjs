@@ -5,10 +5,12 @@ import {open,realpath,stat} from 'node:fs/promises'
 import {basename,dirname,extname,isAbsolute,join,normalize} from 'node:path'
 import {spawn} from 'node:child_process'
 import {ffmpeg} from '../shared/ffmpeg.mjs'
+import {metadataCache,imageResponse} from '../shared/metadata-cache.js'
 
 const maxText=256*1024,maxImage=12*1024*1024,maxAudio=2*1024**3
 const formats='mp3,mov,mp4,m4a,3gp,3g2,mj2,flac,ogg,aac,wav'
 const imageTypes={'.jpg':'jpeg_pipe','.jpeg':'jpeg_pipe','.png':'png_pipe','.webp':'webp_pipe'}
+const covers=metadataCache({entries:240,bytes:32*1024*1024,ttl:30*60000,missTtl:10*60000})
 const clean=value=>String(value??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/gu,'')
 async function useFile(path,limit,read){
  let fd
@@ -20,7 +22,7 @@ async function useFile(path,limit,read){
   if(await realpath(path)!==path)return null
   const current=await stat(path)
   if(entry.ino!==current.ino||entry.dev!==current.dev)return null
-  return await read(fd,entry.size)
+  return await read(fd,entry.size,entry)
  }catch{return null}
  finally{await fd?.close().catch(()=>{})}
 }
@@ -135,17 +137,24 @@ async function lookup(action,p,files,checkOnly=false,embedded){
   if(typeof file!=='string'||!isAbsolute(file)||normalize(file)!==file||basename(file).startsWith('.')||
     !/\.(?:mp3|m4a|flac|ogg|opus|aac|wav)$/i.test(file))continue
   const stem=file.slice(0,-extname(file).length)
-  const result=await useFile(file,maxAudio,async audio=>{
+  const result=await useFile(file,maxAudio,async (audio,_,entry)=>{
    if(cover){
     if(checkOnly&&embedded===true)return true
-    const paths=Object.keys(imageTypes).map(ext=>stem+ext)
-    paths.push(join(dirname(file),'cover.jpg'))
-    for(const path of paths){
-     if(Date.now()>=end)return null
-     const bytes=await useFile(path,maxImage,fd=>image(fd,imageTypes[extname(path)],size,end))
-     if(bytes)return bytes
-    }
-    return embedded===false?null:image(audio,null,size,end)
+    // Authorize the audio before every hit. A replaced track or a newly
+    // added sidecar must also bypass any negative result from the last scan.
+    const dir=dirname(file)
+    const key=JSON.stringify([file,entry.dev,entry.ino,entry.ctimeMs,(await stat(dir)).mtimeMs,size,embedded!==false])
+    return covers.load(key,async()=>{
+     const paths=Object.keys(imageTypes).map(ext=>stem+ext)
+     paths.push(join(dir,'cover.jpg'))
+     for(const path of paths){
+      if(Date.now()>=end)return null
+      const data=await useFile(path,maxImage,fd=>image(fd,imageTypes[extname(path)],size,end))
+      if(data)return {data,type:'image/png'}
+     }
+     const data=embedded===false?null:await image(audio,null,size,end)
+     return data?{data,type:'image/png'}:null
+    })
    }
    for(const ext of ['.lrc','.txt']){
     const value=await useFile(stem+ext,maxText,textFile)
@@ -167,8 +176,7 @@ export async function hasCover(path,embedded){
 export async function readExtra(action,p,files){
  const result=await lookup(action,p,files)
  if(!result||action!=='getCoverArt')return result
- return new Response(result,{headers:{
-  'Content-Type':'image/png','Content-Length':String(result.length),
-  'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'
- }})
+ const response=imageResponse(result)
+ response.headers.set('Cache-Control','private, max-age=3600')
+ return response
 }

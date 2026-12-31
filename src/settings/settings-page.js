@@ -87,6 +87,25 @@ ${settingsHeader}
   ${systemPanel}
   ${auditPanel}
  <section role="tabpanel" id="diagnostics" aria-labelledby="tab-diagnostics" hidden>
+    <details class="card" id="adminDiagnostics" hidden>
+      <summary>Subsonic 协议自检与歌单维护</summary>
+      <p class="note">使用当前曲库检查接口，不访问外部音源。</p>
+      <div class="tools"><button type="button" id="selfCheck">一键协议自检</button></div>
+      <div class="diagTable" id="protocolResults" role="status"></div>
+      <h2>近期失败统计</h2>
+      <p class="note">按最近 50 条解析日志统计，含重试和实测。列出失败率最高的 10 首歌。</p>
+      <div class="tools"><button type="button" id="failureStats">刷新失败统计</button></div>
+      <div class="diagTable" id="failedPlatforms" role="status"></div>
+      <div class="diagTable" id="failedTracks"></div>
+      <h2>失效歌单条目</h2>
+      <p class="note">检查所有启用账号的歌单。请先确认本地曲库已挂载，清理只移除歌单中的失效引用。</p>
+      <div class="tools">
+        <button type="button" id="previewMissing">检查失效歌单条目</button>
+        <button type="button" id="cleanupMissing" hidden>清理失效条目</button>
+      </div>
+      <p class="note" id="cleanupStatus" role="status"></p>
+      <div class="diagTable" id="missingItems"></div>
+    </details>
     ${diagnosticsHtml}
   </section>
   <section role="tabpanel" id="sources" aria-labelledby="tab-sources">

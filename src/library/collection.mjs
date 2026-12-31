@@ -10,12 +10,14 @@ import {stations} from './stations.mjs'
 import {platforms,sourceIndex} from './lx-sources.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
-import { catalog, publicSong } from '../shared/catalog.js'
+import { catalog, dedupeSongs, publicSong } from '../shared/catalog.js'
 
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32)
 const clean = text => String(text??'').replace(/[\x00-\x1f\x7f]/g,' ').trim()
 const now = () => new Date().toISOString()
+const browseActions=new Set(['search','search2','search3','getAlbumList','getAlbumList2',
+  'getArtists','getArtist','getAlbum','getIndexes','getMusicDirectory','getScanStatus'])
 const mutations = new Set(['createPlaylist','updatePlaylist','deletePlaylist','star','unstar',
   'scrobble','setRating','createBookmark','deleteBookmark','savePlayQueue','savePlayQueueByIndex',
   'createInternetRadioStation','updateInternetRadioStation','deleteInternetRadioStation'])
@@ -47,6 +49,7 @@ function lxSong(row,index,viaScript=false,suffix=showTitleSuffix()){
   const artistId='lxr-'+digest(row.artist),albumId='lxa-'+digest([row.artist,row.album])
   return {
     id:row.id,source:row.source,title,artist:row.artist,artistId,
+    ...(title!==row.title?{originalTitle:row.title}:{}),
     album:row.album||'洛雪导入',albumId,parent:albumId,type:'music',isDir:false,
     ...(row.added?{created:row.added}:{}),
     duration:linked?.duration||row.duration||0,
@@ -268,6 +271,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       }))
       if(scope?.selected&&scope.selected!=='local')songs=songs.filter(s=>s.source===scope.selected)
       if(scope?.playable)songs=songs.filter(s=>!s.id.startsWith('lx-')||s.fileId||s.onlinePlayable)
+      if(display?.dedupeTracks===true&&browseActions.has(action))songs=dedupeSongs(songs)
       songs=history.decorate(songs)
       const tracks=new Map(songs.map(s=>[s.id,s]))
       const stars=new Map(listStars.all().map(r=>[r.id,r.at]))

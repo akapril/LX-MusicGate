@@ -18,7 +18,9 @@ import {probeScript} from '../lx/script-probe.js'
 import {scriptList,enabledScripts,metadata,scriptActions,importAddress,readSource} from '../lx/lx-scripts.js'
 import {changeCloudScripts} from './script-store.js'
 import {describeWasmLX,resolveWasmLX,isSafePublicHttpUrl,getHostCircuit,resetHostCircuit} from './cloud-lx-wasm.js'
-import {searchProvider,searchAll,clearSearchCache} from './search.js'
+import {searchAll,clearSearchCache} from './search.js'
+import {collect,readProviderText} from '../providers/provider-search.mjs'
+import {platforms} from '../shared/lx-platforms.js'
 import {privateHeaders,safeEq} from './auth.js'
 import {activeUsers,accountIdentity,recordActivity,manageAccounts} from './accounts.js'
 import {denied,restricted} from '../shared/permissions.js'
@@ -27,6 +29,39 @@ import {clearTrackCache,trackCacheSize} from './track-store.js'
 import {clearCoverCache} from './extras.js'
 import {preferences,poolStatus,hasFreshCharts,clearChartCache} from './discovery.js'
 import {history,playback,sourceHealth,getActiveScript,ensureCircuitHydrated,checkAudio,clearPlaybackCache,playbackCacheStats} from './playback.js'
+
+// Normal search caches results and collapses errors into empty lists. Probe
+// the same helper/direct route with a fixed public query and a fresh deadline.
+async function probeSearch(source){
+ const start=Date.now(),query='恋人',budget=source==='wy'||source==='mg'?1200:1800
+ const ctl=new AbortController()
+ const parse=text=>collect(source,text)
+ const request=async(url,{headers,signal})=>{
+  const res=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0',...headers},redirect:'manual',signal})
+  if(res.status===408||res.status===504){
+   await res.body?.cancel()
+   throw Error('Timeout')
+  }
+  return res
+ }
+ const search=async()=>{
+  const rows=await functionGraph()?.search(source,query,ctl.signal,budget,parse)
+  if(rows)return rows
+  ctl.signal.throwIfAborted()
+  return parse(await readProviderText(source,query,request,ctl.signal))
+ }
+ let timer
+ try{
+  const timeout=new Promise((_,reject)=>{
+   timer=setTimeout(()=>{ctl.abort();reject(Error('Timeout'))},budget)
+  })
+  const rows=await Promise.race([search(),timeout])
+  return {source,rows,status:rows.length?'ok':'empty',ms:Date.now()-start}
+ }catch(error){
+  const status=failure(error)==='timeout'?'timeout':'restricted'
+  return {source,rows:[],status,ms:Date.now()-start}
+ }finally{clearTimeout(timer)}
+}
 
 async function importCloudScript(value){
  if(!isSafePublicHttpUrl(value))throw Error('无效地址')
@@ -166,8 +201,11 @@ async function dispatch(env,data,identity){
  }
  if(data.action==='probe'){
   const t0=Date.now()
-  const [kw,tx,kg]=await Promise.all(['kw','tx','kg'].map(s=>searchProvider(s,'恋人')))
+  const results=await Promise.all(Object.keys(platforms).map(probeSearch))
   const searchMs=Date.now()-t0
+  const searchHealth=Object.fromEntries(results.map(({source,status,ms})=>[source,{status,ms}]))
+  const searchCounts=Object.fromEntries(results.map(({source,rows})=>[source,rows.length]))
+  const kw=results.find(r=>r.source==='kw').rows
   let wasmInit='no-script',firstResolve=null,secondResolve=null
   const cfg=await getActiveScript(db)
   if(cfg?.script){
@@ -187,7 +225,7 @@ async function dispatch(env,data,identity){
    firstResolve=await testSong(kw[0])
    secondResolve=await testSong(kw[1])
   }
-  return Response.json({ok:true,searchMs,searchCounts:{kw:kw.length,tx:tx.length,kg:kg.length},wasmInit,firstResolve,secondResolve})
+  return Response.json({ok:true,searchMs,searchCounts,searchHealth,wasmInit,firstResolve,secondResolve},{headers:privateHeaders})
  }
  return Response.json({ok:false,message:'Unknown action'},{status:400})
 }

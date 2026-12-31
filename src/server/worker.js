@@ -150,6 +150,8 @@ export default {async fetch(req,env){
   void local.refresh()
  }
  const scope=await routeSearch(action,p,env.providerSearch,req.method)
+ const isSearch=['search','search2','search3'].includes(action)
+ const includePoolInSearch=env.panel?.display?.includePoolInSearch!==false
  if(env.panel?.lxStreamEnabled&&req.method==='GET'&&['getSong','getLyrics','getLyricsBySongId'].includes(action)){
   const rawId=get('id')
   if(rawId.startsWith('lx-')){
@@ -161,6 +163,7 @@ export default {async fetch(req,env){
  const discoverNeedsCharts=new Set(['getScanStatus','startScan','getSimilarSongs','getSimilarSongs2','getTopSongs','getRandomSongs','getAlbumList','getAlbumList2','getAlbum','getArtists','getArtist','getArtistInfo','getArtistInfo2','getSong'])
  if(env.panel?.lxStreamEnabled){
   if((action==='getPlaylists'&&env.panel.display?.includeChartsInPlaylists!==false)||
+     (!includePoolInSearch&&(action==='getIndexes'||(isSearch&&!get('query')&&!scope?.selected)))||
      (discoverNeedsCharts.has(action)&&!(action==='getSong'&&userCollections?.identify?.(get('id'))))){
    charts=await env.panel.lxCharts?.()||[]
   }else if(action==='getPlaylist'&&get('id').startsWith('chart-')){
@@ -190,8 +193,9 @@ export default {async fetch(req,env){
  const songs=[...demoSongs,...localSongs,...(env.panel?.serviceTracks?.()||[])]
  const dailyCover=action==='getCoverArt'&&get('id')===dailyId
  const routed=dailyCover?'getPlaylist':action==='startScan'?'getScanStatus':action
- const isSearch=['search','search2','search3'].includes(routed)
- const includePool=(poolActions.has(routed)&&(!isSearch||(!scope?.rows?.length&&!['local','service'].includes(scope?.selected||''))))||routed==='getSong'
+ const syncAction=isSearch||routed==='getIndexes'||routed==='getScanStatus'
+ const includePool=routed==='getSong'||(poolActions.has(routed)&&(!syncAction||includePoolInSearch)&&
+  (!isSearch||(!scope?.rows?.length&&!['local','service'].includes(scope?.selected||''))))
  if(includePool){
   const pool=env.panel?.discoveryPool?.()
   const tracks=routed==='getSong'?[env.panel?.findPoolTrack?.(get('id'))].filter(Boolean):pool?.tracks

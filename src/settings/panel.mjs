@@ -1,4 +1,5 @@
 import {probeFunctionGraph} from '../shared/functiongraph.js'
+import {failureStats,label} from '../shared/diagnostics.js'
 import {audited} from '../shared/admin-audit.js'
 import {localAudit} from './admin-audit.mjs'
 import {readRecommendations,validRecommendations} from '../shared/recommendations.js'
@@ -15,7 +16,7 @@ import {validPlatform,platforms} from '../shared/lx-platforms.js'
 import {fetchPool,mergePool} from '../providers/discovery-pool.js'
 import {displaySettings,validDisplay} from './display-settings.js'
 import {readFileSync,renameSync,writeFileSync,rmSync} from 'node:fs'
-import {randomBytes} from 'node:crypto'
+import {createHash,randomBytes} from 'node:crypto'
 import {recording,knownResults} from '../lx/lx-recordings.mjs'
 import {aggregateRedirect} from '../lx/lx-redirect.mjs'
 import {createLXAdapter} from '../lx/lx-adapter.mjs'
@@ -32,6 +33,65 @@ import {importScript} from '../lx/source-import.mjs'
 import {access} from './panel-auth.mjs'
 import {selectScript,publicId,sample,describeScript} from '../lx/panel-library.mjs'
 import {settingsPage} from './settings-page.js'
+
+let protocolWorker
+async function loadProtocolWorker(){
+ try{return (await import('../server/worker.js')).default}
+ catch(error){
+  // Unbundled Node needs the repository loader for the worker's binary MP3 import.
+  if(error.code!=='ERR_UNKNOWN_FILE_EXTENSION')throw error
+  const {loadWorker}=await import(new URL('../../scripts/load-worker.mjs',import.meta.url))
+  return (await loadWorker()).default
+ }
+}
+async function selfCheck(env){
+ const worker=await (protocolWorker??=loadProtocolWorker())
+ // In-process form requests use a disposable credential. No provider lookups or daily writes.
+ env.MUSIC_PASS=randomBytes(24).toString('hex')
+ const results=[]
+ async function check(action,params,count,note=''){
+  const start=performance.now()
+  const row={action,ok:false,status:0,ms:0,count:0,note}
+  results.push(row)
+  try{
+   const response=await worker.fetch(new Request('http://localhost/rest/'+action+'.view',{method:'POST',
+    body:new URLSearchParams({u:'lx',p:env.MUSIC_PASS,f:'json',v:'1.16.1',c:'selfCheck',...params})}),env)
+   row.status=response.status
+   if(action==='getCoverArt'&&response.headers.get('content-type')?.startsWith('image/')){
+    row.count=(await response.arrayBuffer()).byteLength?1:0
+    row.ok=response.ok&&row.count===1
+    return
+   }
+   const body=(await response.json())['subsonic-response']
+   if(!response.ok||body?.status!=='ok'||body.error){
+    row.note=action==='getCoverArt'&&body?.error?.code===70?'未找到本地封面':'接口返回错误'
+    return
+   }
+   const size=count(body)
+   if(!Number.isSafeInteger(size)||size<0)throw Error()
+   row.count=size
+   row.ok=true
+   return body
+  }catch{row.note='请求失败或响应格式异常'}
+  finally{row.ms=Math.round(performance.now()-start)}
+ }
+ const length=items=>Array.isArray(items)?items.length:NaN
+ const artists=groups=>groups.reduce((n,g)=>n+length(g.artist),0)
+ const songs=body=>length(body.searchResult3.song)
+ await check('getScanStatus',{},b=>b.scanStatus.count)
+ await check('getIndexes',{},b=>artists(b.indexes.index))
+ await check('getArtists',{},b=>artists(b.artists.index))
+ const search=await check('search3',{query:''},songs,'空查询')
+ const rows=search?.searchResult3.song||[]
+ const sample=env.localLibrary?.tracks().find(r=>r.coverArt)||rows.find(r=>r?.coverArt)||rows[0]
+ const title=String(sample?.title||'友谊地久天长')
+ await check('search3',{query:title.slice(0,32),scope:'local'},songs,'关键词')
+ await check('getLyrics',{title,artist:sample?.artist||''},b=>b.lyrics.value?1:0,'按歌名')
+ if(sample)await check('getCoverArt',{id:sample.coverArt||sample.id,size:64},()=>null)
+ else results.push({action:'getCoverArt',ok:true,status:0,ms:0,count:0,note:'无曲目，已跳过'})
+ await check('getPlaylists',{},b=>length(b.playlists.playlist),'不含每日推荐')
+ return results
+}
 
 async function importPublicScript(value){
  const address=importAddress(value)
@@ -337,6 +397,48 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
   recordActivity(data.u)
   return audited(audit,data,()=>dispatch(data,pathname,send,fail),send)
  }
+ function cleanupMissing({dryRun=true,preview},send,fail){
+  if(typeof dryRun!=='boolean')return fail('请选择预览或清理。')
+  if(localLibrary?.scanning)return fail('曲库扫描中，请稍后重试。',409)
+  const items=[],changes=[]
+  let removed=0
+  try{
+   const local=localLibrary?.tracks()
+   const available=new Set(['s1','live','live-1910','redirect-1910',...(local||[]).map(t=>t.id)])
+   const digest=createHash('sha256')
+   // Use raw saved IDs, never playlist placeholders, playback failures or the capped adapter list.
+   // Keep the scan and index-based updates synchronous so other requests cannot reorder a list.
+   for(const username of Object.keys(users)){
+    const store=accountCollection(username)
+    if(!store?.backup||!store.handle)return fail('账号歌单库暂不可用。',503)
+    const {tracks,playlists}=store.backup.read()
+    const saved=new Set(tracks.map(t=>t.id))
+    for(const list of playlists){
+     const params=new URLSearchParams({playlistId:list.id})
+     list.entries.forEach((id,index)=>{
+      // Disconnected services and an unavailable local index are not proof of deletion.
+      if(available.has(id)||saved.has(id)||id.startsWith('svc-')||(!local&&id.startsWith('local-'))||
+         publicTrack?.(id)||poolIndex.has(id)||lxCharts.findTrack(id)||store.identify(id))return
+      params.append('songIndexToRemove',index)
+      items.push({username,playlistId:label(list.id),name:label(list.name),trackId:label(id),index})
+     })
+     if(!params.has('songIndexToRemove'))continue
+     digest.update(JSON.stringify([username,list.id,list.name,list.entries,params.toString()]))
+     changes.push({store,params})
+    }
+   }
+   const snapshot=digest.digest('hex')
+   if(!dryRun){
+    if(preview!==undefined&&preview!==snapshot)return fail('歌单或曲库已变化，请重新检查。',409)
+    for(const {store,params} of changes){
+     const result=store.handle('updatePlaylist',params,[],'POST')
+     if(!result||result.error)throw Error()
+     removed+=params.getAll('songIndexToRemove').length
+    }
+   }
+   return send({ok:true,dryRun,preview:snapshot,removed,playlistsAffected:changes.length,items})
+  }catch{return fail('歌单检查或清理失败，已移除 '+removed+' 条，请重新检查。',500)}
+ }
  async function dispatch(data,pathname,send,fail){
   const admin=data.u==='lx'
   const rights=permissions(data.u),reason=denied(data,rights)
@@ -386,6 +488,16 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
    }catch{return fail('导入网易云歌单失败，请确认链接有效且歌单已设为公开。',502)}
   }
   if(!admin)return fail('需要管理员权限',403)
+  if(data.action==='selfCheck'){
+   try{
+    const results=await selfCheck({collections:accountCollection('lx'),localLibrary,hideDemoTracks:true,
+     panel:{binding,display,recommendations:{enabled:false},serviceTracks:()=>service.tracks().concat(adapter.tracks()),
+      discoveryPool:()=>pool,lxStreamEnabled:lxStream.enabled,lxCharts:()=>lxCharts.cachedCharts(display.enabledCharts)}})
+    return send({ok:true,results})
+   }catch{return fail('协议自检暂不可用。',503)}
+  }
+  if(data.action==='failureStats')return send({ok:true,...failureStats(lxStream.diagnostics().logs)})
+  if(data.action==='cleanupMissing')return cleanupMissing(data,send,fail)
   if(data.action==='getRecommendationSettings'||data.action==='setRecommendationSettings'){
    if(pathname!=='/api/sources')return fail('需要管理员权限',403)
    if(data.action==='setRecommendationSettings'){

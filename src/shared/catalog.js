@@ -1,3 +1,5 @@
+import {sourceRank} from './lx-platforms.js'
+
 // Pure Subsonic metadata handler. The caller authenticates and serves audio.
 const actions = new Set([
   'getMusicFolders','getIndexes','getMusicDirectory','getArtists','getArtist',
@@ -21,6 +23,27 @@ export function publicSong(row) {
 
 const missing = () => ({error:{code:70,message:'Not found'}})
 const norm = value => String(value??'').normalize('NFKC').toLowerCase().replace(/\s+/gu,'')
+const playable = song => Boolean(song.fileId||song.onlinePlayable)
+function preferred(a,b) {
+  const localA=!a.id.startsWith('lx-'),localB=!b.id.startsWith('lx-')
+  if(localA!==localB)return localA
+  if(playable(a)!==playable(b))return playable(a)
+  return (sourceRank[a.source]??Infinity)<(sourceRank[b.source]??Infinity)
+}
+
+export function dedupeSongs(songs) {
+  const groups=new Map()
+  for(const song of songs){
+    const key=JSON.stringify([norm(song.originalTitle??song.title),norm(song.artist)])
+    const previous=groups.get(key)
+    if(!previous){groups.set(key,song);continue}
+    const best=preferred(song,previous)?song:previous
+    // A provider match may have an alias that is absent from the winning row.
+    groups.set(key,!best.remoteHit&&(previous.remoteHit||song.remoteHit)?{...best,remoteHit:true}:best)
+  }
+  return [...groups.values()]
+}
+
 const byName = (a,b) => a.name.localeCompare(b.name)
 const byTrack = (a,b) => (a.discNumber||1)-(b.discNumber||1) || (a.track||0)-(b.track||0)
 const asFolder = obj => ({...obj,isDir:true,title:obj.name,parent:obj.artistId||'1'})

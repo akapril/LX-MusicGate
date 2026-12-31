@@ -183,7 +183,16 @@ export default {
 
   let _charts=null,_savedRows=null,_stars=null,_chartSongs=null,_baseSongs=null
   const ensureCharts=async()=>{if(!_charts)_charts=await visibleCharts();return _charts}
-  const ensureChartSongs=async()=>{if(!_chartSongs){const cs=await ensureCharts();_chartSongs=cs.flatMap(c=>c.tracks.map(t=>toSong(t,c.updated)))}return _chartSongs}
+  const ensureChartSongs=async()=>{
+   if(!_chartSongs){
+    const songs=new Map()
+    for(const chart of await ensureCharts())for(const track of chart.tracks){
+     if(!songs.has(track.id))songs.set(track.id,toSong(track,chart.updated))
+    }
+    _chartSongs=[...songs.values()]
+   }
+   return _chartSongs
+  }
   const ensureStars=async()=>{
    if(!_stars){
     const starRows=(await db.prepare('SELECT id,at FROM user_stars WHERE username=? ORDER BY at DESC').bind(currentUser).all()).results||[]
