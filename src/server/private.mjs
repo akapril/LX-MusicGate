@@ -4,7 +4,7 @@ import {accessReader} from './access-links.mjs'
 import {readFileSync,existsSync,mkdirSync} from 'node:fs'
 import {Readable} from 'node:stream'
 import {pipeline} from 'node:stream/promises'
-import {spawn} from 'node:child_process'
+import {startServe} from './foreground-serve.mjs'
 import {once} from 'node:events'
 import worker,{publicTrack,streamPublic} from './worker.js'
 import {createPanel} from '../settings/panel.mjs'
@@ -131,12 +131,10 @@ server.listen(port,host)
 await once(server,'listening')
 console.log(new Date().toISOString(),'LX-Subsonic listening on http://'+host+':'+server.address().port)
 const useTailscale=!testing&&process.env.LX_TAILSCALE_SERVE!=='0'&&existsSync('/usr/local/bin/tailscale')
-if(useTailscale){
- const serve=spawn('/usr/local/bin/tailscale',['serve','--https=10443','http://127.0.0.1:'+port],{stdio:['ignore','inherit','inherit']})
- for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>serve.kill('SIGINT'))
- await once(serve,'exit')
+const stopServe=useTailscale?startServe(server.address().port):null
+for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>{
+ stopServe?.()
  server.closeAllConnections()
  server.close()
-}else{
- for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>{server.closeAllConnections();server.close();process.exit(0)})
-}
+ process.exit(0)
+})

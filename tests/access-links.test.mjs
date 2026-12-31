@@ -47,3 +47,21 @@ test('disconnected state hides stale rules and concurrent reads share one status
  assert.deepEqual(a,b)
  assert.ok(calls<=2)
 })
+
+test('foreground Serve failure leaves HTTP available and shutdown only stops a live child',async()=>{
+ const {EventEmitter}=await import('node:events')
+ const {startServe}=await import('../src/server/foreground-serve.mjs')
+ for(const event of ['error','exit','shutdown']){
+  const child=new EventEmitter(),signals=[],warnings=[]
+  child.kill=signal=>signals.push(signal)
+  const stop=startServe(18888,(_command,args)=>{
+   assert.deepEqual(args,['serve','--https=10443','http://127.0.0.1:18888'])
+   return child
+  },msg=>warnings.push(msg))
+  if(event!=='shutdown')child.emit(event,1)
+  stop()
+  child.emit('exit',0)
+  assert.deepEqual(signals,event==='shutdown'?['SIGINT']:[])
+  assert.equal(warnings.length,event==='shutdown'?0:1)
+ }
+})
