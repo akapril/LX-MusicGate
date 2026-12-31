@@ -3,6 +3,7 @@ import {createSourceHealth} from '../shared/source-health.js'
 import {resolveWithinBudget} from '../shared/playback-policy.js'
 import {scriptList,enabledScripts} from '../lx/lx-scripts.js'
 import {resolveWasmLX,isSafePublicHttpUrl,hydrateHostCircuit,setCircuitTripHandler} from './cloud-lx-wasm.js'
+import {sourceRank,validPlatform} from '../shared/lx-platforms.js'
 import {stripParens,matchesFallbackTrack,storedFallbackTracks,versionSignature} from '../shared/track-match.js'
 import {searchAll} from './search.js'
 import {functionGraph} from './functiongraph.js'
@@ -199,7 +200,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
  }
  const rememberFail=reason=>{
   if(generation===cacheGeneration&&!prewarm){
-   const ttl=reason==='timeout'||failedUrl?10*1000:5*60*1000
+   const ttl=reason==='timeout'||failedUrl?10*1000:reason==='unavailable'&&row.source!=='kw'?30*1000:5*60*1000
    failCache.set(cacheKey,{until:Date.now()+ttl,reason})
    if(failCache.size>500)failCache.delete(failCache.keys().next().value)
   }
@@ -272,7 +273,7 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
    if(primary?.expired)return rememberFail('expired')
    return rememberFail(missing)
   }
-  // For tx/kg/wy, race primary resolve against merged/searched Kuwo exact-match resolve in parallel.
+  // For tx/kg/wy/mg, race primary resolve against stored or multi-platform exact-match fallback.
   let sawOgg=false,sawExpired=false
   const pPrimary=tryOne(row).then(r=>{
    if(r?.url&&!r.ogg&&!r.expired)return {url:r.url,quality:r.quality,src:'lx-wasm'}
@@ -280,20 +281,32 @@ async function resolveUrl(db,row,ctx,{prewarm=false,bypassCache=false,failedUrl}
    if(r?.expired)sawExpired=true
    return Promise.reject()
   })
-  const pKuwo=(async()=>{
-   const mergedKw=storedFallbackTracks(row).find(a=>a.source==='kw')
-   const candidate=mergedKw||await (async()=>{
+  const pFallback=(async()=>{
+   const declared=enabledScripts(cfg,cfg.profile).flatMap(s=>Object.keys(s.profile?.sources||{}))
+   const pool=Array.isArray(cfg.providers)?cfg.providers:[...new Set(['kw','tx','kg',...declared])]
+   const others=pool.filter(s=>validPlatform(s)&&s!==row.source&&enabledScripts(cfg,cfg.profile,s).length)
+   const stored=storedFallbackTracks(row)
+    .filter(a=>a.source!==row.source&&enabledScripts(cfg,cfg.profile,a.source).length)
+    .sort((a,b)=>(sourceRank[a.source]??9)-(sourceRank[b.source]??9))
+    .slice(0,2)
+   const candidates=stored.length?stored:!others.length?[]:await (async()=>{
     const q=((stripParens(row.title)||row.title)+' '+(stripParens(row.artist)||row.artist||'')).trim()
-    return (await searchAll(q,['kw'])).find(c=>matchesFallbackTrack(row,c))
+    const list=await searchAll(q,others)
+    if(!Array.isArray(list))return []
+    return list.filter(c=>others.includes(c?.source)&&c.sourceId&&matchesFallbackTrack(row,c))
+     .sort((a,b)=>(sourceRank[a.source]??9)-(sourceRank[b.source]??9))
+     .slice(0,2)
    })()
-   if(!candidate)return Promise.reject()
-   const fb=await tryOne(candidate)
-   if(fb?.url&&!fb.ogg&&!fb.expired)return {url:fb.url,quality:fb.quality,src:fb.src||'lx-wasm-kw'}
-   if(fb?.ogg)sawOgg=true
-   if(fb?.expired)sawExpired=true
+   for(const candidate of candidates){
+    if(stopped())break
+    const fb=await tryOne(candidate)
+    if(fb?.url&&!fb.ogg&&!fb.expired)return {url:fb.url,quality:fb.quality,src:fb.src||'lx-wasm-'+candidate.source}
+    if(fb?.ogg)sawOgg=true
+    if(fb?.expired)sawExpired=true
+   }
    return Promise.reject()
   })()
-  const winner=await Promise.any([pPrimary,pKuwo]).catch(()=>null)
+  const winner=await Promise.any([pPrimary,pFallback]).catch(()=>null)
   if(stopped())return {url:null,reason:'skipped'}
   if(winner?.url){
    await saveCache(winner.url,winner.quality)
