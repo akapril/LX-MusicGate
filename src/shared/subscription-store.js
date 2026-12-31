@@ -133,11 +133,26 @@ export function subscriptionStore(db,user,cloud,identify,allowed=()=>true){
   return changes(result)>0
  }
 
+ async function retryFailed(){
+  if(!allowed())return 0
+  const now=Date.now()
+  const earliest=await db.first('SELECT min(dueAt) AS minDue FROM playlist_subscriptions WHERE username=? AND dueAt IS NOT NULL AND dueAt>0 AND dueAt<=?'+gate,[user,now,...account])
+  const priorityDue=earliest?.minDue>1?Math.min(now,earliest.minDue-1):now
+  const result=await db.run(`UPDATE playlist_subscriptions
+   SET dueAt=?,
+       summary=json_set(summary,'$.status','syncing','$.nextSync',?,'$.message','等待重试'),
+       progress=json_remove(progress,'$.backoff')
+   WHERE username=? AND leaseUntil<=?
+     AND coalesce(json_extract(summary,'$.paused'),0)=0
+     AND json_extract(summary,'$.status')='error'`+gate,
+   [priorityDue,new Date(now).toISOString(),user,now,...account])
+  return changes(result)
+ }
  function snapshot({track,coverUrl}){
   return {id:identify(track),source:track.source,sourceId:track.sourceId,title:track.title,artist:track.artist,
    album:track.album||'',duration:track.duration||0,refs:refsForStorage(track),coverUrl:coverUrl||track.coverUrl||null}
  }
- return {list,find,add,remove,pause,claim,save,snapshot,
+ return {list,find,add,remove,pause,retryFailed,claim,save,snapshot,
   withAccess:check=>subscriptionStore(db,user,cloud,identify,check),
   revoke:()=>db.run(revokeLeases,[randomUUID(),user]),
   taskRows:()=>db.all('SELECT username,summary,revision,leaseUntil FROM playlist_subscriptions WHERE username=? ORDER BY rowid',[user]),

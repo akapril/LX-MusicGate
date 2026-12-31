@@ -150,6 +150,7 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
  }
 
  async function play(req,row,canRedirect,sample){
+  sample.audioDeadline??=Date.now()+8000
   const stored=playableAlternatives(row)
   const alternatives=async(signal=req.signal)=>await waitForLookup(signal,sample.audioDeadline,()=>findFallbackRows(row,stored))||[]
   const skipPrimary=!enabledScripts(getConfig(),getProfile?.(),row.source).length
@@ -170,7 +171,7 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
      return res
     }
    }
-   if(deferredOgg)return finalizeOgg(req,deferredOgg)
+   if(deferredOgg)return finalizeOgg(req,deferredOgg,Math.max(1,sample.audioDeadline-Date.now()))
    return null
   }
   return await new Promise(done=>{
@@ -199,7 +200,7 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
     if(primaryDone&&(!fallbackStarted||fallbackDone)){
      if(deferredOgg){
       const d=deferredOgg;deferredOgg=null
-      finalizeOgg(req,d).then(res=>finish(res,primary),()=>finish(null))
+      finalizeOgg(req,d,Math.max(1,sample.audioDeadline-Date.now())).then(res=>finish(res,primary),()=>finish(null))
      }else finish(null)
     }
    }

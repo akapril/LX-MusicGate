@@ -209,7 +209,7 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
   return new Response(stream,{status:res.statusCode,headers:outHeaders})
  }
 
- async function finalizeOgg(req,deferred){
+ async function finalizeOgg(req,deferred,timeoutMs){
   if(deferred.head){
    if(transcodeOgg){
     const h=new Headers(privateHeaders)
@@ -224,7 +224,7 @@ export function createStreamProxy({open,transcodeOgg,ffmpegPath}){
    const {interval}=deferred
    if(deferred.rawStatus===206&&(interval.start!==0||interval.length!==interval.total)){
     deferred.res.destroy()
-    return transcodeFromStart(req,deferred.targetUrl)
+    return transcodeFromStart(req,deferred.targetUrl,timeoutMs)
    }else{
     const transcoded=transcodeOggToMp3(deferred.res,deferred.firstBuf,{ffmpegPath,signal:req.signal,iter:deferred.iter})
     if(transcoded)return transcoded

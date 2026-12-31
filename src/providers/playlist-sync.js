@@ -73,7 +73,7 @@ function reuse(ids,saved,manual){
  })
 }
 
-async function lookup(wanted,index,{readJson,search}){
+async function lookup(wanted,index,{readJson,search,keepNative=false,searchSources}){
  let failed=false,tracks
  try{
   tracks=await readPlaylistTracks(wanted,new Map(index.tracksById),async url=>{
@@ -84,7 +84,7 @@ async function lookup(wanted,index,{readJson,search}){
  }catch{fail('NETEASE_UNAVAILABLE')}
  const results=await matchNeteaseSlots(tracks,async(...args)=>{
   try{return await search(...args)}catch{failed=true;return []}
- },3)
+ },3,{keepNative,searchSources})
  if(failed)fail('NETEASE_UNAVAILABLE')
  return results
 }
@@ -92,7 +92,7 @@ async function lookup(wanted,index,{readJson,search}){
 // Only the caller can allocate native track IDs. Checkpoints contain identifiers
 // and positions, never search responses or cover URLs. The last result is the
 // only one that can replace the visible playlist, in the caller's transaction.
-export async function syncPlaylistBatch(id,{saved,pending,existing},{readJson,search}){
+export async function syncPlaylistBatch(id,{saved,pending,existing},{readJson,search,keepNative=false,searchSources}){
  if(!sourceId(id))fail('INVALID_PLAYLIST')
  const manual=verify(id,existing,saved)
  const start=pending?.offset??0
@@ -120,7 +120,7 @@ export async function syncPlaylistBatch(id,{saved,pending,existing},{readJson,se
   index=await freshIndex(id,readJson)
   if(index.revision!==revision)fail('SYNC_CHANGED')
  }
- const results=await lookup(wanted,index,{readJson,search})
+ const results=await lookup(wanted,index,{readJson,search,keepNative,searchSources})
  const hits=results.filter(Boolean)
  if(offset===total&&!hits.length&&!slots.some(Boolean))fail('SYNC_UNMATCHED')
  function finish(trackIds){

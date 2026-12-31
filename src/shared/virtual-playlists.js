@@ -117,12 +117,13 @@ export async function virtualPlaylists(action,p,method,{readJson,canImport,save,
     for(const item of lists){
      if(item.uid){
       const rows=await searchUserPlaylists(item.uid,readJson,50)
-      let ok=0
+      let ok=0,failed=0
       for(const row of rows){
        try{await importSearchedPlaylist('wy',row.id,readJson,save);ok++}
-       catch(e){if(e.code==='IMPORT_DENIED')throw e}
+       catch(e){if(e.code==='IMPORT_DENIED')throw e;failed++}
       }
       if(!ok&&rows.length)return missing
+      if(failed)return {error:{code:0,message:'已导入 '+ok+' / '+rows.length+' 张公开歌单，'+failed+' 张失败，请重试收藏。'}}
      }else{
       if(!/^\d{1,20}$/.test(item.id))return missing
       await importSearchedPlaylist(item.source,item.id,readJson,save)

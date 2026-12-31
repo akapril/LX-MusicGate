@@ -270,6 +270,36 @@ for(const cloud of [false,true]){
   assert.deepEqual((await send('listSubscriptions')).subscriptions,[])
  })
 
+ test(side+' defer queues subscriptions immediately without waiting for sync and rotates them in background',async t=>{
+  const {send,source,scheduled}=await fixture(t,cloud)
+  const queued=await send('subscribePlaylist',{input:'15',defer:true})
+  assert.equal(queued.ok,true)
+  assert.equal(queued.next,null)
+  assert.equal(source.reads,0)
+  assert.equal(queued.subscriptions[0].status,'syncing')
+  const dup=await send('subscribePlaylist',{input:'15',defer:true})
+  assert.equal(dup.subscriptions.length,1)
+  await scheduled()
+  assert.equal(source.reads>0,true)
+ })
+
+ test(side+' batch subscribePlaylist persists unique valid IDs in one request without waiting for sync',async t=>{
+  const {send,source}=await fixture(t,cloud)
+  assert.equal((await send('subscribePlaylist',{inputs:[]})).code,400)
+  assert.equal((await send('subscribePlaylist',{inputs:['15','bad']})).code,400)
+  assert.equal((await send('subscribePlaylist',{inputs:Array.from({length:501},(_,i)=>String(i+1))})).code,400)
+  const batch=await send('subscribePlaylist',{inputs:['15','16','15']})
+  assert.equal(batch.ok,true)
+  assert.equal(batch.added,2)
+  assert.equal(batch.existing,0)
+  assert.equal(batch.subscriptions.length,2)
+  assert.equal(source.reads,0)
+  const again=await send('subscribePlaylist',{inputs:['15','17']})
+  assert.equal(again.added,1)
+  assert.equal(again.existing,1)
+  assert.equal(again.subscriptions.length,3)
+ })
+
  test(side+' remembers the original import through a failed first sync and respects a subsequent deletion',async t=>{
   const {send,source,scheduled,edit,importAction,titles}=await fixture(t,cloud)
   let now=Date.now()
@@ -497,4 +527,37 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' global sync pause 
  assert.equal(log.success,false)
  assert.equal((await change(true)).code,200)
  assert.ok(!(await send('listSubscriptions')).automaticDisabled)
+})
+
+for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' retryFailedSubscriptions queues only active error subscriptions ahead of backoff',async t=>{
+ const {send,source,scheduled,edit}=await fixture(t,cloud)
+ let now=Date.now()
+ t.mock.method(Date,'now',()=>now)
+ // Create one ready/conflict playlist and one failing playlist.
+ const okSub=await send('subscribePlaylist',{input:'15'})
+ edit(okSub.subscriptions[0].playlistId)
+ assert.equal((await send('syncSubscription',{id:'15'})).subscriptions[0].status,'conflict')
+ source.offline=true
+ const errSub=await send('subscribePlaylist',{input:'16'})
+ assert.equal(errSub.subscriptions.find(r=>r.id==='16').status,'error')
+ assert.equal(Date.parse(errSub.subscriptions.find(r=>r.id==='16').nextSync),now+3600000)
+ // Pause a third failing playlist so retryFailedSubscriptions leaves it alone.
+ await send('subscribePlaylist',{input:'17'})
+ assert.equal((await send('pauseSubscription',{id:'17'})).code,200)
+ const retried=await send('retryFailedSubscriptions')
+ assert.equal(retried.code,200)
+ assert.equal(retried.retried,1)
+ const byId=Object.fromEntries(retried.subscriptions.map(r=>[r.id,r]))
+ assert.equal(byId['15'].status,'conflict')
+ assert.equal(byId['16'].status,'syncing')
+ assert.equal(Date.parse(byId['16'].nextSync),now)
+ assert.equal(byId['17'].paused,true)
+ assert.equal(byId['17'].status,'error')
+ // Now upstream recovers; the scheduled tick picks up 16 immediately without waiting 1h.
+ source.offline=false
+ await scheduled()
+ const after=Object.fromEntries((await send('listSubscriptions')).subscriptions.map(r=>[r.id,r]))
+ assert.equal(after['16'].status,'ready')
+ assert.equal(after['15'].status,'conflict')
+ assert.equal(after['17'].paused,true)
 })

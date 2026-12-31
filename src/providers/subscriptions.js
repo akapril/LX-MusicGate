@@ -1,7 +1,7 @@
 import {randomUUID,createHash} from 'node:crypto'
 import {syncPlaylistBatch} from './playlist-sync.js'
 
-export const subscriptionActions=['listSubscriptions','subscribePlaylist','syncSubscription','unsubscribePlaylist','pauseSubscription','resumeSubscription']
+export const subscriptionActions=['listSubscriptions','subscribePlaylist','syncSubscription','unsubscribePlaylist','pauseSubscription','resumeSubscription','retryFailedSubscriptions']
 const minute=60000,hour=60*minute,day=24*hour
 const iso=ms=>new Date(ms).toISOString()
 const failures={
@@ -47,7 +47,9 @@ async function syncOne(id,service,{scheduled=false,continuation=false,initial=fa
   const before=await store.find(id)
   if(summary.playlistId!==(before?.id??null)||
      progress.importKey&&before?.importKey!==progress.importKey)throw Error('SYNC_EDITED')
-  const batch=await syncPlaylistBatch(id,{existing:before,...progress},{readJson,search})
+  const keepNative=typeof service.keepNative==='function'?!!await service.keepNative():!!service.keepNative
+  const searchSources=typeof service.searchSources==='function'?await service.searchSources():service.searchSources
+  const batch=await syncPlaylistBatch(id,{existing:before,...progress},{readJson,search,keepNative,searchSources})
   const tracks=batch.hits.map(store.snapshot)
   const {entries,importKey,saved,pending,matched,processed}=batch.finish(tracks.map(t=>t.id))
   const now=Date.now(),{total,name}=batch
@@ -92,7 +94,31 @@ export async function subscriptionRequest(data,service,scheduled=true){
   const {action}=data
   const respond=async(result={})=>({status:200,body:{ok:true,next:null,...result,...(scheduled?{}:{automaticDisabled:true}),subscriptions:await store.list()}})
   if(action==='listSubscriptions')return await respond()
+  if(action==='retryFailedSubscriptions'){
+   const retried=await store.retryFailed()
+   const message=retried?
+    (scheduled?'已将 '+retried+' 张失败订阅加入后台重试队列。':'已重置 '+retried+' 张失败订阅；自动同步已关闭，请点击「立即同步」。'):
+    '当前没有需要重试的失败订阅。'
+   return await respond({retried,message})
+  }
   const add=action==='subscribePlaylist'
+  if(add&&Array.isArray(data.inputs)){
+   if(!search)return fail('当前未开启在线搜索。')
+   if(!data.inputs.length||data.inputs.length>500)return fail('一次最多批量订阅 500 张公开歌单。')
+   const ids=[],seen=new Set()
+   for(const raw of data.inputs){
+    const pid=subscriptionId(raw)
+    if(typeof pid!=='string'||!/^[1-9]\d{0,19}$/.test(pid))return fail('包含无效的网易云歌单链接或 ID。')
+    if(!seen.has(pid)){seen.add(pid);ids.push(pid)}
+   }
+   let added=0,existing=0
+   for(const pid of ids){
+    if(await store.add(pid))added++;else existing++
+   }
+   const message=added?'已将 '+added+' 张公开歌单加入订阅队列'+(existing?'（跳过 '+existing+' 张已订阅）':'')+(scheduled?'，后台将自动同步。':'，自动同步已关闭，可手动同步。'):
+    '所选 '+existing+' 张歌单均已订阅，可在「我的订阅」查看。'
+   return await respond({added,existing,message})
+  }
   const id=add?subscriptionId(data.input):data.id
   if(typeof id!=='string'||!/^[1-9]\d{0,19}$/.test(id))return fail('请输入有效的网易云公开歌单链接或 ID。')
   if(action==='unsubscribePlaylist'){
@@ -108,6 +134,7 @@ export async function subscriptionRequest(data,service,scheduled=true){
   if(!search)return fail('当前未开启在线搜索。')
   if(add){
    if(!await store.add(id))return await respond({message:'已订阅此歌单，可在我的订阅中手动同步。'})
+   if(data.defer===true)return await respond({message:scheduled?'已加入订阅队列，后台将自动同步。':'已加入订阅，自动同步已关闭，可手动同步。'})
   }else if(!await store.has(id))return fail('未找到此订阅。',404)
   const result=await syncOne(id,service,{initial:add,continuation:!add&&data.continue===true})
   if(result.invalid)return fail(result.message)

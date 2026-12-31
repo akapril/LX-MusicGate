@@ -3,15 +3,23 @@ import {scriptControlsStyles} from './script-controls.js'
 export const settingsStyles=`
 ${scriptControlsStyles}
 #neteaseList{max-height:min(55vh,32rem);overflow:auto}
+#neteaseList>.line:first-child{position:sticky;top:0;z-index:1;background:var(--card);padding:6px 0;margin-top:0;border-bottom:1px solid var(--rule)}
 #neteaseList .line{margin:8px 0;gap:6px}
 #neteaseList span{flex:1;min-width:0}
 #neteaseList button{flex:none;padding:8px 12px;font-size:14px}
+.importTips{margin:8px 0;font-size:13px;color:var(--muted)}
+.importTips summary{cursor:pointer;user-select:none}
+.displayGroup{padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--rule)}
 #subscriptionMessage{margin-top:10px}
 #subscriptionBackground{margin-top:8px}
 #subscriptionMessage[data-kind=err]{background:var(--alert);color:var(--danger)}
-#mySubscriptions{position:relative;margin-top:14px;border-top:1px solid var(--rule)}
-#mySubscriptions summary{padding:13px 90px 10px 0;font-size:15px}
-#reloadSubscriptions{position:absolute;right:0;top:3px;font-size:14px}
+#mySubscriptions{position:relative}
+#mySubscriptions summary{padding-right:24px}
+#reloadSubscriptions{margin-bottom:10px;font-size:14px}
+.subToolbar{flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.subToolbar input[type=search]{flex:1;min-width:140px}
+.subPager{margin-top:12px;justify-content:space-between;align-items:center}
+.subPager small{margin:0;text-align:center}
 #subscriptionList article{padding:14px;border-radius:12px;background:var(--entry)}
 #subscriptionList article+article{margin-top:10px}
 #subscriptionList .line span{white-space:nowrap;font-size:13px;color:var(--brand)}

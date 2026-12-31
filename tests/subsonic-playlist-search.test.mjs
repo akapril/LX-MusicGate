@@ -281,4 +281,18 @@ test('user playlist search prefix lists public NetEase playlists and bulk star i
  })
  assert.deepEqual(starred,{})
  assert.deepEqual(saved,[['plsearch:wy:101','List 101'],['plsearch:wy:103','List 103']])
+ const partial=await virtualPlaylists('star',new URLSearchParams({id:'plsearch-wyuser-12345'}),'GET',{
+  readJson:async url=>{
+   const u=new URL(url)
+   if(u.pathname==='/api/user/playlist/')return {code:200,more:false,playlist:[
+    {id:101,name:'A',trackCount:1,privacy:0},{id:103,name:'B',trackCount:1,privacy:0}
+   ]}
+   if(u.searchParams.get('id')==='103')throw Error('UPSTREAM')
+   return {code:200,playlist:{id:'101',name:'List 101',tracks:[{id:101,name:'Song',ar:[{name:'Artist'}],al:{name:'Album'},dt:180000}]}}
+  },
+  canImport:true,save:async()=>true
+ })
+ assert.equal(partial.error.code,0)
+ assert.match(partial.error.message,/1 \/ 2/)
+ assert.match(partial.error.message,/1 张失败/)
 })

@@ -1,5 +1,5 @@
 import {activeUsers} from './accounts.js'
-import {readJson} from './netease-import.js'
+import {readJson,cloudMatchPolicy} from './netease-import.js'
 import {searchAll} from './search.js'
 import {evictUserTrack} from './track-store.js'
 import {runDueSubscriptions,subscriptionTask} from '../providers/subscriptions.js'
@@ -24,6 +24,8 @@ function service(db,user){
   batch:statements=>db.batch(statements.map(([sql,args])=>db.prepare(sql).bind(...args)))
  }
  return {store:subscriptionStore(query,user,true,t=>t.id),readJson,search:searchAll,
+  keepNative:async()=>(await cloudMatchPolicy(db)).keepNative,
+  searchSources:async()=>(await cloudMatchPolicy(db)).searchSources,
   published:ids=>{for(const id of new Set(ids))if(id)evictUserTrack(user,id)}}
 }
 export async function cloudSubscriptions(db,user){

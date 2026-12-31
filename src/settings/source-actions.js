@@ -29,38 +29,116 @@ export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lo
   btn.onclick=click
   return btn
  }
- function render(pl,platform){
-  const row=document.createElement('div')
-  row.className='line'
-  const label=document.createElement('span')
-  label.textContent=pl.name
-  const info=document.createElement('small')
-  info.textContent=[pl.creator,pl.trackCount+' 首',pl.playCount!=null&&'播放 '+pl.playCount+' 次'].filter(Boolean).join(' · ')
-  label.append(info)
-  row.append(label,button('导入',()=>importPlaylist(pl.id,platform)))
-  if(platform==='wy'&&!el('subscribePlaylist').hidden)row.append(button('订阅',()=>subscriptions.subscribe(pl.id)))
-  box.append(row)
+ function renderList(rows,platform,subscribed){
+  const canSub=platform==='wy'&&!el('subscribePlaylist').hidden
+  const selectable=rows.filter(pl=>!(canSub&&subscribed.has(String(pl.id))))
+  const selected=new Set()
+  const controls=new Map()
+  let toggleBtn,importBtn,subBtn,tip
+  function refresh(){
+   const n=selected.size
+   if(tip)tip.textContent=selectable.length?'共 '+rows.length+' 张'+(subscribed.size?' · 已选 '+n+' / '+selectable.length+' 张未订阅':' · 已选 '+n+' 张'):'共 '+rows.length+' 张 · 全部已订阅'
+   if(toggleBtn){toggleBtn.disabled=!selectable.length;toggleBtn.textContent=n&&n===selectable.length?'取消全选':'全选未订阅'}
+   if(importBtn){importBtn.disabled=!n;importBtn.textContent='导入所选 ('+n+')'}
+   if(subBtn){subBtn.disabled=!n;subBtn.textContent='订阅所选 ('+n+')'}
+  }
+  function markSubscribed(id){
+   subscribed.add(String(id))
+   selected.delete(String(id))
+   const item=controls.get(String(id))
+   if(!item)return
+   item.cb.checked=false
+   item.cb.disabled=true
+   item.cb.dataset.subscribed='1'
+   if(item.sub)item.sub.hidden=true
+   if(!item.info.textContent.includes('已订阅'))item.info.textContent=[item.info.textContent,'已订阅'].filter(Boolean).join(' · ')
+   const idx=selectable.findIndex(r=>String(r.id)===String(id))
+   if(idx>=0)selectable.splice(idx,1)
+   refresh()
+  }
+  if(rows.length){
+   const bar=document.createElement('div')
+   bar.className='line'
+   bar.style.flexWrap='wrap'
+   tip=document.createElement('span')
+   bar.append(tip)
+   toggleBtn=button('全选未订阅',()=>{
+    const fill=selected.size<selectable.length
+    selected.clear()
+    for(const pl of selectable){
+     const id=String(pl.id),item=controls.get(id)
+     if(item){item.cb.checked=fill;if(fill)selected.add(id)}
+    }
+    refresh()
+   })
+   importBtn=button('导入所选 (0)',()=>runAll(rows.filter(r=>selected.has(String(r.id))),false,platform))
+   bar.append(toggleBtn,importBtn)
+   if(canSub){
+    subBtn=button('订阅所选 (0)',()=>runAll(rows.filter(r=>selected.has(String(r.id))),true,platform,markSubscribed))
+    bar.append(subBtn)
+   }
+   box.append(bar)
+  }
+  for(const pl of rows){
+   const id=String(pl.id),isSub=canSub&&subscribed.has(id)
+   const row=document.createElement('div')
+   row.className='line'
+   const cb=document.createElement('input')
+   cb.type='checkbox'
+   cb.disabled=isSub
+   cb.dataset.subscribed=isSub?'1':'0'
+   cb.style.margin='0 4px 0 0'
+   cb.style.flex='none'
+   cb.setAttribute('aria-label','选择 '+pl.name)
+   cb.onchange=()=>{if(cb.checked)selected.add(id);else selected.delete(id);refresh()}
+   const label=document.createElement('span')
+   label.textContent=pl.name
+   const info=document.createElement('small')
+   info.textContent=[pl.creator,pl.trackCount+' 首',pl.playCount!=null&&'播放 '+pl.playCount+' 次',isSub&&'已订阅'].filter(Boolean).join(' · ')
+   label.append(info)
+   const sub=canSub?button('订阅',async()=>{if(await subscriptions.subscribe(pl.id))markSubscribed(id)}):null
+   if(sub&&isSub)sub.hidden=true
+   row.append(cb,label,button('导入',()=>importPlaylist(pl.id,platform)))
+   if(sub)row.append(sub)
+   controls.set(id,{cb,info,sub})
+   box.append(row)
+  }
+  refresh()
  }
- async function runAll(rows,subscribe){
+ async function runAll(rows,subscribe,platform='wy',onSubscribed){
   if(!rows.length)return
-  const label=subscribe?'订阅':'导入'
-  if(!confirm('确认依次'+label+'这 '+rows.length+' 张公开歌单吗？可能需要一些时间。'))return
+  if(!confirm(subscribe?'确认将所选 '+rows.length+' 张公开歌单一次性加入订阅队列吗？（后台将按批次自动同步）':'确认依次导入所选 '+rows.length+' 张公开歌单吗？可能需要一些时间。'))return
   const account=auth
+  const buttons=[...box.querySelectorAll('button,input[type=checkbox]')]
+  if(subscribe){
+   buttons.forEach(b=>b.disabled=true)
+   show('正在批量加入订阅队列…')
+   try{
+    const done=await subscriptions.subscribeMany(rows.map(pl=>pl.id))
+    if(done&&onSubscribed)for(const pl of rows)onSubscribed(pl.id)
+    if(account===auth)show(done?'已将所选 '+rows.length+' 张公开歌单提交至「我的订阅」，现在可以刷新或关闭页面。':'批量订阅失败，请查看「我的订阅」提示。',done?'ok':'err')
+   }catch(e){
+    if(account===auth)show(e.publicMessage||(e.name==='Error'&&e.message)||'批量订阅失败，请稍后重试。','err')
+   }finally{
+    for(const b of box.querySelectorAll('button'))b.disabled=false
+    for(const cb of box.querySelectorAll('input[type=checkbox]')){if(cb.dataset.subscribed!=='1')cb.disabled=false}
+   }
+   return
+  }
   let ok=0,failed=0
   lock(true)
   try{
    for(let i=0;i<rows.length;i++){
     if(account!==auth)return
     const pl=rows[i]
-    show('正在'+label+'第 '+(i+1)+' / '+rows.length+' 张：'+pl.name+'…')
+    show('正在导入第 '+(i+1)+' / '+rows.length+' 张：'+pl.name+'…')
     try{
-     if(subscribe)await subscriptions.subscribe(pl.id)
-     else await importBatches(next=>api('importNeteasePlaylist',{input:pl.id,next,source:'wy'}),
+     await importBatches(next=>api('importNeteasePlaylist',{input:pl.id,next,source:platform}),
       message=>show('['+(i+1)+'/'+rows.length+'] '+message),()=>account===auth)
      ok++
     }catch{failed++}
    }
-   if(account===auth)show('已完成批量'+label+'：成功 '+ok+' / '+rows.length+' 张'+(failed?'，失败 '+failed+' 张。':'。'),failed?'err':'ok')
+   if(account===auth)show('已完成批量导入：成功 '+ok+' / '+rows.length+' 张'+(failed?'，失败 '+failed+' 张。':'。'),failed?'err':'ok')
   }finally{if(account===auth)lock(false)}
  }
  async function load(search){
@@ -75,7 +153,11 @@ export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lo
   show(search?'正在搜索公开歌单…':'正在读取公开歌单列表…')
   lock(true)
   try{
-   const result=search?await api('searchNeteasePlaylists',{query:value,source:platform}):await api('listNeteasePlaylists',{input:value})
+   const subPromise=platform==='wy'&&!el('subscribePlaylist').hidden&&subscriptions.ids?subscriptions.ids().catch(()=>new Set()):Promise.resolve(new Set())
+   const [result,subscribed]=await Promise.all([
+    search?api('searchNeteasePlaylists',{query:value,source:platform}):api('listNeteasePlaylists',{input:value}),
+    subPromise
+   ])
    if(account!==auth||search&&source.value!==platform)return
    const users=!search&&Array.isArray(result.users)?result.users:[]
    if(users.length){
@@ -96,16 +178,7 @@ export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lo
    }
    const rows=result.playlists
    show(result.message||(rows.length?'找到 '+rows.length+' 张公开歌单。':'未找到相关公开歌单，请换个关键词。'))
-   if(!search&&rows.length>1){
-    const bar=document.createElement('div')
-    bar.className='line'
-    const tip=document.createElement('span')
-    tip.textContent='共 '+rows.length+' 张公开歌单'
-    bar.append(tip,button('全部导入 ('+rows.length+')',()=>runAll(rows,false)))
-    if(!el('subscribePlaylist').hidden)bar.append(button('全部订阅 ('+rows.length+')',()=>runAll(rows,true)))
-    box.append(bar)
-   }
-   rows.forEach(pl=>render(pl,platform))
+   renderList(rows,platform,subscribed)
    box.hidden=!rows.length
   }catch(e){
    if(account===auth)show(e.publicMessage||(e.name==='Error'&&e.message)||'读取歌单失败，请稍后重试。','err')

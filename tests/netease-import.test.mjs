@@ -43,6 +43,15 @@ test('fetchNeteaseUserPlaylists paginates past 30 and deduplicates overlapping I
  assert.equal(seen.length,2)
  assert.equal(list.length,101)
  assert.equal(list[100].id,'101')
+ assert.equal(list.incomplete,undefined)
+ const partial=await fetchNeteaseUserPlaylists('42',{
+  open:async url=>{
+   const offset=Number(new URL(url).searchParams.get('offset'))
+   return offset===0?jsonRes({code:200,more:true,playlist:page1}):jsonRes({code:500})
+  }
+ })
+ assert.equal(partial.length,100)
+ assert.equal(partial.incomplete,true)
 })
 
 test('fetchNeteasePlaylist fills truncated tracks via v3/song/detail',async()=>{
@@ -97,4 +106,66 @@ test('NetEase import rejects other versions before ranking platforms',async()=>{
  ])
  assert.equal(result.unmatched,1)
  assert.deepEqual(result.matched.map(r=>r.track.sourceId),['2'])
+})
+
+test('track matching folds Japanese/Traditional variants and escaped ampersands without relaxing duration or versions',async()=>{
+ const {matchesTrackMetadata}=await import('../src/shared/track-match.js')
+ assert.equal(matchesTrackMetadata(
+  {title:'月光の雲海',artist:'久石譲',duration:153},
+  {title:'月光の雲海',artist:'久石让',duration:153}
+ ),true)
+ assert.equal(matchesTrackMetadata(
+  {title:'The Rain',artist:'久石譲',duration:338},
+  {title:'The Rain',artist:'Healing Energy\\&久石 譲',duration:340}
+ ),true)
+ assert.equal(matchesTrackMetadata(
+  {title:'紅蓮華',artist:'LiSA',duration:237},
+  {title:'红莲华',artist:'LiSA',duration:237}
+ ),false) // 蓮 not in fold table — confirm no blind fuzzy match
+ assert.equal(matchesTrackMetadata(
+  {title:'Summer',artist:'久石譲',duration:154},
+  {title:'Summer',artist:'久石让',duration:236}
+ ),false)
+ assert.equal(matchesTrackMetadata(
+  {title:'月光の雲海 (Live)',artist:'久石譲',duration:153},
+  {title:'月光の雲海',artist:'久石让',duration:153}
+ ),false)
+})
+
+test('matchNeteaseTracks keeps native wy track only when keepNative is enabled and cross-platform misses',async()=>{
+ const tracks=[
+  {wyId:'1',title:'歌A',artist:'歌手A',album:'专辑A',duration:200,coverUrl:'https://p1.music.126.net/1.jpg'},
+  {wyId:'2',title:'Keyboard Sonata',artist:'Haydn',album:'Classical',duration:141,coverUrl:'https://p1.music.126.net/2.jpg'}
+ ]
+ const search=async q=>q.includes('歌A')?[{source:'kw',sourceId:'kw1',title:'歌A',artist:'歌手A',duration:200,refs:{rid:'kw1'}}]:[]
+ const strict=await matchNeteaseTracks(tracks,search)
+ assert.equal(strict.matched.length,1)
+ assert.equal(strict.unmatched,1)
+ const native=await matchNeteaseTracks(tracks,search,{keepNative:true})
+ assert.equal(native.matched.length,2)
+ assert.equal(native.unmatched,0)
+ assert.equal(native.matched[0].track.source,'kw')
+ assert.equal(native.matched[1].track.source,'wy')
+ assert.equal(native.matched[1].track.sourceId,'2')
+ assert.deepEqual(native.matched[1].track.refs,{wyId:'2'})
+})
+
+test('matchNeteaseTracks forwards configured searchSources excluding wy and orders by sourceRank',async()=>{
+ const tracks=[{wyId:'1',title:'歌B',artist:'歌手B',album:'专辑B',duration:210}]
+ const seen=[]
+ const search=async(q,sources)=>{
+  seen.push(sources)
+  return [
+   {source:'mg',sourceId:'mg1',title:'歌B',artist:'歌手B',duration:210,refs:{copyrightId:'mg1'}},
+   {source:'tx',sourceId:'tx1',title:'歌B',artist:'歌手B',duration:210,refs:{mid:'tx1'}}
+  ]
+ }
+ const res=await matchNeteaseTracks(tracks,search,{searchSources:['mg','wy','tx','mg']})
+ assert.deepEqual(seen,[['mg','tx']])
+ assert.equal(res.matched[0].track.source,'tx')
+ const mgOnly=await matchNeteaseTracks(tracks,async(q,sources)=>{
+  assert.deepEqual(sources,['mg'])
+  return [{source:'mg',sourceId:'mg1',title:'歌B',artist:'歌手B',duration:210,refs:{copyrightId:'mg1'}}]
+ },{searchSources:['mg']})
+ assert.equal(mgOnly.matched[0].track.source,'mg')
 })

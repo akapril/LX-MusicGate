@@ -30,10 +30,12 @@ export async function fetchNeteaseUserPlaylists(uid,{open=openPublic}={}){
  const id=String(uid||'').trim()
  if(!/^\d{1,20}$/.test(id))throw Error('INVALID_UID')
  const limit=100,maxOffset=500,seen=new Set(),out=[]
+ let incomplete=false
  for(let offset=0;offset<maxOffset;offset+=limit){
   const data=await readJson('https://music.163.com/api/user/playlist/?offset='+offset+'&limit='+limit+'&uid='+encodeURIComponent(id),open)
   if(!data||data.code!==200||!Array.isArray(data.playlist)){
    if(offset===0)throw Error('NETEASE_UNAVAILABLE')
+   incomplete=true
    break
   }
   for(const p of data.playlist){
@@ -50,6 +52,7 @@ export async function fetchNeteaseUserPlaylists(uid,{open=openPublic}={}){
   }
   if(!data.more||data.playlist.length<limit)break
  }
+ if(incomplete)Object.defineProperty(out,'incomplete',{value:true})
  return out
 }
 
@@ -57,6 +60,6 @@ export async function fetchNeteasePlaylist(playlistId,{open=openPublic,maxTracks
  return readNeteasePlaylist(playlistId,url=>readJson(url,open),maxTracks)
 }
 
-export function importNeteasePlaylist(id,next,{open,search,store}){
- return importPlaylistBatch(id,next,{readJson:url=>readJson(url,open),search,store})
+export function importNeteasePlaylist(id,next,{open,search,store,keepNative=false,searchSources}){
+ return importPlaylistBatch(id,next,{readJson:url=>readJson(url,open),search,store,keepNative,searchSources})
 }

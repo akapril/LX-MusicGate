@@ -5,17 +5,21 @@ export {settingsStyles} from './settings-styles.js'
 
 // Markup and browser bindings shared by the private server and the D1 Worker.
 
-export const poolCard=`<div class="card" id="poolCard">
- <h2>扩展发现底库</h2>
+export const poolCard=`<details class="card" id="poolCard">
+ <summary>扩展发现底库<span id="poolSummary"></span></summary>
  <p class="note" id="poolInfo"></p>
  <button type="button" id="refreshPool">立即刷新底库</button>
  <p role="status" id="poolMessage"></p>
-</div>`
+</details>`
 export const poolJs=`
 function bindPool(send){
  const button=document.getElementById('refreshPool'),message=document.getElementById('poolMessage')
  function renderPool(pool){
-  if(pool)document.getElementById('poolInfo').textContent=pool.count+' 首 · 最近更新 '+(pool.updatedAt?new Date(pool.updatedAt).toLocaleString():'尚未刷新')
+  if(pool){
+   document.getElementById('poolInfo').textContent=pool.count+' 首 · 最近更新 '+(pool.updatedAt?new Date(pool.updatedAt).toLocaleString():'尚未刷新')
+   const sum=document.getElementById('poolSummary')
+   if(sum)sum.textContent=' · '+pool.count+' 首'
+  }
  }
  button.onclick=async()=>{
   button.disabled=true
@@ -32,18 +36,20 @@ function bindPool(send){
 `
 
 const toggle=(id,title)=>`<label class="choice">${title}<input type="checkbox" role="switch" id="${id}"><span class="switch"></span></label>`
-export const displayCard=`<div class="card" id="displayCard" hidden>
- <h2>显示设置</h2>
- ${toggle('includeChartsInPlaylists','在歌单列表显示排行榜')}
- ${toggle('titleSuffix','显示歌曲来源后缀')}
- ${toggle('dedupeTracks','同名同歌手去重展示')}
- ${toggle('includePoolInSearch','空查询与索引包含发现底库')}
- ${toggle('includePlaylistsInSearch','普通搜索附加网易云歌单')}
+export const displayCard=`<details class="card" id="displayCard" hidden>
+ <summary>榜单与显示<span id="displaySummary"></span></summary>
+ <div class="displayGroup">
+  ${toggle('includeChartsInPlaylists','在歌单列表显示排行榜')}
+  ${toggle('titleSuffix','显示歌曲来源后缀')}
+  ${toggle('dedupeTracks','同名同歌手去重展示')}
+  ${toggle('includePoolInSearch','空查询与索引包含发现底库')}
+  ${toggle('includePlaylistsInSearch','普通搜索附加网易云歌单')}
+ </div>
  <p class="note">仅勾选的榜单会刷新并用于专辑推荐。设置对所有账号生效。</p>
  <div class="chartOptions">${Object.entries(chartNames).map(([id,title])=>toggle(id,title)).join('')}</div>
  <button type="button" class="primary" id="saveDisplay">保存显示设置</button>
  <p role="status" id="displayMessage"></p>
-</div>`
+</details>`
 
 export const userCard=cloud=>`<div class="card" id="userCard" hidden>
  <div class="line"><h2>用户管理</h2><button type="button" id="reloadUsers" class="quiet">刷新列表</button></div>
@@ -189,7 +195,12 @@ function bindManagement(api,cloud=false){
   }
   const msg=el('displayMessage')
   el('saveDisplay').disabled=true
-  try{await api('setDisplaySettings',{display});msg.textContent='设置已保存'}
+  try{
+   await api('setDisplaySettings',{display})
+   const sum=el('displaySummary')
+   if(sum)sum.textContent=' · 已启用 '+display.enabledCharts.length+'/'+charts.length
+   msg.textContent='设置已保存'
+  }
   catch(e){msg.textContent=e.publicMessage||'保存失败，请重试。'}
   finally{el('saveDisplay').disabled=false}
  }
@@ -208,6 +219,8 @@ function bindManagement(api,cloud=false){
   el('includePoolInSearch').checked=display.includePoolInSearch!==false
   el('includePlaylistsInSearch').checked=display.includePlaylistsInSearch!==false
   for(const id of charts)el(id).checked=display.enabledCharts.includes(id)
+  const sum=el('displaySummary')
+  if(sum)sum.textContent=' · 已启用 '+display.enabledCharts.length+'/'+charts.length
   users()
  }
 }

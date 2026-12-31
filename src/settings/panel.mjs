@@ -132,13 +132,20 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
   try{display=displaySettings(JSON.parse(read(displayFile)),display.titleSuffix)}catch{}
  }
  const accountCollection=username=>collectionsFor?.(username)??(username==='lx'?collections:null)
+ const supportsNativeWy=()=>lxStream.enabled&&enabledScripts(current,profile,'wy').length>0
+ const matchSources=()=>{
+  const declared=enabledScripts(current,profile).flatMap(s=>Object.keys(s.profile?.sources||{}))
+  const pool=Array.isArray(current.providers)?current.providers:[...new Set(['kw','tx','kg',...declared])]
+  const list=[...new Set(pool.filter(s=>validPlatform(s)&&s!=='wy'&&(!lxStream.enabled||enabledScripts(current,profile,s).length>0)))]
+  return list.length?list:['kw','tx','kg']
+ }
  function subscriptions(username){
   const allowed=()=>users[username]&&permissions(username).subscriptions
   if(!allowed())return null
   const source=accountCollection(username)?.subscriptions
   if(!source)return null
   const store=source.withAccess(allowed)
-  return {store,search:fallbackSearch,readJson:url=>readPlaylistJson(url,open)}
+  return {store,search:fallbackSearch,readJson:url=>readPlaylistJson(url,open),keepNative:supportsNativeWy,searchSources:matchSources}
  }
  async function syncSubscriptions(available=()=>true){
   if(!fallbackSearch)return
@@ -497,7 +504,8 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
    }
    try{
     const playlists=await fetchNeteaseUserPlaylists(parsed.id,{open})
-    return send({ok:true,playlists,message:playlists.length?'找到 '+playlists.length+' 张公开歌单。':'未找到公开歌单（私密歌单无法免登录读取）。'})
+    const suffix=playlists.incomplete?'（后续分页读取失败，列表可能不完整，请重试。）':''
+    return send({ok:true,playlists,incomplete:!!playlists.incomplete,message:playlists.length?'找到 '+playlists.length+' 张公开歌单。'+suffix:'未找到公开歌单（私密歌单无法免登录读取）。'})
    }catch{return fail('读取网易云公开歌单失败，请确认 UID 正确且歌单已设为公开。',502)}
   }
   if(data.action==='importNeteasePlaylist'){
@@ -519,7 +527,7 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
     const stillAllowed=guardImport(data.u)
     const store=target.netease
     if(await target.subscriptions?.has(parsed.id))return fail(subscribed,409)
-    const result=await importNeteasePlaylist(parsed.id,data.next,{open,search:fallbackSearch,store:{
+    const result=await importNeteasePlaylist(parsed.id,data.next,{open,search:fallbackSearch,keepNative:supportsNativeWy(),searchSources:matchSources(),store:{
      load:store.load,
      save:batch=>{
       if(!stillAllowed()||!store.save(batch))return false

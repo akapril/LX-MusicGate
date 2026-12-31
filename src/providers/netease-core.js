@@ -1,4 +1,6 @@
 import {stripParens,matchesTrackMetadata} from '../shared/track-match.js'
+import {digest32} from '../shared/track.js'
+import {sourceRank,validPlatform} from '../shared/lx-platforms.js'
 // Shared anonymous playlist metadata and matching for Node and Workers.
 export const defaultHeaders={'User-Agent':'Mozilla/5.0','Referer':'https://music.163.com/'}
 
@@ -134,32 +136,45 @@ export async function readNeteasePlaylist(playlistId,readJson,maxTracks=200){
  return {...info,tracks:tracks.filter(Boolean)}
 }
 
-export async function matchNeteaseSlots(tracks,search,concurrency){
+function nativeWyTrack(t){
+ const wyId=String(t?.wyId||'').trim()
+ if(!/^\d{1,20}$/.test(wyId)||!t?.title||!t?.artist)return null
+ return {id:'lx-'+digest32(['wy',wyId]),source:'wy',sourceId:wyId,title:t.title,artist:t.artist,
+  album:t.album||'',duration:t.duration||0,refs:{wyId},coverUrl:t.coverUrl||null}
+}
+
+export async function matchNeteaseSlots(tracks,search,concurrency,{keepNative=false,searchSources=['kw','tx','kg']}={}){
  const results=new Array(tracks.length).fill(null)
+ const sources=[...new Set((Array.isArray(searchSources)?searchSources:['kw','tx','kg']).filter(s=>validPlatform(s)&&s!=='wy'))]
  let next=0
- const rank={kw:0,tx:1,kg:2}
  const worker=async()=>{
   while(next<tracks.length){
    const idx=next++
    const t=tracks[idx]
    if(!t)continue
-   try{
-    const q=((stripParens(t.title)||t.title)+' '+(stripParens(t.artist)||t.artist||'')).trim()
-    const candidates=await search(q,['kw','tx','kg'])
-    if(!Array.isArray(candidates)||!candidates.length)continue
-    const hits=candidates.filter(c=>matchesTrackMetadata(t,c))
-    hits.sort((a,b)=>(rank[a.source]??9)-(rank[b.source]??9))
-    if(hits[0])results[idx]={track:hits[0],coverUrl:t.coverUrl}
-   }catch{}
+   let searchFailed=false
+   if(sources.length){
+    try{
+     const q=((stripParens(t.title)||t.title)+' '+(stripParens(t.artist)||t.artist||'')).trim()
+     const candidates=await search(q,sources)
+     const hits=Array.isArray(candidates)?candidates.filter(c=>matchesTrackMetadata(t,c)):[]
+     hits.sort((a,b)=>(sourceRank[a.source]??9)-(sourceRank[b.source]??9))
+     if(hits[0])results[idx]={track:hits[0],coverUrl:t.coverUrl}
+    }catch{searchFailed=true}
+   }
+   if(!results[idx]&&keepNative&&!searchFailed){
+    const native=nativeWyTrack(t)
+    if(native)results[idx]={track:native,coverUrl:t.coverUrl}
+   }
   }
  }
  await Promise.all(Array.from({length:Math.min(concurrency,tracks.length)},worker))
  return results
 }
 
-export async function matchNeteaseTracks(tracks,search,{concurrency=3}={}){
+export async function matchNeteaseTracks(tracks,search,{concurrency=3,keepNative=false,searchSources}={}){
  if(!search||!Array.isArray(tracks)||!tracks.length)return {matched:[],unmatched:tracks?.length||0}
- const results=await matchNeteaseSlots(tracks,search,concurrency)
+ const results=await matchNeteaseSlots(tracks,search,concurrency,{keepNative,searchSources})
  const matched=results.filter(Boolean)
  return {matched,unmatched:tracks.length-matched.length}
 }

@@ -86,7 +86,6 @@ function bindDashboard(api,currentOrigin=()=>location.origin){
  el('openBackup').onclick=()=>{visit('playlists');el('backupCard').scrollIntoView({block:'start'});el('exportBackup').focus({preventScroll:true})}
  el('openSubscriptions').onclick=()=>{
   visit('playlists')
-  if(el('neteasePanel'))el('neteasePanel').open=true
   el('mySubscriptions').open=true
   el('mySubscriptions').scrollIntoView({block:'start'})
  }

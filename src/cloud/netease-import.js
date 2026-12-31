@@ -3,6 +3,28 @@ import {playlistHeaders} from '../providers/playlist-search.js'
 import {importPlaylistBatch} from '../providers/netease-batches.js'
 import {searchAll} from './search.js'
 import {evictUserTrack} from './track-store.js'
+import {scriptList,enabledScripts} from '../lx/lx-scripts.js'
+import {validPlatform} from '../shared/lx-platforms.js'
+
+export async function cloudMatchPolicy(db){
+ const fallback={keepNative:false,searchSources:['kw','tx','kg']}
+ try{
+  const {results}=await db.prepare("SELECT id,mode,script,profile FROM lx_scripts WHERE id IN ('active','scripts')").all()
+  const row=results?.find(r=>r.id==='active')
+  if(!row)return fallback
+  const saved=results.find(r=>r.id==='scripts')
+  const cfg={...row,profile:row.profile?JSON.parse(row.profile):null}
+  if(saved?.script)cfg.scripts=scriptList({scripts:JSON.parse(saved.script)})
+  const declared=enabledScripts(cfg,cfg.profile).flatMap(s=>Object.keys(s.profile?.sources||{}))
+  const pool=[...new Set(['kw','tx','kg',...declared])]
+  const list=pool.filter(s=>validPlatform(s)&&s!=='wy'&&enabledScripts(cfg,cfg.profile,s).length>0)
+  return {keepNative:enabledScripts(cfg,cfg.profile,'wy').length>0,searchSources:list.length?list:fallback.searchSources}
+ }catch{return fallback}
+}
+
+export async function supportsCloudNativeWy(db){
+ return (await cloudMatchPolicy(db)).keepNative
+}
 
 export async function readJson(url,signal=AbortSignal.timeout(6000)){
  const res=await fetch(url,{headers:playlistHeaders(url),redirect:'manual',signal})
@@ -17,7 +39,8 @@ export async function readJson(url,signal=AbortSignal.timeout(6000)){
  return JSON.parse(text+decoder.decode())
 }
 
-export function importCloudPlaylist(db,user,id,next,revision){
+export async function importCloudPlaylist(db,user,id,next,revision){
+ const {keepNative,searchSources}=await cloudMatchPolicy(db)
  const store={
   load:prefix=>db.prepare('SELECT id,entries,importKey FROM user_playlists WHERE username=? AND importKey GLOB ?')
    .bind(user,prefix+'*').first(),
@@ -51,5 +74,5 @@ export function importCloudPlaylist(db,user,id,next,revision){
    return true
   }
  }
- return importPlaylistBatch(id,next,{readJson,store,search:searchAll})
+ return importPlaylistBatch(id,next,{readJson,store,search:searchAll,keepNative,searchSources})
 }

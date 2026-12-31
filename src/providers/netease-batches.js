@@ -22,7 +22,7 @@ async function indexFor(id,next,readJson){
  return index
 }
 
-export async function importPlaylistBatch(id,next,{readJson,search,store}){
+export async function importPlaylistBatch(id,next,{readJson,search,store,keepNative=false,searchSources}){
  const prefix='wy:'+id+':'
  const {name,total,ids,revision,tracksById}=await indexFor(id,next,readJson)
  if(!ids.length)return conflict('歌单为空或设为私密，未创建歌单。')
@@ -45,7 +45,7 @@ export async function importPlaylistBatch(id,next,{readJson,search,store}){
  const positions=[]
  for(let i=start;i<ids.length&&positions.length<batchSize;i++)if(!slots[i])positions.push(i)
  const tracks=await readPlaylistTracks(positions.map(i=>ids[i]),new Map(tracksById),readJson)
- const results=await matchNeteaseSlots(tracks,search,3)
+ const results=await matchNeteaseSlots(tracks,search,3,{keepNative,searchSources})
  const hits=results.filter(Boolean)
  if(hits.length){
   // Storage assigns native track IDs. Save the bitmap together with the entries.

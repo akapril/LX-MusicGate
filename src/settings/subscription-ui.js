@@ -1,15 +1,15 @@
 export const subscribeButton='<button type="button" id="subscribePlaylist">订阅歌单</button>'
-export const subscriptionPanel=`<p class="note" id="accessNote" hidden></p>
+export const subscriptionPanel=`<details class="card" id="mySubscriptions">
+ <summary>我的订阅<span id="subscriptionCount"></span></summary>
+ <p class="note" id="accessNote" hidden></p>
  <p class="note" id="subscriptionHint">开启自动同步后，订阅每天更新。手动修改曲目后会暂停同步，取消订阅会保留歌单。</p>
  <p id="subscriptionMessage" class="result" role="status"></p>
  <button type="button" id="subscriptionBackground" hidden>后台继续</button>
  <fieldset id="subscriptionActions" disabled>
- <details id="mySubscriptions">
-  <summary>我的订阅<span id="subscriptionCount"></span></summary>
   <button type="button" class="quiet" id="reloadSubscriptions">刷新列表</button>
   <div id="subscriptionList"></div>
- </details>
- </fieldset>`
+ </fieldset>
+</details>`
 
 export const subscriptionJs=`
 function bindSubscriptions(api,inputId){
@@ -18,7 +18,8 @@ function bindSubscriptions(api,inputId){
  const background=el('subscriptionBackground')
  const message=el('subscriptionMessage'),list=el('subscriptionList'),count=el('subscriptionCount')
  const labels={ready:'已同步',syncing:'同步中',error:'同步失败',conflict:'已暂停'}
- let session=0,signedIn=false,loaded=false,automatic=true
+ let session=0,signedIn=false,loaded=false,automatic=true,subIds=new Set(),onlyIssues=false,filterText='',page=1
+ const pageSize=20
  const hint=el('subscriptionHint'),originalHint=hint.textContent
  function schedule(enabled){
   automatic=enabled
@@ -58,17 +59,68 @@ function bindSubscriptions(api,inputId){
   return button
  }
  function render(rows){
+  subIds=new Set(rows.map(r=>String(r.id)))
   list.replaceChildren()
-  count.textContent=' · '+rows.length
-  if(!rows.length)list.append(node('small','还没有订阅。输入网易云公开歌单链接或 ID 即可添加。'))
-  for(const row of rows){
+  const missOf=r=>r.status==='ready'?Math.max(0,(r.total||0)-(r.matched||0)):Math.max(0,(r.processed||0)-(r.matched||0))
+  const isIssue=r=>r.status==='error'||r.status==='conflict'||missOf(r)>0
+  let syncing=0,errors=0,retryableErrors=0,totalMiss=0,issueLists=0
+  for(const r of rows){
+   if(!r.paused&&r.status==='syncing')syncing++
+   if(r.status==='error'||r.status==='conflict')errors++
+   if(!r.paused&&r.status==='error')retryableErrors++
+   totalMiss+=missOf(r)
+   if(isIssue(r))issueLists++
+  }
+  const bits=[]
+  if(syncing)bits.push('同步中 '+syncing)
+  if(errors)bits.push('异常 '+errors)
+  if(totalMiss)bits.push('未匹配 '+totalMiss+' 首')
+  count.textContent=' · '+rows.length+(bits.length?'（'+bits.join('，')+'）':'')
+  if(!rows.length){list.append(node('small','还没有订阅。输入网易云公开歌单链接或 ID 即可添加。'));return}
+  const needle=filterText.trim().toLowerCase()
+  const filtered=rows.filter(r=>{
+   if(onlyIssues&&issueLists<rows.length&&!isIssue(r))return false
+   if(needle&&!String(r.name||'').toLowerCase().includes(needle)&&!String(r.id||'').includes(needle))return false
+   return true
+  })
+  const pages=Math.max(1,Math.ceil(filtered.length/pageSize))
+  if(page>pages)page=pages
+  if(page<1)page=1
+  if(rows.length>pageSize||issueLists){
+   const bar=document.createElement('div')
+   bar.className='line subToolbar'
+   const search=document.createElement('input')
+   search.type='search'
+   search.value=filterText
+   search.placeholder='筛选名称或 ID'
+   search.setAttribute('aria-label','筛选订阅')
+   search.oninput=()=>{filterText=search.value;page=1;render(rows);const next=list.querySelector('input[type=search]');if(next){next.focus();next.setSelectionRange(next.value.length,next.value.length)}}
+   bar.append(search)
+   if(issueLists&&issueLists<rows.length){
+    const toggle=node('button',onlyIssues?'显示全部 ('+rows.length+')':'只看异常/未匹配 ('+issueLists+')')
+    toggle.type='button'
+    toggle.onclick=()=>{onlyIssues=!onlyIssues;page=1;render(rows)}
+    bar.append(toggle)
+   }
+   if(retryableErrors){
+    const retry=node('button','重试失败 ('+retryableErrors+')')
+    retry.type='button'
+    retry.onclick=()=>run('retryFailedSubscriptions')
+    bar.append(retry)
+   }
+   list.append(bar)
+  }
+  const start=(page-1)*pageSize,slice=filtered.slice(start,start+pageSize)
+  if(!slice.length)list.append(node('small','没有匹配的订阅。'))
+  for(const row of slice){
+   const miss=missOf(row)
    const item=document.createElement('article')
    item.dataset.status=row.status
    item.setAttribute('aria-label',row.name||'网易云歌单 '+row.id)
    const title=document.createElement('div')
    title.className='line'
    title.append(node('strong',row.name||'网易云歌单 '+row.id),node('span',row.paused?'已暂停':labels[row.status]||'待同步'))
-   const progress='已匹配 '+row.matched+' / '+row.total+' 首'+(row.status==='syncing'?' · 已处理 '+row.processed+' 首':'')
+   const progress='已匹配 '+row.matched+' / '+row.total+' 首'+(miss?' · 未匹配 '+miss+' 首':'')+(row.status==='syncing'?' · 已处理 '+row.processed+' 首':'')
    const dates=node('small','')
    dates.className='syncDates'
    const last=node('span','上次同步 '),next=node('span','下次检查 ')
@@ -87,14 +139,27 @@ function bindSubscriptions(api,inputId){
    item.append(tools)
    list.append(item)
   }
+  if(pages>1){
+   const pager=document.createElement('div')
+   pager.className='line subPager'
+   const prev=node('button','上一页')
+   prev.type='button';prev.disabled=page<=1
+   prev.onclick=()=>{page--;render(rows);list.scrollIntoView({block:'nearest'})}
+   const next=node('button','下一页')
+   next.type='button';next.disabled=page>=pages
+   next.onclick=()=>{page++;render(rows);list.scrollIntoView({block:'nearest'})}
+   pager.append(prev,node('small','第 '+page+' / '+pages+' 页（共 '+filtered.length+' 条）'),next)
+   list.append(pager)
+  }
  }
- async function run(name,fields={}){
-  if(!signedIn||controls.matches(':disabled'))return
+ async function run(name,fields={},options={}){
+  if(!signedIn||controls.matches(':disabled'))return false
   const current=session
+  let ok=false
   lock(true)
   loaded=true
   panel.open=true
-  notice(name==='listSubscriptions'?'正在读取订阅…':name==='unsubscribePlaylist'?'正在取消订阅…':'正在同步歌单…')
+  notice(name==='listSubscriptions'?'正在读取订阅…':name==='unsubscribePlaylist'?'正在取消订阅…':name==='retryFailedSubscriptions'?'正在加入重试队列…':'正在同步歌单…')
   try{
    let result=await api(name,fields),processed=-1
    while(current===session){
@@ -103,21 +168,42 @@ function bindSubscriptions(api,inputId){
     render(result.subscriptions)
     const id=result.next
     notice(result.message||(id?'正在同步歌单…':''))
-    if(!id||name==='listSubscriptions'||name==='unsubscribePlaylist')break
+    if(!id||name==='listSubscriptions'||name==='unsubscribePlaylist'||name==='retryFailedSubscriptions'){ok=true;break}
     const row=result.subscriptions.find(r=>r.id===id)
     if(!row||!Number.isSafeInteger(row.processed)||row.processed<=processed)throw Error('同步进度未更新，请稍后继续。')
     processed=row.processed
     background.hidden=!automatic
     result=await api('syncSubscription',{id,continue:true})
    }
+   return ok
   }catch(e){
    if(current===session)notice(e.publicMessage||(e.name==='Error'&&e.message)||'网络连接中断，请刷新列表后继续同步。',true)
+   if(options.rethrow)throw e
+   return false
   }finally{if(current===session)lock(false)}
  }
- function subscribe(value){
+ function subscribe(value,options){
   const raw=String(value||'').trim()
-  if(!raw){notice('请先粘贴网易云歌单链接或歌单 ID。',true);input.focus();return}
-  return run('subscribePlaylist',{input:raw})
+  if(!raw){notice('请先粘贴网易云歌单链接或歌单 ID。',true);input.focus();return Promise.resolve(false)}
+  return run('subscribePlaylist',{input:raw,...(options?.defer?{defer:true}:{})},options)
+ }
+ function subscribeMany(values){
+  const inputs=Array.isArray(values)?values.map(v=>String(v||'').trim()).filter(Boolean):[]
+  if(!inputs.length){notice('没有可订阅的公开歌单。',true);return Promise.resolve(false)}
+  return run('subscribePlaylist',{inputs},{rethrow:true})
+ }
+ async function ids(){
+  if(!signedIn)return new Set()
+  if(loaded)return new Set(subIds)
+  try{
+   const result=await api('listSubscriptions')
+   if(result?.ok&&Array.isArray(result.subscriptions)){
+    schedule(!result.automaticDisabled)
+    render(result.subscriptions)
+    loaded=true
+   }
+  }catch{}
+  return new Set(subIds)
  }
  // The server keeps the last completed batch. Ignore late replies from a
  // detached loop, including any next cursor it could otherwise submit.
@@ -152,10 +238,14 @@ function bindSubscriptions(api,inputId){
   welcome.textContent=disabled.length?el('accessNote').textContent:welcome.dataset.description
   lock(!active)
   loaded=panel.open=false
+  subIds=new Set()
+  onlyIssues=false
+  filterText=''
+  page=1
   count.textContent=''
   list.replaceChildren()
   notice('')
  }
- return {subscribe,reset,lock}
+ return {subscribe,subscribeMany,ids,reset,lock}
 }
 `
