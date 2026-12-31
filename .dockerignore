@@ -12,3 +12,4 @@ assets/*
 scripts/*
 !scripts/check-build.mjs
 !scripts/data-backup.mjs
+!scripts/install-media.sh

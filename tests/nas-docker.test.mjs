@@ -107,3 +107,14 @@ test('container publication needs manual opt-in and both supported CPU platforms
  assert.match(workflow,/default: false/)
  assert.match(workflow,/\bsha-\$\{\{ github.sha \}\}/)
 })
+
+test('NAS builds use the tested mirror first, with explicit override and official fallback',()=>{
+ const file=[nas,'docker-compose.nas.build.yml']
+ assert.match(read(file[1]),/DEBIAN_MIRROR:-mirrors\.ustc\.edu\.cn/)
+ if(docker(['version']).status!==0)return
+ for(const mirror of ['','mirror.example.org']){
+  const result=compose(file,{MUSIC_PASS:crypto.randomUUID(),DEBIAN_MIRROR:mirror})
+  assert.equal(result.status,0,result.stderr)
+  assert.equal(JSON.parse(result.stdout).services[service].build.args.DEBIAN_MIRROR,mirror||'mirrors.ustc.edu.cn')
+ }
+})

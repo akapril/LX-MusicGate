@@ -15,10 +15,8 @@ RUN npm run build && npm prune --omit=dev --ignore-scripts --offline --no-audit 
 FROM node:22-trixie-slim
 WORKDIR /app
 ARG DEBIAN_MIRROR=deb.debian.org
-RUN sed -i "s|http://deb.debian.org/|http://${DEBIAN_MIRROR}/|" /etc/apt/sources.list.d/debian.sources \
-  && apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-media.sh ./scripts/install-media.sh
+RUN sh scripts/install-media.sh && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /app/package.json /app/package-lock.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist

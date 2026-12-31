@@ -16,17 +16,7 @@ LX_DOCKER_BIND=127.0.0.1
 LX_DOCKER_PORT=18726
 ```
 
-### 方式一，从源码构建
-
-在仓库根目录运行以下命令。首次构建会下载 Node.js 基础镜像、依赖和 FFmpeg，宿主机无需安装 Node.js。
-
-```bash
-docker compose -f docker-compose.nas.yml -f docker-compose.nas.build.yml up -d --build
-```
-
-源码更新后重复运行即可。使用此方式时，执行备份文档中的 Compose 命令也要在 `-f docker-compose.nas.yml` 之后添加 `-f docker-compose.nas.build.yml`，以复用本地镜像。若下载较慢，可在 `.env` 配置可信的 `DEBIAN_MIRROR` 和 `LX_NPM_REGISTRY`。镜像源格式见 [.env.example](../.env.example)。
-
-### 方式二，使用已发布镜像
+### 方式一，使用已发布镜像
 
 此方式要求维护者已[发布镜像](#发布镜像)，并且 NAS 具有拉取权限。默认拉取 `ghcr.io/akapril/lx-musicgate:latest`，Docker 按 NAS 处理器架构选择镜像。在群晖 Container Manager、威联通 Container Station 或飞牛的 Compose 项目中，也可以导入同一份 NAS 配置并启动。
 
@@ -35,6 +25,18 @@ docker compose -f docker-compose.nas.yml up -d --pull always
 ```
 
 升级前先备份，再重复上面的命令。要指定自己的镜像或固定版本，在 `.env` 设置 `LX_NAS_IMAGE`，例如将标签改为 `sha-<完整提交哈希>`。如需回退，指定已发布的旧标签并重新部署。镜像回退不会还原之前的业务数据。
+
+### 方式二，从源码构建
+
+在仓库根目录运行以下命令。首次构建会下载 Node.js 基础镜像、依赖和 FFmpeg，宿主机无需安装 Node.js。
+
+```bash
+docker compose -f docker-compose.nas.yml -f docker-compose.nas.build.yml up -d --build
+```
+
+源码更新后重复运行即可。使用此方式时，执行备份文档中的 Compose 命令也要在 `-f docker-compose.nas.yml` 之后添加 `-f docker-compose.nas.build.yml`，以复用本地镜像。
+
+群晖旧版 Docker 可按宿主机架构直接构建，无需安装 Buildx。NAS 源码构建优先从中科大镜像下载 FFmpeg 和依赖，下载失败后尝试 Debian 官方源。要只用官方源，设置 `DEBIAN_MIRROR=deb.debian.org`。npm 镜像可通过 `LX_NPM_REGISTRY` 单独指定，见 [.env.example](../.env.example)。首次安装的解包和写盘可能耗时较长，已有可用镜像时建议采用方式一。
 
 ## 连接播放器
 
