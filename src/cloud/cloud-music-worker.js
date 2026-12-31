@@ -1,4 +1,4 @@
-import {virtualPlaylistActions,virtualPlaylists} from '../shared/virtual-playlists.js'
+import {virtualPlaylistActions,virtualPlaylists,implicitPlaylistSearch,appendVirtualPlaylistAlbums} from '../shared/virtual-playlists.js'
 import {readJson} from './netease-import.js'
 // Pure Cloudflare Workers Subsonic server backed by D1 + QuickJS WASM.
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
@@ -237,6 +237,7 @@ export default {
 
   if(['search','search2','search3'].includes(action)){
    const snapshot=beginCatalogRead()
+   const playlists=implicitPlaylistSearch(action,p,display,req.method,readJson)
    const [{selected,rows:remote},stars]=await Promise.all([routeSearch(action,p,searchAll,req.method),ensureStars()])
    if(remote.length&&await rememberTracks(remote,db,snapshot)){
     if(ctx?.waitUntil)ctx.waitUntil(resolveWithFallback(db,remote[0],ctx,{prewarm:true}).catch(()=>{}))
@@ -249,7 +250,8 @@ export default {
    }
    if(selected&&selected!=='local')hits=hits.filter(s=>s.source===selected)
    const res=catalog(hits,action,get,stars)
-   markStars(res,stars);return reply(res)
+   markStars(res,stars)
+   return reply(appendVirtualPlaylistAlbums(res,action,await playlists))
   }
 
   const dailyForUser=detail=>cloudDaily(db,currentUser,ensureCharts,ensureStars,toSong,detail)

@@ -38,6 +38,7 @@ export const displayCard=`<div class="card" id="displayCard" hidden>
  ${toggle('titleSuffix','显示歌曲来源后缀')}
  ${toggle('dedupeTracks','同名同歌手去重展示')}
  ${toggle('includePoolInSearch','空查询与索引包含发现底库')}
+ ${toggle('includePlaylistsInSearch','普通搜索附加网易云歌单')}
  <p class="note">仅勾选的榜单会刷新并用于专辑推荐。设置对所有账号生效。</p>
  <div class="chartOptions">${Object.entries(chartNames).map(([id,title])=>toggle(id,title)).join('')}</div>
  <button type="button" class="primary" id="saveDisplay">保存显示设置</button>
@@ -183,6 +184,7 @@ function bindManagement(api,cloud=false){
    titleSuffix:el('titleSuffix').checked,
    dedupeTracks:el('dedupeTracks').checked,
    includePoolInSearch:el('includePoolInSearch').checked,
+   includePlaylistsInSearch:el('includePlaylistsInSearch').checked,
    enabledCharts:charts.filter(id=>el(id).checked)
   }
   const msg=el('displayMessage')
@@ -204,6 +206,7 @@ function bindManagement(api,cloud=false){
   for(const key of ['includeChartsInPlaylists','titleSuffix'])el(key).checked=display[key]
   el('dedupeTracks').checked=display.dedupeTracks===true
   el('includePoolInSearch').checked=display.includePoolInSearch!==false
+  el('includePlaylistsInSearch').checked=display.includePlaylistsInSearch!==false
   for(const id of charts)el(id).checked=display.enabledCharts.includes(id)
   users()
  }

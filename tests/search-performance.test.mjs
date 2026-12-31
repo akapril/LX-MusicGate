@@ -190,7 +190,8 @@ test('Cloud publishes all 60 matches once for simultaneous searches and cold que
  const fetches=t.mock.method(globalThis,'fetch',async url=>Response.json(records[new URL(url).hostname]))
  const [res]=await Promise.all(Array.from({length:8},(_,i)=>api(worker,'search3',{query:'Test',songCount:'60'},i%2?'guest':'lx')))
  assert.equal(res.searchResult3.song.length,60)
- assert.equal(fetches.mock.callCount(),3)
+ const hosts=fetches.mock.calls.map(call=>new URL(call.arguments[0]).hostname)
+ assert.deepEqual(hosts.sort(),[...Object.keys(records),'music.163.com'].sort())
  assert.equal(writes.length,1)
  assert.equal(sql.prepare('SELECT count(*) n FROM meta_tracks').get().n,60)
  const id=res.searchResult3.song.at(-1).id

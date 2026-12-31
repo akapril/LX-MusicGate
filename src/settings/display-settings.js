@@ -20,7 +20,7 @@ export const chartNames={
  ...Object.fromEntries([...neteaseCharts,...kugouCharts].map(c=>[c.id,c.name]))
 }
 
-const catalogDefaults={dedupeTracks:false,includePoolInSearch:true}
+const catalogDefaults={dedupeTracks:false,includePoolInSearch:true,includePlaylistsInSearch:true}
 
 export function displaySettings(raw={},suffix=false){
  const display={

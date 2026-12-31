@@ -197,7 +197,7 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
  const lxStream=createLXStream({getConfig:()=>current,getProfile:()=>profile,enabled:savedStream?.enabled===true,mode:savedStream?.mode||'proxy',
   persist:value=>{if(!testing)atomic(lxStreamFile,value)},fallbackSearch,transcodeOgg,helper})
  const lxExtras=createLXExtras({helper,open})
- const playlistJson=url=>readPlaylistJson(url,open)
+ const playlistJson=(url,signal)=>readPlaylistJson(url,open,undefined,signal)
  function primePlaylist(tracks,user){
   for(const t of tracks)if(t.coverUrl)lxExtras.primeCover(t,t.coverUrl,user)
  }

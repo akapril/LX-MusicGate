@@ -2,6 +2,8 @@ import {parsePlaylistSearchQuery,parseVirtualPlaylistId,searchPlaylistsBySource,
 import {platforms} from './lx-platforms.js'
 import {formatSong} from './track.js'
 import {publicSong} from './catalog.js'
+import {blocksCatalogSearch,parseSearchTerm} from '../providers/search-routing.js'
+import {keyword} from '../providers/provider-search.mjs'
 
 export const virtualPlaylistActions=new Set(['search','search2','search3','getAlbum','getMusicDirectory','getCoverArt','star','unstar'])
 
@@ -9,6 +11,53 @@ function albumFor(row,legacy){
  const id='plsearch-'+row.source+'-'+row.id,name=row.name+' · '+row.trackCount+'首'
  return {id,name,artist:(row.creator||'公开歌单')+' · '+platforms[row.source]+'歌单',
   songCount:row.trackCount,duration:0,coverArt:id,...(legacy?{title:name,isDir:true}:{})}
+}
+
+function implicitPlaylistTerm(action,p,query,scope,display,method){
+ if(display?.includePlaylistsInSearch===false||!['search2','search3'].includes(action)||
+    p.get('albumCount')==='0'||(Number(p.get('albumOffset'))||0)!==0||
+    (scope?.selected&&scope.selected!=='wy')||typeof query!=='string'||/\p{Cc}/u.test(query)||
+    parsePlaylistSearchQuery(query))return ''
+ const {selected,term}=parseSearchTerm(query)
+ if((selected&&selected!=='wy')||term.length<2||blocksCatalogSearch(p,term,selected,method))return ''
+ return keyword(term)
+}
+
+export function shouldImplicitPlaylistSearch(action,params,query,scope,display,method){
+ return !!implicitPlaylistTerm(action,params,query,scope,display,method)
+}
+
+export async function implicitPlaylistSearch(action,p,display,method,readJson){
+ const term=implicitPlaylistTerm(action,p,p.get('query'),null,display,method)
+ if(!term)return []
+ const controller=new AbortController()
+ let timer
+ const deadline=new Promise(resolve=>{
+  timer=setTimeout(()=>{resolve(null);controller.abort()},1200)
+ })
+ // Also settle the cache loader when a transport ignores cancellation.
+ const read=url=>Promise.race([readJson(url,controller.signal),deadline])
+ try{
+  const search=searchPlaylistsBySource('wy',term,read,5,readJson)
+  return await Promise.race([search,deadline])||[]
+ }catch{return []}
+ finally{clearTimeout(timer)}
+}
+
+export function appendVirtualPlaylistAlbums(result,action,playlists,limit=5){
+ const albums=action==='search2'?result?.searchResult2?.album:action==='search3'?result?.searchResult3?.album:null
+ if(!Array.isArray(albums)||!Array.isArray(playlists)||!playlists.length)return result
+ const ids=new Set(albums.map(a=>a.id))
+ for(const row of playlists){
+  if(limit<=0)break
+  if(!row?.id||!platforms[row.source])continue
+  const album=albumFor(row,action==='search2')
+  if(ids.has(album.id))continue
+  ids.add(album.id)
+  albums.push(album)
+  limit--
+ }
+ return result
 }
 
 async function search(action,p,method,readJson){

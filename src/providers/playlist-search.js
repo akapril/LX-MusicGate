@@ -65,10 +65,12 @@ function check(data,source){
     (source==='kg'&&(data.status!=null&&data.status!==1||data.errcode!=null&&data.errcode!==0)))throw error('PLAYLIST_SEARCH_UNAVAILABLE')
 }
 
-export async function searchPlaylistsBySource(source,query,readJson,limit=15){
+export async function searchPlaylistsBySource(source,query,readJson,limit=15,cacheReader=readJson){
  if(!sources.includes(source)||!validTerm(query))throw error('INVALID_QUERY')
  const term=query.trim(),n=Number.isSafeInteger(limit)?Math.min(30,Math.max(1,limit)):15
- const lists=await load(readJson,'search:'+source+':'+n+':'+term,async()=>{
+ // Separate short-lived implicit requests from explicit searches, but share their summaries.
+ const key=(cacheReader===readJson?'search:':'implicit:')+source+':'+n+':'+term
+ const lists=await load(cacheReader,key,async()=>{
   if(source==='wy'){
    const rows=await searchNeteasePlaylists(term,readJson,n)
    return rows.map(row=>({...row,source,coverUrl:cover(row.coverUrl)}))
@@ -95,7 +97,7 @@ export async function searchPlaylistsBySource(source,query,readJson,limit=15){
   }
   return result
  })
- for(const row of lists)cache(readJson).put(keyFor(source,row.id),row)
+ for(const row of lists)cache(cacheReader).put(keyFor(source,row.id),row)
  return lists
 }
 

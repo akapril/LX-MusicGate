@@ -1,4 +1,4 @@
-import {virtualPlaylistActions,virtualPlaylists} from '../shared/virtual-playlists.js'
+import {virtualPlaylistActions,virtualPlaylists,implicitPlaylistSearch,appendVirtualPlaylistAlbums} from '../shared/virtual-playlists.js'
 import {readJson} from '../providers/netease-import.mjs'
 import {dailyId} from '../shared/recommendations.js'
 import {poolActions} from '../providers/discovery-pool.js'
@@ -117,6 +117,7 @@ function media(req){
  h['Content-Length']=String(end-start+1)
  return new Response(req.method==='HEAD'?null:audio.slice(start,end+1),{status:r?206:200,headers:h})
 }
+const playlistJson=(url,signal)=>readJson(url,undefined,undefined,signal)
 export default {async fetch(req,env){
  const u=new URL(req.url),p=u.searchParams
  if(req.method==='POST'&&req.headers.get('Content-Type')?.includes('application/x-www-form-urlencoded')){
@@ -142,8 +143,9 @@ export default {async fetch(req,env){
  const downloadRole=permissions?.download!==false
  if(action==='download'&&!downloadRole)return reply({error:{code:50,message:'Not authorized'}})
  const userCollections=env.collectionsFor?.(currentUser)??(currentUser==='lx'?env.collections:null)
+ const readPlaylist=env.panel?.playlistJson||playlistJson
  const virtual=virtualPlaylistActions.has(action)&&await virtualPlaylists(action,p,req.method,{
-  readJson:env.panel?.playlistJson||readJson,canImport:permissions?.import!==false,
+  readJson:readPlaylist,canImport:permissions?.import!==false,
   save:action==='star'&&env.panel?.playlistSave?env.panel.playlistSave(currentUser):(key,list)=>userCollections.saveSearchedPlaylist(key,list),
   register:tracks=>{
    const rows=userCollections.previewPlaylist(tracks)
@@ -163,8 +165,10 @@ export default {async fetch(req,env){
   if(req.method==='HEAD')return reply({error:{code:10,message:'Invalid method'}})
   void local.refresh()
  }
- const scope=await routeSearch(action,p,env.providerSearch,req.method)
  const isSearch=['search','search2','search3'].includes(action)
+ // An explicit null disables online catalog search (LX_CATALOG_SEARCH=0).
+ const playlists=isSearch&&env.providerSearch!==null&&implicitPlaylistSearch(action,p,env.panel?.display,req.method,readPlaylist)
+ const scope=await routeSearch(action,p,env.providerSearch,req.method)
  const includePoolInSearch=env.panel?.display?.includePoolInSearch!==false
  if(env.panel?.lxStreamEnabled&&req.method==='GET'&&['getSong','getLyrics','getLyricsBySongId'].includes(action)){
   const rawId=get('id')
@@ -224,6 +228,7 @@ export default {async fetch(req,env){
   return pool.concat(cached.flatMap(chart=>chart.tracks||[]))
  }
  const result=userCollections?userCollections.handle(routed,p,songs,req.method,scope,env.panel?.binding(),charts,env.panel?.display,dailyRows,env.panel?.recommendations):catalog(songs,routed,get)
+ if(playlists)appendVirtualPlaylistAlbums(result,action,await playlists)
  if(action==='getPlaylist'&&env.panel?.lxStreamEnabled&&Array.isArray(result?.playlist?.entry)){
   rememberList(currentUser,result.playlist.entry)
  }
