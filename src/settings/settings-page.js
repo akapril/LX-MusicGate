@@ -7,6 +7,7 @@ import {scriptControls} from './script-controls.js'
 import {backupCard} from './backup-ui.js'
 import {dashboardCard} from './dashboard-ui.js'
 import {taskCard} from './task-ui.js'
+import {playlistSearchControls} from './source-actions.js'
 import {settingsClientJs} from './settings-client.js'
 
 export * from './settings-components.js'
@@ -73,6 +74,7 @@ ${settingsHeader}
         ${subscribeButton}
         <button type="button" id="listNetease">读取公开歌单</button>
       </div>
+      ${playlistSearchControls}
       <div id="neteaseList" hidden></div>
       <div id="neteaseMessage" role="status" aria-live="polite" hidden></div>
       </fieldset>

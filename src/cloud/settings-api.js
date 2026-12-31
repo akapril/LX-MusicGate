@@ -10,8 +10,8 @@ import {cloudMaintenance} from './maintenance.js'
 import {accountBackup,backupActions} from '../shared/account-backup.js'
 import {cloudBackup} from './account-backup.js'
 import {cloudDashboard} from './admin-dashboard.js'
-import {parseNeteaseInput} from '../providers/netease-core.js'
-import {importCloudPlaylist} from './netease-import.js'
+import {parseNeteaseInput,searchNeteasePlaylists} from '../providers/netease-core.js'
+import {importCloudPlaylist,readJson} from './netease-import.js'
 import {displaySettings,validDisplay} from '../settings/display-settings.js'
 import {probeTrack,failure} from '../shared/diagnostics.js'
 import {probeScript} from '../lx/script-probe.js'
@@ -111,6 +111,16 @@ async function dispatch(env,data,identity){
   const cfg=await getActiveScript(db,true)
   const {results}=await db.prepare('SELECT id FROM charts').all()
   return Response.json({ok:true,dashboard:true,pool:await poolStatus(db),user:u,admin,display,chartCount:results.filter(c=>display.enabledCharts.includes(c.id)).length,scripts:metadata(scriptList(cfg),sourceHealth.summary),config:cfg?{name:cfg.name,version:cfg.version,quality:cfg.quality,streamMode:cfg.streamMode,profile:cfg.profile,script:cfg.script}:null},{headers:privateHeaders})
+ }
+ if(data.action==='searchNeteasePlaylists'){
+  try{
+   const playlists=await searchNeteasePlaylists(data.query,readJson)
+   return Response.json({ok:true,playlists},{headers:privateHeaders})
+  }catch(e){
+   const invalid=e.code==='INVALID_QUERY'
+   const message=invalid?'请输入 1 至 100 个字符的歌单关键词。':'云端节点暂无法搜索网易云歌单，可改用链接/ID 导入或在本机端搜索。'
+   return Response.json({ok:false,message},{status:invalid?400:502,headers:privateHeaders})
+  }
  }
  if(data.action==='importNetease'){
   const parsed=parseNeteaseInput(data.input,'playlist')

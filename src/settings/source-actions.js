@@ -10,6 +10,62 @@ export const playlistBatchesJs=String.raw`async function importBatches(requestBa
  }while(next)
 }`
 
+export const playlistSearchControls=`<form class="linkbox" id="neteaseSearch" role="search">
+ <input type="text" id="neteaseQuery" maxlength="100" autocomplete="off" enterkeyhint="search" placeholder="输入歌单关键词" aria-label="搜索网易云公开歌单">
+ <button type="submit" id="searchNetease">搜索歌单</button>
+</form>`
+
+export const playlistSearchJs=`function bindPlaylistSearch(api,importPlaylist,lock,show){
+ const el=id=>document.getElementById(id)
+ const box=el('neteaseList'),query=el('neteaseQuery')
+ function button(text,click){
+  const btn=document.createElement('button')
+  btn.type='button'
+  btn.textContent=text
+  btn.onclick=click
+  return btn
+ }
+ function render(pl){
+  const row=document.createElement('div')
+  row.className='line'
+  const label=document.createElement('span')
+  label.textContent=pl.name
+  const info=document.createElement('small')
+  info.textContent=[pl.creator,pl.trackCount+' 首',pl.playCount!=null&&'播放 '+pl.playCount+' 次'].filter(Boolean).join(' · ')
+  label.append(info)
+  row.append(label,button('导入',()=>importPlaylist(pl.id)))
+  if(!el('subscribePlaylist').hidden)row.append(button('订阅',()=>subscriptions.subscribe(pl.id)))
+  box.append(row)
+ }
+ async function load(search){
+  const value=(search?query:el('neteaseInput')).value.trim()
+  if(!value){
+   show(search?'请输入歌单关键词。':'请先输入网易云用户 UID 或个人主页链接。','err')
+   return
+  }
+  const account=auth
+  box.replaceChildren()
+  box.hidden=true
+  show(search?'正在搜索网易云歌单…':'正在读取公开歌单列表…')
+  lock(true)
+  try{
+   const result=search?await api('searchNeteasePlaylists',{query:value}):await api('listNeteasePlaylists',{input:value})
+   if(account!==auth)return
+   const rows=result.playlists
+   show(result.message||(rows.length?'找到 '+rows.length+' 张公开歌单。':'未找到相关公开歌单，请换个关键词。'))
+   rows.forEach(render)
+   box.hidden=!rows.length
+  }catch(e){
+   if(account===auth)show(e.publicMessage||(e.name==='Error'&&e.message)||'读取网易云歌单失败，请稍后重试。','err')
+  }finally{if(account===auth)lock(false)}
+ }
+ el('neteaseSearch').onsubmit=event=>{
+  event.preventDefault()
+  return load(true)
+ }
+ if(el('listNetease'))el('listNetease').onclick=()=>load(false)
+}`
+
 export const sourceActionsJs=String.raw`const serviceRoot=byId('serviceRoot'),serviceToken=byId('serviceToken')
 function bindAdminDiagnostics(table,reasons){
  const card=byId('adminDiagnostics'),clean=byId('cleanupMissing')
@@ -184,42 +240,9 @@ byId('importNetease').onclick=()=>{
  if(!raw){notice('neteaseMessage','请先粘贴网易云歌单链接或歌单 ID。','err');return}
  void importNeteaseByInput(raw)
 }
-byId('listNetease').onclick=async()=>{
- const raw=byId('neteaseInput').value.trim()
- if(!raw){notice('neteaseMessage','请先输入网易云用户 UID 或个人主页链接。','err');return}
- const id=version
- notice('neteaseMessage','正在读取公开歌单列表…')
- const box=byId('neteaseList')
- box.textContent='';box.hidden=true
- busy(true)
- try{
-  const result=await send('listNeteasePlaylists',{input:raw})
-  if(id!==version)return
-  notice('neteaseMessage',lxMessage(result.message,'已读取公开歌单。'))
-  if(Array.isArray(result.playlists)&&result.playlists.length){
-   for(const pl of result.playlists){
-    const row=document.createElement('div')
-    row.className='line'
-    const label=document.createElement('span')
-    label.textContent=pl.name+'（'+pl.trackCount+' 首）'
-    const btn=document.createElement('button')
-    btn.type='button'
-    btn.textContent='导入'
-    btn.onclick=()=>importNeteaseByInput(pl.id)
-    const sub=document.createElement('button')
-    sub.type='button'
-    sub.textContent='订阅'
-    sub.onclick=()=>subscriptions.subscribe(pl.id)
-    row.append(label,btn)
-    if(!byId('subscribePlaylist').hidden)row.append(sub)
-    box.append(row)
-   }
-   box.hidden=false
-  }
- }catch(e){
-  if(id===version)notice('neteaseMessage',lxMessage(errorText(e),'读取失败，请确认 UID 正确且有公开歌单。'),'err')
- }finally{if(id===version)busy(false)}
-}
+${playlistSearchJs}
+bindPlaylistSearch(send,importNeteaseByInput,busy,(message,kind)=>
+ notice('neteaseMessage',lxMessage(message,'请稍后重试。'),kind))
 function lxMessage(message,fallback){
  if(typeof message!=='string'||/(?:api[_-]?key|password|secret|cookie|signature|[?&]sign)\s*[:=]|[a-zA-Z0-9_-]{32,}/i.test(message))return fallback
  if([code.value,byId('libraryPassword').value].some(value=>value&&message.includes(value)))return fallback

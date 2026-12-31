@@ -18,6 +18,43 @@ export function parseNeteaseInput(input,kind='auto'){
  return null
 }
 
+function playlistCover(value){
+ if(typeof value!=='string'||value.length>2048||!/^https?:\/\//i.test(value)||/\p{Cc}/u.test(value))return null
+ try{
+  const url=new URL(value)
+  url.protocol='https:'
+  return !url.username&&!url.password&&url.href.length<=2048?url.href:null
+ }catch{return null}
+}
+
+const searchError=code=>Object.assign(Error(code),{code})
+
+export async function searchNeteasePlaylists(query,readJson,limit=15){
+ const term=typeof query==='string'?query.trim():''
+ if(!term||term.length>100||/\p{Cc}/u.test(query)||!term.isWellFormed())throw searchError('INVALID_QUERY')
+ const size=Number.isSafeInteger(limit)?Math.min(30,Math.max(1,limit)):15
+ let data
+ try{
+  data=await readJson('https://music.163.com/api/search/get?s='+encodeURIComponent(term)+'&type=1000&limit='+size+'&offset=0')
+ }catch{throw searchError('NETEASE_UNAVAILABLE')}
+ const rows=data?.result?.playlists
+ if(data?.code!==200||!Array.isArray(rows))throw searchError('NETEASE_UNAVAILABLE')
+ const text=value=>typeof value==='string'?value.replace(/\p{Cc}/gu,'').trim().slice(0,120).toWellFormed():''
+ const count=value=>Number.isSafeInteger(value)&&value>=0?value:0
+ const playlists=[]
+ for(const row of rows){
+  if(!row||row.privacy)continue
+  const id=row.id
+  if((typeof id!=='string'&&!Number.isSafeInteger(id))||!/^\d{1,20}$/.test(id))continue
+  const name=text(row.name)
+  if(!name)continue
+  playlists.push({id:String(id),name,creator:text(row.creator?.nickname),
+   trackCount:count(row.trackCount),playCount:count(row.playCount),coverUrl:playlistCover(row.coverImgUrl)})
+  if(playlists.length===size)break
+ }
+ return playlists
+}
+
 function mapTrack(raw){
  const id=raw?.id
  const title=String(raw?.name||'').trim()

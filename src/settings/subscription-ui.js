@@ -134,7 +134,10 @@ function bindSubscriptions(api,inputId){
   const noSubscription=permissions.subscriptions===false,noImport=permissions.import===false
   signedIn=active&&!noSubscription
   schedule(true)
-  for(const id of ['wyBtn','importNetease','listNetease','importHint'])if(el(id))el(id).hidden=noImport
+  for(const id of ['wyBtn','importNetease','listNetease','neteaseSearch','importHint'])if(el(id))el(id).hidden=noImport
+  el('neteaseQuery').value=''
+  el('neteaseList').replaceChildren()
+  el('neteaseList').hidden=true
   controls.hidden=noImport&&noSubscription
   el('subscribePlaylist').hidden=el('subscriptionActions').hidden=el('subscriptionHint').hidden=noSubscription
   const disabled=Object.keys(permissions).filter(key=>!permissions[key]).map(key=>accessLabels[key])

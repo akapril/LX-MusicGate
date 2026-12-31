@@ -1,7 +1,7 @@
 import {systemPanel,systemJs} from '../settings/system-ui.js'
 import {auditPanel,auditJs} from '../settings/audit-ui.js'
 import {subscriptionJs,subscribeButton,subscriptionPanel} from '../settings/subscription-ui.js'
-import {playlistBatchesJs} from '../settings/source-actions.js'
+import {playlistBatchesJs,playlistSearchControls,playlistSearchJs} from '../settings/source-actions.js'
 import {backupCard,backupJs} from '../settings/backup-ui.js'
 import {dashboardCard,dashboardJs} from '../settings/dashboard-ui.js'
 import {taskCard,taskJs} from '../settings/task-ui.js'
@@ -59,6 +59,8 @@ ${temporary?'<aside class="card"><strong>FunctionGraph · 临时存储</strong><
    <fieldset id="subscriptionControls" disabled>
    <div class="tools"><input type="text" id="wyInput" placeholder="粘贴歌单链接 / 歌单 ID"></div>
    <div class="tools"><button class="primary" id="wyBtn">导入歌单</button>${subscribeButton}</div>
+   ${playlistSearchControls}
+   <div id="neteaseList" hidden></div>
    <pre class="result" role="status" id="wyMsg" hidden></pre>
    </fieldset>
    ${subscriptionPanel}
@@ -183,13 +185,19 @@ $('probeBtn').onclick=async()=>{
  }catch(e){$('statusMsg').textContent=e.message}
 }
 ${playlistBatchesJs}
-$('wyBtn').onclick=async()=>{
- const input=$('wyInput').value.trim()
+${playlistSearchJs}
+function showPlaylistMessage(message){
+ $('wyMsg').hidden=false
+ $('wyMsg').textContent=message
+}
+bindPlaylistSearch(call,importNeteaseByInput,subscriptions.lock,showPlaylistMessage)
+$('wyBtn').onclick=()=>importNeteaseByInput($('wyInput').value.trim())
+async function importNeteaseByInput(input){
  subscriptions.lock(true)
- $('wyMsg').hidden=false;$('wyMsg').textContent='正在读取网易云歌单并匹配曲目…'
+ showPlaylistMessage('正在读取网易云歌单并匹配曲目…')
  try{
-  await importBatches(next=>call('importNetease',{input,next}),message=>{$('wyMsg').textContent=message},()=>true)
- }catch(e){$('wyMsg').textContent=e.message}
+  await importBatches(next=>call('importNetease',{input,next}),showPlaylistMessage,()=>true)
+ }catch(e){showPlaylistMessage(e.message)}
  finally{subscriptions.lock(false)}
 }
 </script></body></html>`
