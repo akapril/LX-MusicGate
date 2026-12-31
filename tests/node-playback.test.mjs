@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Readable} from 'node:stream'
+import {setImmediate as nextTurn} from 'node:timers/promises'
 import {createLXStream} from '../src/lx/lx-stream.mjs'
 
 const url='https://audio.kuwo.cn/track.mp3?token=fixture'
@@ -64,4 +65,66 @@ test('a failed mode write keeps the last saved enabled state, mode and cache',as
  assert.equal(player.enabled,true)
  assert.equal(player.diagnostics().cache.cache,1)
  assert.equal((await player.stream(req(),row,direct)).status,302)
+})
+
+const other={...row,source:'tx',sourceId:'99',refs:{mid:'99'}}
+const lookup=(id,priority=0,qualitys=['128k'])=>({
+ id,priority,profile:{sources:{tx:qualitys}},
+ script:`lx.on("request",({info})=>new Promise((ok,fail)=>{
+  lx.request("https://resolve.example.org/${id}?q="+info.type,{},(e,r,b)=>e||!b?.url?fail(Error("miss")):ok(b.url))
+ }))
+ lx.send("inited",{status:true,sources:{tx:{actions:["musicUrl"],qualitys:${JSON.stringify(qualitys)}}}})`
+})
+const media=id=>'https://cdn.example.org/'+id+'.mp3'
+const resolved=id=>reply(200,{'content-type':'application/json'},JSON.stringify(id?{url:media(id)}:{}))
+const scripted=(scripts,open,quality='128k')=>createLXStream({
+ enabled:true,getConfig:()=>({mode:'lx',quality,scripts}),open
+})
+
+test('a stalled first script leaves time for the next script and is counted once',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const started=Promise.withResolvers()
+ const scripts=[lookup('slow'),lookup('backup',1)]
+ const player=scripted(scripts,async(target,{signal})=>{
+  if(new URL(target).pathname==='/backup')return resolved('ok')
+  started.resolve(signal)
+  return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+ })
+ const pending=player.resolve(other)
+ const signal=await started.promise
+ t.mock.timers.tick(3000)
+ await nextTurn()
+ const stopped=signal.aborted
+ if(!stopped)t.mock.timers.tick(3500)
+ assert.equal(await pending,media('ok'))
+ assert.ok(stopped)
+ assert.equal(player.scriptStats(scripts[0]).total,1)
+ assert.equal(player.scriptStats(scripts[0]).lastFailure,'timeout')
+})
+
+test('after CDN rejection the refresh prefers a different enabled script without changing priorities',async()=>{
+ const scripts=[lookup('bad'),lookup('good',1)],calls=[]
+ const player=scripted(scripts,async target=>{
+  const {pathname,hostname}=new URL(target)
+  calls.push(pathname)
+  if(hostname==='resolve.example.org')return resolved(pathname.slice(1))
+  return pathname==='/bad.mp3'?reply(403):reply()
+ })
+ assert.equal(await player.resolve(other),media('bad'))
+ const res=await player.stream(req(),other)
+ assert.equal(await res.text(),'ID3')
+ assert.deepEqual(calls,['/bad','/bad.mp3','/good','/good.mp3'])
+ assert.deepEqual(scripts.map(s=>s.id),['bad','good'])
+ assert.equal(await player.resolve(other),media('good'))
+})
+
+test('automatic quality still tries a playable middle bitrate after both edge choices fail',async()=>{
+ const attempts=[]
+ const player=scripted([lookup('three',0,['flac','320k','128k'])],async target=>{
+  const q=new URL(target).searchParams.get('q')
+  attempts.push(q)
+  return resolved(q==='320k'&&q)
+ },'auto')
+ assert.equal(await player.resolve(other),media('320k'))
+ assert.deepEqual(attempts,['flac','128k','320k'])
 })

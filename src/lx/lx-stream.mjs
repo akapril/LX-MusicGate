@@ -95,7 +95,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
  }
 
  async function tryPlayRow(req,row,{sample,canRedirect=false,sourceLabel='lx-stream',allowOgg=true,deferOgg=false,finished}){
-  let lastUrl
+  let lastUrl,failedScript
   const details={}
   const selected=response=>{
    if(!finished?.()){
@@ -112,7 +112,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
     sample.retried=true
    }
    const targetUrl=await waitForLookup(req.signal,sample.audioDeadline,()=>
-    resolve(row,{details,bypassCache:attempt>0,failedUrl:lastUrl}))
+    resolve(row,{details,bypassCache:attempt>0,failedUrl:lastUrl,failedScript}))
    if(req.signal?.aborted)return new Response(null,{status:499,headers:privateHeaders})
    if(!targetUrl||targetUrl===lastUrl||finished?.())return null
    lastUrl=targetUrl
@@ -133,7 +133,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
     if(result?.deferredOgg)return selected(result)
     if(result?.isOgg)return null
     if(!result.retryable)return null
-    evict(row,targetUrl)
+    failedScript=evict(row,targetUrl)
    }catch(error){
     if(req.signal?.aborted)return new Response(null,{status:499,headers:privateHeaders})
     history.record(row,started,{url:targetUrl,mode:'proxy',ok:false,reason:failure(error)})

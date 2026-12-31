@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto'
 import {failure} from '../shared/diagnostics.js'
-import {resolveWithinBudget} from '../shared/playback-policy.js'
+import {resolveWithinBudget,waitForLookup} from '../shared/playback-policy.js'
 import {enabledScripts} from './lx-scripts.js'
 import {selectScript} from './panel-library.mjs'
 import {openPublic,isOggStream} from './stream-http.mjs'
@@ -11,6 +11,7 @@ const urlTtlMs=15*60*1000
 const failTtlMs=10*1000
 const hedgeDelayMs=350
 const preferHighGraceMs=250
+const scriptSliceMs=2500
 const maxCacheEntries=200
 // Each auto-quality lookup can race two of the eight LX execution slots.
 const maxWarmTracks=3
@@ -53,7 +54,11 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
  }
  function evict(row,url){
   const key=cacheKey(row)
-  if(cache.get(key)?.url===url)cache.delete(key)
+  const hit=cache.get(key)
+  if(hit&&hit.url===url){
+   cache.delete(key)
+   return hit.scriptId
+  }
  }
 
  const qualityRank=['flac24bit','flac','320k','128k']
@@ -102,7 +107,7 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
   const pending=new Map()
   const tryOrder=[firstQuality,fallbackQuality]
   let fallbackWinner=null
-  return await new Promise(done=>{
+  const best=await new Promise(done=>{
    const settle=value=>{
     if(finished)return
     finished=true
@@ -152,6 +157,27 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
     }
    },hedgeDelayMs)
   })
+  if(best||cfg.signal.aborted)return best
+  // Keep the quick two-way race on normal starts. Only after both miss try
+  // intermediate qualities declared by this script, one at a time.
+  for(const q of candidates.slice(1,-1)){
+   const hit=await resolveSingle(cfg,profile,row,q)
+   if(hit)return hit
+  }
+  return null
+ }
+
+ async function attemptScript(cfg,profile,row,candidates,hasBackup){
+  if(!hasBackup)return resolveWithRace(cfg,profile,row,candidates)
+  // A stalled script must not consume the whole shared resolution deadline.
+  const local=new AbortController()
+  const signal=AbortSignal.any([cfg.signal,local.signal])
+  try{
+   const hit=await waitForLookup(signal,Date.now()+scriptSliceMs,()=>
+    resolveWithRace({...cfg,signal},profile,row,candidates))
+   if(hit===undefined&&!cfg.signal.aborted)throw new DOMException('Script timed out','TimeoutError')
+   return hit
+  }finally{local.abort()}
  }
 
  async function resolve(row,options={}){
@@ -169,7 +195,7 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
    if(options.details)Object.assign(options.details,{reason,cacheHit:info.mode==='cache'})
   }
  }
- async function resolveUrl(row,{bypassCache=false,failedUrl,prewarm=false},info){
+ async function resolveUrl(row,{bypassCache=false,failedUrl,failedScript,prewarm=false},info){
   if(!row||!available())return null
   const cfg=getConfig()
   const scripts=enabledScripts(cfg,getProfile?.(),row.source)
@@ -193,7 +219,7 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
    const url=await active
    if(url||gen!==epoch)return url
    // A speculative miss must not block playback. Concurrent listeners share the retry.
-   return resolveUrl(row,{bypassCache,failedUrl},info)
+   return resolveUrl(row,{bypassCache,failedUrl,failedScript},info)
   }
   const miss=()=>{
    if(prewarm||gen!==epoch)return null
@@ -201,12 +227,12 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
    failCache.set(key,Date.now()+failTtlMs)
    return null
   }
-  const remember=({quality,url})=>{
+  const remember=({quality,url,scriptId})=>{
    failCache.delete(key)
    if((cfg?.quality||'auto')==='auto')lastQuality.set(row.source,quality)
    cache.delete(key)
    if(cache.size>=maxCacheEntries)cache.delete(cache.keys().next().value)
-   cache.set(key,{url,until:Date.now()+urlTtlMs})
+   cache.set(key,{url,scriptId,until:Date.now()+urlTtlMs})
    return url
   }
   let activeEntry,attemptStart
@@ -227,19 +253,23 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
    }
    const started=Date.now()
    let winner=null,ogg=null
-   for(const entry of health.order(row.source,scripts)){
+   const ordered=health.order(row.source,scripts)
+   // Move a script whose URL was rejected to the end of this refresh only.
+   if(failedScript)ordered.sort((a,b)=>Number(a.id===failedScript)-Number(b.id===failedScript))
+   for(const [index,entry] of ordered.entries()){
     const {script,profile}=entry
     const candidates=qualityCandidates(cfg,profile,row.source)
     activeEntry=entry
     attemptStart=Date.now()
     let reason
     const onFailure=error=>{if(failure(error)==='timeout')info.reason=reason='timeout'}
-    const hit=await resolveWithRace({...cfg,script,onFailure,signal,failedUrl},profile,row,candidates).catch(onFailure)
+    const hit=await attemptScript({...cfg,script,onFailure,signal,failedUrl},profile,row,candidates,index+1<ordered.length).catch(onFailure)
     activeEntry=null
     if(gen!==epoch||signal.aborted)return null
     // Count the script once, even when multiple qualities were tried.
     if(!prewarm)health.record(row.source,entry,!!hit,{ms:Date.now()-attemptStart,reason})
     if(!hit)continue
+    hit.scriptId=entry.id
     if(isOggStream('',hit.url)){
      ogg??=hit
      continue
