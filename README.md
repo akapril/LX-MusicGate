@@ -1,51 +1,46 @@
 # LX-MusicGate
 
-以 LX 自定义音源脚本为核心、支持多音源扩展的 OpenSubsonic 音乐网关。
+把洛雪自定义音源（`.js`）、本地曲库和 WebDAV 接入 Subsonic / OpenSubsonic 播放器。支持多用户、搜索点播、同步歌词、每日推荐和网易云公开歌单订阅。
 
-## 协议与音源
-
-- **协议**：Subsonic / OpenSubsonic API（客户端连接地址勿追加 `/rest`）
-- **音源**：洛雪自定义源脚本（`.js`）、本地/WebDAV 音乐库、授权适配接口、网易云公开歌单导入与订阅
-- **特性**：多用户数据隔离、每日推荐、搜索与点播、排行榜定时刷新、封面与同步歌词、SSRF 防护
-
-## 目录与入口
-
-| 路径 | 用途 |
-| --- | --- |
-| `src/server/` | Node HTTP 服务、Subsonic 路由 |
-| `src/cloud/` | Cloudflare Workers、D1 逻辑、云端配对入口与 WASM 运行时 |
-| `src/functiongraph/` | 可选的华为云事件函数入口 |
-| `src/settings/` | 设置界面、面板接口与鉴权 |
-| `src/lx/` | LX 脚本运行、曲目解析、播放与转码 |
-| `src/providers/` | 音乐平台搜索、榜单、公开歌单及公版录音 |
-| `src/library/` | 收藏与歌单、本地曲库、WebDAV、授权曲库和导入 |
-| `src/shared/` | 平台定义、目录协议、诊断、曲目匹配、歌词和播放地址处理 |
-| `tests/`、`scripts/`、`assets/` | 自动化测试、维护脚本和测试音频 |
-
-根目录保留兼容入口和 `cloud-schema.sql`，现有 Wrangler 配置可继续使用。修改业务逻辑请进入 `src/`。运行数据仍存放在项目根目录的 `data/`。
+[一键部署](#一键部署) · [连接播放器](#连接播放器) · [管理后台](#管理后台) · [歌单与备份](#歌单与备份) · [播放诊断](#播放诊断) · [开发与测试](#目录与入口)
 
 ## 部署方式
 
 ### 一键部署
 
-在仓库根目录运行一条命令。建议使用 Node.js 24 LTS，脚本会在缺少依赖时自动安装。首次使用会生成主账号 `lx` 的随机密码。完成后终端显示服务器和管理后台地址，密码在本机 `.release/setup/login.txt`。已有密码会继续使用。
+在仓库根目录选择一条命令执行。建议使用 Node.js 24 LTS 和 npm，脚本会自动安装缺少的项目依赖。
 
-| 目标 | 命令 | 前提 |
-| --- | --- | --- |
-| 本机 Node | `npm run setup:node` | 已安装 FFmpeg，默认仅本机访问 |
-| Docker / NAS | `npm run setup:docker` | 有 Docker Compose，端口 18726 可用 |
-| Cloudflare Workers + D1 | `npm run setup:cloud` | 已登录 Wrangler，已开通 workers.dev 子域 |
-| FunctionGraph 独立版 | `npm run setup:functiongraph` | 预先登录 KooCLI 和 Wrangler，使用函数临时存储和独立 HTTPS 入口 |
-| 华为云辅助函数 | `npm run setup:huawei` | 已配置 KooCLI，已安装 zip 和 unzip |
-| Node + Cloudflare + 华为云 | `npm run setup:all` | 同时满足上述三个服务的条件 |
+| 适用场景 | 命令 | 运行位置与数据 | 准备工作 |
+| --- | --- | --- | --- |
+| 云端长期使用 | `npm run setup:cloud` | Cloudflare Workers + D1 | 登录 Wrangler，启用 workers.dev |
+| NAS 或自有服务器 | `npm run setup:docker` | Docker 容器，数据保存在宿主机 `data/` | 安装 Docker Compose，默认端口 18726 |
+| 本机试用与开发 | `npm run setup:node` | Node.js 进程，数据保存在 `data/` | 安装 FFmpeg，默认仅本机访问 |
+| 华为云函数体验 | `npm run setup:functiongraph` | FunctionGraph + Cloudflare Worker，数据暂存于 `/tmp` | 登录 KooCLI 和 Wrangler，启用 workers.dev，安装 zip 和 unzip |
 
-单端加上 `-- --with-huawei` 可自动接入辅助函数，例如 `npm run setup:cloud -- --with-huawei`。会在华为云创建专用身份和密钥，权限仅限同步调用目标函数。云资源按各平台实际用量计费。[查看首次登录、更新和停止方法](docs/release.md#一键安装)
+- **远程访问本机或 NAS**　参见 [Tailscale 私网访问与公网分享](docs/tailscale.md)。运行音乐服务的设备需要保持在线。
+- **[FunctionGraph 独立版](docs/functiongraph-standalone.md)**　部署后可以关闭本地电脑。音乐服务运行在华为云，HTTPS 入口和音频转发仍依赖 Cloudflare。尚未验证可长期免费使用的纯华为云公网入口。主账号密码保存在函数加密配置中，实例回收或更新可能清空歌单、音源和额外账号，请定期导出备份。
 
-客户端选择 Subsonic 或 OpenSubsonic，填入服务器根地址、用户名和密码。管理后台在同一地址的 `/settings`。华为云辅助函数自身没有音乐账号或播放器入口。
+云资源按各平台实际用量计费。首次安装、更新和停止服务详见[部署指南](docs/release.md#一键安装)。
 
-**[FunctionGraph 独立版](docs/functiongraph-standalone.md)** 自带音乐服务和管理后台，独立 Cloudflare Worker 提供 HTTPS 入口和音频转发。无需现有 Node 服务、D1 或另购 API 网关。主账号密码加密保存在函数配置中，其他数据保存在实例的 `/tmp`，实例回收后可能全部丢失。请及时导出备份。
+### 连接播放器
 
-下面保留各平台的手动配置方式。
+1. 安装完成后查看终端显示的服务器地址。主账号为 `lx`，安装脚本沿用已有密码，未配置时自动生成。
+2. 打开本机的 `.release/setup/login.txt` 查看登录信息。FunctionGraph 独立版使用 `.release/setup/standalone/login.txt`。文件含明文密码，请勿分享。
+3. 在播放器中选择 Subsonic 或 OpenSubsonic，填写服务器根地址、用户名和密码。地址末尾不要添加 `/rest`。
+4. 在浏览器中打开同一地址下的 `/settings`，登录后管理音源、账号和歌单。
+
+### 华为云 FunctionGraph 辅助节点（可选）
+
+`npm run setup:huawei` 只创建辅助函数，不提供播放器登录地址。需要先配置 KooCLI 并安装 zip 和 unzip。
+
+给 Node、Docker 或 Cloudflare 接入辅助函数时，在对应安装命令后加 `-- --with-huawei`，例如 `npm run setup:cloud -- --with-huawei`。脚本会创建仅可调用目标函数的专用 IAM 身份和密钥。`npm run setup:all` 同时部署 Node、Cloudflare 和辅助函数，不包含 Docker 或 FunctionGraph 独立版。
+
+Node 和 Cloudflare 可共用一个函数，辅助五平台搜索、四平台歌词与榜单、酷我播放地址解析。默认关闭，节点不可用时自动回到原链路。现有账号、数据库、音源脚本和音频流保留在原服务。
+
+运行 `npm run build:functiongraph` 生成 `dist/functiongraph.zip`。推荐用华为云同步调用接口直接访问函数，无需另购 API 网关。配置完成后，在「播放诊断」中点击「测试节点」。详见[部署与验证指南](docs/functiongraph.md)。
+
+<details>
+<summary>手动部署与环境变量（Docker、Node.js、Cloudflare）</summary>
 
 ### Docker
 
@@ -71,7 +66,7 @@ Node.js 和 Docker 版的设置页使用与 Subsonic 客户端相同的用户名
 | `USERS_JSON` | 额外账号 JSON，如 `{"alice":"password"}` | 空 |
 | `PORT` | 监听端口 | `18726` |
 | `LX_HOST` | 监听地址 | Docker 内 `0.0.0.0` / 本地 `127.0.0.1` |
-| `LX_TAILSCALE_SERVE` | 是否自动启动 `tailscale serve` | Docker 内 `0` |
+| `LX_TAILSCALE_SERVE` | 设为 `0` 可关闭随服务启动的 `tailscale serve` | 一键安装 Node 和 Docker 均为 `0` |
 | `LX_OGG_TRANSCODE` | 是否使用 `ffmpeg` 将 Ogg 转码为 MP3 | `1` |
 | `LX_CHART_REFRESH_MS` | 榜单刷新间隔（毫秒） | `1800000` |
 
@@ -102,15 +97,15 @@ npx wrangler secret put USERS_JSON -c wrangler.cloud.jsonc   # 可选
 npx wrangler deploy -c wrangler.cloud.jsonc
 ```
 
-### 华为云 FunctionGraph 辅助节点（可选）
-
-Node 和 Cloudflare 可共用一个函数，辅助五平台搜索、四平台歌词与榜单、酷我播放地址解析。默认关闭，节点不可用时自动回到原链路。现有账号、数据库、音源脚本和音频流保留在原服务。
-
-运行 `npm run build:functiongraph` 生成 `dist/functiongraph.zip`。推荐用华为云同步调用接口直接访问函数，无需另购 API 网关。配置完成后，在「播放诊断」中点击「测试节点」。详见[部署与验证指南](docs/functiongraph.md)。
+</details>
 
 ### 一键更新
 
 已部署 macOS launchd 服务和两个 Worker 时，可按[本地发布指南](docs/release.md)配置发布环境。先用 `npm run release:check` 预检，再用 `npm run release` 测试、推送并更新两端。也可以单独执行 `npm run deploy:node` 或 `npm run deploy:cloud`。用 `npm run rollback` 恢复上一次发布前的程序版本，保留业务数据。
+
+## 协议与音源
+
+服务提供 Subsonic / OpenSubsonic API。除洛雪脚本外，还支持本地和 WebDAV 曲库、授权适配接口及网易云公开歌单导入。服务按用户隔离数据，支持定时刷新排行榜、获取封面与同步歌词，并提供 SSRF 防护。
 
 ## 管理后台
 
@@ -191,6 +186,22 @@ Node 服务运行时每分钟检查到期任务。Cloud 通过 Cron 推进后台
 同一脚本在同一平台 60 秒内连续解析失败 3 次后，系统会优先尝试其他可用脚本。降级最多持续 60 秒，成功或点击「重置熔断」会恢复原顺序。系统始终保留最后一个可用脚本，不改写手动排序。
 
 单次播放地址解析限时 6.5 秒，音频代理从连接到收到首个非空数据块限时 8 秒，开始传输后解除启动计时。链接失效时每次起播最多刷新一次，重新解析出相同失效链接时不会重复打开。遇到限流、无效 Range 或连接超时，不重复刷新地址。
+
+## 目录与入口
+
+| 路径 | 用途 |
+| --- | --- |
+| `src/server/` | Node HTTP 服务、Subsonic 路由 |
+| `src/cloud/` | Cloudflare Workers、D1 逻辑、云端配对入口与 WASM 运行时 |
+| `src/functiongraph/` | 华为云辅助函数、独立音乐服务和 HTTPS 转发入口 |
+| `src/settings/` | 设置界面、面板接口与鉴权 |
+| `src/lx/` | LX 脚本运行、曲目解析、播放与转码 |
+| `src/providers/` | 音乐平台搜索、榜单、公开歌单及公版录音 |
+| `src/library/` | 收藏与歌单、本地曲库、WebDAV、授权曲库和导入 |
+| `src/shared/` | 平台定义、目录协议、诊断、曲目匹配、歌词和播放地址处理 |
+| `tests/`、`scripts/`、`assets/` | 自动化测试、维护脚本和测试音频 |
+
+根目录保留兼容入口和 `cloud-schema.sql`，现有 Wrangler 配置可继续使用。修改业务逻辑请进入 `src/`。Node 和 Docker 的运行数据默认存放在项目根目录的 `data/`。
 
 ## 测试
 
