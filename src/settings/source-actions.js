@@ -60,6 +60,13 @@ const lxRedirect=byId('lxRedirect')
 const lxMatch=byId('lxMatch')
 const lxStream=byId('lxStream')
 const lxStreamMode=byId('lxStreamMode')
+let savedStream
+function showStreamState(response){
+ const mode=['auto','redirect'].includes(response.lxStreamMode)?response.lxStreamMode:'proxy'
+ savedStream={lxStream:response.lxStream===true,lxStreamMode:mode}
+ lxStream.checked=savedStream.lxStream
+ lxStreamMode.value=mode
+}
 function renderLXRedirect(response={}){
  const available=response.lxRedirectAvailable===true
  byId('lxRedirectPanel').hidden=!available
@@ -69,24 +76,23 @@ function renderLXRedirect(response={}){
  notice('lxMatchMessage','')
  const streamAvailable=response.lxStreamAvailable===true
  byId('lxStreamPanel').hidden=!streamAvailable
- lxStream.checked=streamAvailable&&response.lxStream===true
- lxStreamMode.value=response.lxStreamMode==='redirect'?'redirect':'proxy'
+ showStreamState(streamAvailable?response:{})
  notice('lxStreamMessage','')
 }
 async function saveLXStream(){
  if(byId('lxStreamPanel').hidden)return
- const id=version,enabled=lxStream.checked,mode=lxStreamMode.value==='redirect'?'redirect':'proxy'
+ const id=version,enabled=lxStream.checked,mode=lxStreamMode.value
  notice('lxStreamMessage','正在保存在线点播设置…')
  busy(true)
  try{
   const result=await send('setLXStream',{enabled,mode})
   if(id!==version)return
-  if(result.lxStream!==enabled)fail('未能确认在线点播设置，请刷新页面。')
-  lxStreamMode.value=result.lxStreamMode==='redirect'?'redirect':'proxy'
+  if(result.lxStream!==enabled||result.lxStreamMode!==mode)fail('未能确认在线点播设置，请刷新页面。')
+  showStreamState(result)
   notice('lxStreamMessage',lxMessage(result.message,(enabled?'已开启':'已关闭')+'自定义源在线点播。'))
  }catch(e){
   if(id!==version)return
-  lxStream.checked=!enabled
+  showStreamState(savedStream)
   notice('lxStreamMessage',lxMessage(errorText(e),'未能保存在线点播设置，请重试。'),'err')
  }finally{if(id===version)busy(false)}
 }

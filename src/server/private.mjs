@@ -80,7 +80,7 @@ const server=http.createServer(async(req,res)=>{
    chunks.push(chunk)
   }
   const headers=new Headers()
-  for(const k of ['content-type','range','origin','access-control-request-method','access-control-request-headers'])if(req.headers[k])headers.set(k,req.headers[k])
+  for(const k of ['content-type','range','if-range','user-agent','origin','access-control-request-method','access-control-request-headers'])if(req.headers[k])headers.set(k,req.headers[k])
   if(adapter){
    if(!['GET','HEAD'].includes(method)){res.writeHead(405).end();return}
    const auth=req.headersDistinct.authorization

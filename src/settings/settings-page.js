@@ -98,12 +98,13 @@ ${settingsHeader}
           <input type="checkbox" role="switch" id="lxStream" aria-describedby="lxStreamHint"><span class="switch"></span>
         </label>
         <label class="line quality"><strong>播放方式</strong>
-          <select id="lxStreamMode">
+          <select id="lxStreamMode" aria-describedby="lxStreamHint">
+            <option value="auto">自动选择（按客户端和音源）</option>
             <option value="proxy">服务端代理（推荐，兼容 iOS 客户端）</option>
             <option value="redirect">HTTPS 302 直连</option>
           </select>
         </label>
-        <p class="note" id="lxStreamHint">自动补充在线封面与 LRC 歌词，支持 Range 拖动进度与失败重试。</p>
+        <p class="note" id="lxStreamHint">服务端代理支持拖动进度和失败重试。自动模式优先直连部分平台的 HTTPS 音频，拖动进度及识别到的苹果原生播放器使用代理。直连失败时请切回代理。</p>
         <button type="button" id="testLXStream" aria-describedby="lxStreamHint">测试在线解析</button>
         <div id="lxStreamMessage" role="status" aria-live="polite" hidden></div>
       </section>

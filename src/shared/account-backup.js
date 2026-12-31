@@ -83,7 +83,7 @@ function validate(b){
  if(b.settings!==undefined){
   const s=b.settings
   check(fields(s,['display','quality','streamMode'])&&fields(s.display,['titleSuffix','includeChartsInPlaylists','enabledCharts'])&&validDisplay(s.display))
-  check(['proxy','redirect'].includes(s.streamMode)&&['auto','128k','320k','flac','flac24bit'].includes(s.quality))
+  check(['auto','proxy','redirect'].includes(s.streamMode)&&['auto','128k','320k','flac','flac24bit'].includes(s.quality))
  }
 }
 export function fromStorage({tracks,playlists,stars,stats,marks,queue}){
@@ -115,6 +115,8 @@ export async function accountBackup(request,username,store){
   }
   check(request.action==='restoreBackup'&&request.confirm===true)
   if(request.restoreSettings===true)check(b.settings)
+  if(request.restoreSettings&&b.settings?.streamMode==='auto'&&!store.autoPlayback)
+   return fail('当前服务不支持自动播放模式，请取消恢复全局设置后再试。')
   const settings=request.restoreSettings===true?{...b.settings,display:displaySettings(b.settings.display)}:null
   await store.merge(b,settings)
   return ok({message:'已补入缺失的数据，保留了已有记录。'+(settings?'已恢复全局显示、音质和播放方式。':'')})

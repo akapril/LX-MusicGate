@@ -130,7 +130,7 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
  if(!testing)try{
   const rawStream=JSON.parse(read(lxStreamFile))
   if(typeof rawStream==='boolean')savedStream={enabled:rawStream,mode:'proxy'}
-  else if(rawStream&&typeof rawStream==='object')savedStream={enabled:rawStream.enabled===true,mode:rawStream.mode==='redirect'?'redirect':'proxy'}
+  else if(rawStream&&typeof rawStream==='object')savedStream={enabled:rawStream.enabled===true,mode:['auto','redirect'].includes(rawStream.mode)?rawStream.mode:'proxy'}
  }catch{}
  const lxStream=createLXStream({getConfig:()=>current,getProfile:()=>profile,enabled:savedStream?.enabled===true,mode:savedStream?.mode||'proxy',
   persist:value=>{if(!testing)atomic(lxStreamFile,value)},fallbackSearch,transcodeOgg,helper})
@@ -270,6 +270,7 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
   const data=accountCollection(username)?.backup
   if(!data)return null
   return {
+   autoPlayback:true,
    read:data.read,
    settings:()=>({display,quality:current.quality||'auto',streamMode:lxStream.mode}),
    merge(records,options){
@@ -451,11 +452,11 @@ export function createPanel({accessInfo,dataDir,pass,collectionsFor,testing=fals
   }
   if(data.action==='setLXStream'){
    if(typeof data.enabled!=='boolean')return fail('请选择是否开启自定义源在线点播。')
-   if(data.mode!==undefined&&!['proxy','redirect'].includes(data.mode))return fail('请选择有效的播放方式。')
+   if(data.mode!==undefined&&!['auto','proxy','redirect'].includes(data.mode))return fail('请选择有效的播放方式。')
    try{
     const state=lxStream.set(data.enabled,data.mode)
     if(!state)return fail('请先在「自定义 LX」中保存脚本，再开启在线点播。')
-    return send({ok:true,...state,message:state.lxStream?'已开启自定义源在线点播（'+(state.lxStreamMode==='redirect'?'302 直连':'服务端代理')+'）。':'已关闭自定义源在线点播。'})
+    return send({ok:true,...state,message:state.lxStream?'已开启自定义源在线点播（'+({auto:'自动选择',redirect:'302 直连',proxy:'服务端代理'})[state.lxStreamMode]+'）。':'已关闭自定义源在线点播。'})
    }catch{return fail('保存失败，原设置未变。',500)}
   }
   if(data.action==='testLXStream'){
