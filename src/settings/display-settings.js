@@ -20,15 +20,24 @@ export const chartNames={
  ...Object.fromEntries([...neteaseCharts,...kugouCharts].map(c=>[c.id,c.name]))
 }
 
+const catalogDefaults={dedupeTracks:false,includePoolInSearch:true}
+
 export function displaySettings(raw={},suffix=false){
- return {
+ const display={
   includeChartsInPlaylists:raw?.includeChartsInPlaylists!==false,
   titleSuffix:typeof raw?.titleSuffix==='boolean'?raw.titleSuffix:suffix,
   enabledCharts:Object.keys(chartNames).filter(id=>!Array.isArray(raw?.enabledCharts)||raw.enabledCharts.includes(id))
  }
+ // Keep legacy JSON and backups unchanged until a toggle is explicitly saved.
+ for(const [key,fallback] of Object.entries(catalogDefaults)){
+  if(typeof raw?.[key]==='boolean')display[key]=raw[key]
+  else Object.defineProperty(display,key,{value:fallback,writable:true,configurable:true})
+ }
+ return display
 }
 
 export function validDisplay(raw){
  return typeof raw?.includeChartsInPlaylists==='boolean'&&typeof raw.titleSuffix==='boolean'&&
+  Object.keys(catalogDefaults).every(key=>!Object.hasOwn(raw,key)||typeof raw[key]==='boolean')&&
   Array.isArray(raw.enabledCharts)&&raw.enabledCharts.every(id=>typeof id==='string'&&Object.hasOwn(chartNames,id))
 }
