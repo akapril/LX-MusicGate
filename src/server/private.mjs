@@ -4,6 +4,8 @@ import {accessReader} from './access-links.mjs'
 import {readFileSync,existsSync,mkdirSync} from 'node:fs'
 import {Readable} from 'node:stream'
 import {pipeline} from 'node:stream/promises'
+import {gzip} from 'node:zlib'
+import {promisify} from 'node:util'
 import {startServe} from './foreground-serve.mjs'
 import {once} from 'node:events'
 import worker,{publicTrack,streamPublic} from './worker.js'
@@ -58,6 +60,16 @@ if(!testing){
   finally{setTimeout(sync,60000).unref()}
  }
  setTimeout(sync,15000).unref()
+}
+const gzipAsync=promisify(gzip)
+const compressibleType=/^(?:application\/(?:json|xml|javascript)|text\/)/i
+function acceptsGzip(header){
+ return typeof header==='string'&&header.split(',').some(part=>{
+  const [name,...params]=part.trim().toLowerCase().split(';')
+  if(name!=='gzip')return false
+  const q=params.map(p=>p.trim()).find(p=>p.startsWith('q='))
+  return !q||Number(q.slice(2))>0
+ })
 }
 const providerSearch=rawProviderSearch?panel.search(rawProviderSearch):null
 const server=http.createServer(async(req,res)=>{
@@ -117,7 +129,27 @@ const server=http.createServer(async(req,res)=>{
    const reqUser=(qp.get('u')||'').replace(/[\x00-\x1f\x7f\s]/g,'').slice(0,16)
    console.log(new Date().toISOString(),method,safePath,response.status,Date.now()-started+'ms','u='+reqUser,'c='+client,'f='+fmt,'folder='+folder,'qlen='+qlen,'hasId='+hasId+idTag+typeTag,'ct='+ct,...(src?['src='+src]:[]))
   }
-  res.writeHead(response.status,Object.fromEntries(response.headers))
+  const outHeaders=Object.fromEntries(response.headers)
+  const ct=outHeaders['content-type']||''
+  const canGzip=method!=='HEAD'&&response.status===200&&response.body&&
+   !outHeaders['content-encoding']&&!outHeaders['content-range']&&
+   compressibleType.test(ct)&&acceptsGzip(req.headers['accept-encoding'])
+  if(canGzip){
+   const raw=Buffer.from(await response.arrayBuffer())
+   if(raw.length>=1024){
+    const packed=await gzipAsync(raw,{level:1})
+    if(packed.length<raw.length){
+     outHeaders['content-encoding']='gzip'
+     outHeaders['content-length']=String(packed.length)
+     const vary=outHeaders['vary']
+     outHeaders['vary']=vary?(vary.toLowerCase().includes('accept-encoding')?vary:vary+', Accept-Encoding'):'Accept-Encoding'
+     res.writeHead(response.status,outHeaders).end(packed);return
+    }
+   }
+   outHeaders['content-length']=String(raw.length)
+   res.writeHead(response.status,outHeaders).end(raw);return
+  }
+  res.writeHead(response.status,outHeaders)
   if(response.body&&method!=='HEAD')await pipeline(Readable.fromWeb(response.body),res)
   else res.end()
  }catch{

@@ -5,7 +5,7 @@ import {kugouCharts,neteaseCharts} from '../settings/display-settings.js'
 
 export const poolDay=86400000
 export const poolDue=({updatedAt},now=Date.now())=>!(Date.parse(updatedAt)>now-poolDay)
-export const poolActions=new Set(['getAlbumList','getAlbumList2','getArtists','getArtist','getAlbum','getScanStatus'])
+export const poolActions=new Set(['getAlbumList','getAlbumList2','getArtists','getArtist','getAlbum','getIndexes','search','search2','search3','getScanStatus'])
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32)
 const norm=s=>s.normalize('NFKC').toLowerCase().replace(/\s+/gu,'')
 const sources=['kw','tx','kg','wy']

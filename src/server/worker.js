@@ -190,7 +190,9 @@ export default {async fetch(req,env){
  const songs=[...demoSongs,...localSongs,...(env.panel?.serviceTracks?.()||[])]
  const dailyCover=action==='getCoverArt'&&get('id')===dailyId
  const routed=dailyCover?'getPlaylist':action==='startScan'?'getScanStatus':action
- if(poolActions.has(routed)||routed==='getSong'){
+ const isSearch=['search','search2','search3'].includes(routed)
+ const includePool=(poolActions.has(routed)&&(!isSearch||(!scope?.rows?.length&&!['local','service'].includes(scope?.selected||''))))||routed==='getSong'
+ if(includePool){
   const pool=env.panel?.discoveryPool?.()
   const tracks=routed==='getSong'?[env.panel?.findPoolTrack?.(get('id'))].filter(Boolean):pool?.tracks
   if(tracks?.length)charts=[...charts,{id:'discovery',updated:pool.updatedAt,tracks}]

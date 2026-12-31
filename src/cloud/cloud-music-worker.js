@@ -176,7 +176,8 @@ export default {
   if(action==='getScanStatus'||action==='startScan'){
    const charts=await visibleCharts()
    const pool=action==='getScanStatus'?(await loadPool(db)).rows:[]
-   const count=new Set([...charts.flatMap(c=>c.tracks),...pool].map(t=>t.id)).size
+   const saved=action==='getScanStatus'?(await db.prepare('SELECT id FROM user_tracks WHERE username=?').bind(currentUser).all()).results||[]:[]
+   const count=new Set([...charts.flatMap(c=>c.tracks),...pool,...saved].map(t=>t.id)).size
    return reply({scanStatus:{scanning:false,count}})
   }
 
@@ -215,6 +216,11 @@ export default {
     if(ctx?.waitUntil)ctx.waitUntil(resolveWithFallback(db,remote[0],ctx,{prewarm:true}).catch(()=>{}))
    }
    let hits=remote.length?remote.map(r=>({...toSong(r),remoteHit:true})):await ensureBaseSongs()
+   if(!remote.length&&!['local','service'].includes(selected||'')){
+    const ids=new Set(hits.map(s=>s.id))
+    const {rows,updatedAt}=await loadPool(db)
+    for(const row of rows)if(!ids.has(row.id))hits.push(toSong(row,updatedAt))
+   }
    if(selected&&selected!=='local')hits=hits.filter(s=>s.source===selected)
    const res=catalog(hits,action,get,stars)
    markStars(res,stars);return reply(res)

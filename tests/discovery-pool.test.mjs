@@ -35,16 +35,24 @@ async function checkCatalog(get,count){
  assert.equal((await get('getArtist?id='+artist.id)).artist.album[0].id,album.id)
  const song=(await get('getAlbum?id='+album.id)).album.song[0]
  assert.equal((await get('getSong?id='+song.id)).song.id,song.id)
+ assert.equal((await get('getIndexes?')).indexes.index[0].artist[0].name,'甲')
+ assert.equal((await get('search3?query=')).searchResult3.song[0].id,song.id)
  assert.equal((await get('getScanStatus?')).scanStatus.count,count)
 }
-test('Node exposes pool to discovery only',async()=>{
+test('Node exposes pool to discovery and empty search, not playlists or remote search',async()=>{
  let reads=0
+ const remoteTrack={...track,id:'lx-'+'2'.repeat(32),sourceId:'2',title:'远端'}
  const panel={binding:()=>false,lxStreamEnabled:true,lxCharts:async()=>[{id:'chart-a',name:'榜',tracks:[]}],
   discoveryPool:()=>{reads++;return {tracks:[track]}},findPoolTrack:id=>id===track.id?track:null}
- const get=client((await loadWorker()).default,{MUSIC_PASS:'test',collections:collection(':memory:',{recommendations:false}),panel,hideDemoTracks:true})
+ const get=client((await loadWorker()).default,{MUSIC_PASS:'test',collections:collection(':memory:',{recommendations:false}),panel,hideDemoTracks:true,providerSearch:async q=>q==='远端'?[remoteTrack]:[]})
  assert.equal((await get('getPlaylists?')).playlists.playlist.length,1)
  assert.equal(reads,0)
  await checkCatalog(get,1)
+ const afterEmpty=reads
+ assert.deepEqual((await get('search3?query=远端')).searchResult3.song.map(s=>s.title),['远端'])
+ assert.equal(reads,afterEmpty)
+ assert.deepEqual((await get('search3?query=本地 歌')).searchResult3.song,[])
+ assert.equal(reads,afterEmpty)
 })
 test('D1 pool stays separate from scripts and playlists, Cron throttles for 24h',async t=>{
  const sql=new DatabaseSync(':memory:')
@@ -89,6 +97,10 @@ test('D1 pool stays separate from scripts and playlists, Cron throttles for 24h'
  assert.equal(scans,0)
  await checkCatalog(get,100)
  assert.equal(scans,1)
+ sql.prepare("INSERT INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,added) VALUES('lx',?,?,?,?,?,?,?,?,?)")
+  .run('lx-'+'9'.repeat(32),'kw','9','已保存','乙','专',120,'{}','2026-12-31T00:00:00.000Z')
+ assert.equal((await get('getScanStatus?')).scanStatus.count,101)
+ assert.equal((await get('search3?query=&songCount=500')).searchResult3.song.length,101)
  let pending
  const cron=async()=>{await worker.scheduled({},env,{waitUntil:p=>{pending=p}});await pending}
  await cron()
