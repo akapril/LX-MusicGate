@@ -150,9 +150,11 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
 
  async function play(req,row,canRedirect,sample){
   const stored=playableAlternatives(row)
-  const alternatives=async()=>await waitForLookup(req.signal,sample.audioDeadline,()=>findFallbackRows(row,stored))||[]
+  const alternatives=async(signal=req.signal)=>await waitForLookup(signal,sample.audioDeadline,()=>findFallbackRows(row,stored))||[]
   const skipPrimary=!enabledScripts(getConfig(),getProfile?.(),row.source).length
-  const hedgeFallback=!skipPrimary&&row.source!=='kw'&&(stored.length>0||!!fallbackSearch)
+  const range=req.headers.get('range')
+  const seek=req.headers.has('if-range')||range&&!/^bytes=0-/i.test(range)
+  const hedgeFallback=!skipPrimary&&!seek&&(stored.length>0||row.source!=='kw'&&!!fallbackSearch)
   if(!hedgeFallback){
    let deferredOgg=null
    const primary=skipPrimary?null:await tryPlayRow(req,row,{sample,canRedirect,sourceLabel:'lx-stream',deferOgg:true})
@@ -172,12 +174,22 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
   }
   return await new Promise(done=>{
    let settled=false,deferredOgg=null,primaryDone=false,fallbackStarted=false,fallbackDone=false,hedgeTimer
+   // Only abort the losing audio connection and its listener. The resolver
+   // coalesces requests across users and may still have other listeners.
+   const branch=()=>{
+    const stop=new AbortController()
+    const signal=AbortSignal.any([req.signal,stop.signal])
+    return {stop,signal,method:req.method,headers:req.headers}
+   }
+   const primary=branch(),backup=branch()
    const finished=()=>settled
    const cleanupDeferred=()=>{try{deferredOgg?.res?.destroy?.()}catch{};deferredOgg=null}
-   const finish=value=>{
+   const finish=(value,winner)=>{
     if(settled)return
     settled=true
     clearTimeout(hedgeTimer)
+    if(winner!==primary)primary.stop.abort()
+    if(winner!==backup)backup.stop.abort()
     done(value)
    }
    const maybeFinalize=()=>{
@@ -186,7 +198,7 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
     if(primaryDone&&(!fallbackStarted||fallbackDone)){
      if(deferredOgg){
       const d=deferredOgg;deferredOgg=null
-      finalizeOgg(req,d).then(finish,()=>finish(null))
+      finalizeOgg(req,d).then(res=>finish(res,primary),()=>finish(null))
      }else finish(null)
     }
    }
@@ -196,11 +208,11 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
     clearTimeout(hedgeTimer)
     ;(async()=>{
      try{
-      for(const alt of await alternatives()){
+      for(const alt of await alternatives(backup.signal)){
        if(settled||req.signal?.aborted)break
-       const res=await tryPlayRow(req,alt,{sample,canRedirect,finished,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:!deferredOgg})
+       const res=await tryPlayRow(backup,alt,{sample,canRedirect,finished,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:!deferredOgg})
        if(res instanceof Response){
-        if(!settled){cleanupDeferred();finish(res);return}
+        if(!settled){cleanupDeferred();finish(res,backup);return}
         res.body?.cancel?.().catch(()=>{})
         return
        }
@@ -211,17 +223,17 @@ export function createLXStream({getConfig,getProfile,enabled=false,mode='proxy',
      }
     })()
    }
-   // Race known recordings immediately. Give fast primaries a head start before searching.
-   // A definitive failure still calls startFallback directly.
-   hedgeTimer=setTimeout(startFallback,stored.length?0:400)
-   tryPlayRow(req,row,{sample,canRedirect,finished,sourceLabel:'lx-stream',deferOgg:true}).then(result=>{
+   // Kuwo has a fast local path. Give it a short head start before opening a
+   // matched alternate. A definitive failure starts the fallback immediately.
+   hedgeTimer=setTimeout(startFallback,stored.length?(row.source==='kw'?200:0):400)
+   tryPlayRow(primary,row,{sample,canRedirect,finished,sourceLabel:'lx-stream',deferOgg:true}).then(result=>{
     primaryDone=true
     if(settled){
      if(result instanceof Response)result.body?.cancel?.().catch(()=>{})
      else if(result?.deferredOgg)result.res?.destroy?.()
      return
     }
-    if(result instanceof Response){cleanupDeferred();finish(result);return}
+    if(result instanceof Response){cleanupDeferred();finish(result,primary);return}
     if(result?.deferredOgg)deferredOgg=result
     if(!fallbackStarted)startFallback()
     else maybeFinalize()

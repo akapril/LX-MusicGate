@@ -128,3 +128,74 @@ test('automatic quality still tries a playable middle bitrate after both edge ch
  assert.equal(await player.resolve(other),media('320k'))
  assert.deepEqual(attempts,['flac','128k','320k'])
 })
+
+function pair(open){
+ return stream({getConfig:()=>({...cfg,script:lookup('matched').script}),
+  open:(target,opts)=>new URL(target).hostname==='resolve.example.org'?resolved('backup'):open(target,opts)})
+}
+
+test('a stored match can rescue a stalled Kuwo start and cancels only the losing audio connection',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:100000})
+ const started=Promise.withResolvers()
+ let backup
+ const player=pair(async(target,{signal})=>{
+  if(target===url){
+   started.resolve(signal)
+   return new Promise(()=>{})
+  }
+  backup=signal
+  return reply()
+ })
+ assert.equal(await player.resolve(other),media('backup'))
+ const pending=player.stream(req(),{...row,alts:[other]})
+ const primary=await started.promise
+ t.mock.timers.tick(500)
+ await nextTurn()
+ const early=primary.aborted
+ t.mock.timers.tick(8000)
+ const res=await pending
+ assert.equal(early,true)
+ assert.equal(backup.aborted,false)
+ assert.equal(res.headers.get('x-lx-source'),'lx-stream-fallback-tx')
+ assert.equal(await res.text(),'ID3')
+})
+
+test('a slower matched alternate stops when the primary wins, without cancelling the winner',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const release=Promise.withResolvers(),started=Promise.withResolvers()
+ let primary
+ const player=pair(async(target,{signal})=>{
+  if(target===url){started.resolve(signal);return new Promise(()=>{})}
+  primary=signal
+  await release.promise
+  return reply()
+ })
+ await player.resolve(other)
+ const pending=player.stream(req(),{...other,alts:[row]})
+ t.mock.timers.tick(1)
+ const alternate=await started.promise
+ release.resolve()
+ const res=await pending
+ assert.equal(alternate.aborted,true)
+ assert.equal(primary.aborted,false)
+ assert.equal(await res.text(),'ID3')
+})
+
+test('a seek does not race byte offsets across different providers',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const release=Promise.withResolvers(),calls=[]
+ const player=pair(async target=>{
+  calls.push(target)
+  if(target!==url)await release.promise
+  return reply(206,{'content-range':'bytes 3-5/6'})
+ })
+ await player.resolve(other)
+ const pending=player.stream(req({range:'bytes=3-'}),{...other,alts:[row]})
+ t.mock.timers.tick(500)
+ await nextTurn()
+ release.resolve()
+ const res=await pending
+ assert.deepEqual(calls,[media('backup')])
+ assert.equal(res.status,206)
+ assert.equal(await res.text(),'ID3')
+})
