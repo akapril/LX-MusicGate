@@ -227,11 +227,23 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defau
   entry.order=order
   return structuredClone(entry.rows)
  }
- return async (query,sources=['kw','tx','kg'])=>{
+ return async (query,sources=['kw','tx','kg'],options)=>{
   const q=keyword(query)
   if(!q||!Array.isArray(sources))return []
   const selected=[...new Set(sources.filter(s=>typeof s==='string'&&Object.hasOwn(endpoints,s)))]
   if(!selected.length)return []
+  // A fill job needs distinct IDs, even when interactive search merges versions.
+  if(options?.background){
+   const rows=[]
+   let received=false
+   for(const source of selected){
+    if(options.allowed&&!options.allowed())return rows
+    const hit=await lookup(source,q)
+    if(hit){received=true;rows.push(...hit.items)}
+   }
+   if(!received)throw Error('Search unavailable')
+   return structuredClone(rows)
+  }
   const key=[...selected].sort().join(',')+':'+q.toLowerCase()
   const saved=queries.get(key)
   if(saved?.expires>Date.now())return results(saved,selected,q)

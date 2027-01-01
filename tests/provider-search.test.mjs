@@ -142,3 +142,19 @@ test('Migu estimates duration from CBR mp3 rateFormats when duration is omitted'
  const [row]=await search('十年',['mg'])
  assert.equal(row.duration,205)
 })
+
+test('background searches preserve platform IDs, yield between providers and report outages',async()=>{
+ const calls=[]
+ const search=createProviderSearch({fetchImpl:async url=>{
+  calls.push(new URL(url).hostname)
+  if(url.includes('kuwo'))return kuwo([kw])
+  if(url.includes('qq.com'))return qq([{...tx,songname:'Auld Lang Syne',singer:[{name:'Singer'}]}])
+  throw Error('offline')
+ }})
+ const rows=await search('same',['kw','tx'],{background:true,allowed:()=>calls.length===0})
+ assert.deepEqual(calls,['search.kuwo.cn'])
+ assert.equal(rows.length,1)
+ assert.deepEqual((await search('same',['kw','tx'],{background:true})).map(t=>t.source),['kw','tx'])
+ await assert.rejects(search('other',['kg'],{background:true}),/unavailable/)
+ assert.deepEqual(await search('other',['kg']),[])
+})
