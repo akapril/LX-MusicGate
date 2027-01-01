@@ -229,14 +229,23 @@ function bindSubscriptions(api,inputId){
    return false
   }finally{if(current===session)lock(false)}
  }
+ let showingValidation=false
+ function invalidInput(text){
+  if(!panel.open){
+   showingValidation=true
+   panel.open=true
+  }
+  notice(text,true)
+  return Promise.resolve(false)
+ }
  function subscribe(value,options){
   const raw=String(value||'').trim()
-  if(!raw){notice('请先粘贴网易云歌单链接或歌单 ID。',true);input.focus();return Promise.resolve(false)}
+  if(!raw){input.focus();return invalidInput('请先粘贴网易云歌单链接或歌单 ID。')}
   return run('subscribePlaylist',{input:raw,...(options?.defer?{defer:true}:{})},options)
  }
  function subscribeMany(values){
   const inputs=Array.isArray(values)?values.map(v=>String(v||'').trim()).filter(Boolean):[]
-  if(!inputs.length){notice('没有可订阅的公开歌单。',true);return Promise.resolve(false)}
+  if(!inputs.length)return invalidInput('没有可订阅的公开歌单。')
   return run('subscribePlaylist',{inputs},{rethrow:true})
  }
  async function saveOrder(values){
@@ -267,7 +276,10 @@ function bindSubscriptions(api,inputId){
   notice('后台将按计划继续同步。可刷新列表查看进度，或点击「继续同步」立即处理。')
  }
  el('subscribePlaylist').onclick=()=>subscribe(input.value)
- panel.ontoggle=()=>{if(panel.open&&!loaded)run('listSubscriptions')}
+ panel.ontoggle=()=>{
+  if(panel.open&&!loaded&&!showingValidation)run('listSubscriptions')
+  showingValidation=false
+ }
  el('reloadSubscriptions').onclick=()=>run('listSubscriptions')
  function reset(active=false,permissions={}){
   session++
@@ -291,7 +303,7 @@ function bindSubscriptions(api,inputId){
   if(!welcome.dataset.description)welcome.dataset.description=welcome.textContent
   welcome.textContent=disabled.length?el('accessNote').textContent:welcome.dataset.description
   lock(!active)
-  loaded=panel.open=false
+  showingValidation=loaded=panel.open=false
   subIds=new Set()
   statusFilter='all'
   filterText=''
