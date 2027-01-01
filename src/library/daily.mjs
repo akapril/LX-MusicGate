@@ -28,9 +28,12 @@ export function dailySnapshot(db,username){
    rows.clear()
    for(const row of entries)if(row.source)rows.set(row.id,row)
   }
+  return render(available,detail,stamp,settings)
+ }
+ function render(available,detail,stamp,settings){
   const list=entries.map(t=>available.get(t.id)).filter(t=>t&&playable(t))
   return list.length?dailyPlaylist(username,stamp,list,detail,settings):null
  }
- return {rows,get,ids:()=>entries.map(t=>t.id),current,
+ return {rows,get,render,ids:()=>entries.map(t=>t.id),current,
   cover:()=>key?.split('|')[0]===dailyStamp()?entries.find(t=>t.coverArt)?.coverArt:null}
 }

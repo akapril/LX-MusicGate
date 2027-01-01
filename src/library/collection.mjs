@@ -7,6 +7,7 @@ import {validPlatform} from '../shared/lx-platforms.js'
 import {refsForStorage,storedFallbackTracks} from '../shared/track-match.js'
 import {discovery} from './discovery.mjs'
 import {dailySnapshot} from './daily.mjs'
+import {playlistSummaryCache} from './playlist-summary.mjs'
 import {dailyId,dailyStamp,defaultRecommendations} from '../shared/recommendations.js'
 import {stations} from './stations.mjs'
 import {platforms,sourceIndex} from './lx-sources.mjs'
@@ -208,6 +209,35 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       const selected=new Map()
       const listId=get('playlistId')||get('id')
       const stamp=mix&&settings.enabled&&(action==='getPlaylists'||(action==='getPlaylist'&&listId===dailyId))?dailyStamp():null
+      // With neither files nor a playback binding, no LX track is playable.
+      // Only ranking a new daily mix needs the full catalog and listening history.
+      const showDaily=stamp&&(viaScript||local.length)
+      if(action==='getPlaylists'&&!scope&&(!showDaily||mix.current(stamp,settings))){
+        summary??=playlistSummaryCache(db,username,allLists,selectedLX,readTrack)
+        const extra=showDaily?mix.ids():[]
+        // Charts prefer their own duration. Only a chart without timings
+        // needs the fallback duration of matching saved tracks.
+        for(const chart of charts||[]){
+          if(!chart.tracks?.some(t=>t.duration))for(const t of chart.tracks||[])extra.push(t.id)
+        }
+        const {lists,rows}=summary(extra)
+        const available=viaScript||local.length?new Map(local.map(t=>[t.id,t])):rows
+        function resolveSummary(row){
+          const file=local.length?idx(row):null
+          const linked=viaScript?viaScript(row,file):file
+          available.set(row.id,{id:row.id,duration:linked?.duration||row.duration||0,
+            coverArt:linked?.coverArt,fileId:linked?.id,onlinePlayable:linked?.onlinePlayable})
+        }
+        if(available!==rows)for(const row of rows.values())resolveSummary(row)
+        if(showDaily)for(const row of mix.rows.values())if(!rows.has(row.id))resolveSummary(row)
+        const result=lists.map(row=>playlist(row,false,available))
+        if(showDaily){
+          const daily=mix.render(available,false,stamp,settings)
+          if(daily)result.push(daily)
+        }
+        for(const chart of charts||[])result.push(chartPlaylist(chart,false,available))
+        return {playlists:{playlist:result}}
+      }
       if(scope){
         for(const t of scope.rows){
           if(!validPlatform(t.source)||!t.sourceId||!t.title)continue
@@ -298,27 +328,27 @@ export function collection(file,{recommendations=false,username='lx'}={}){
         for(const id of known.keys())selected.delete(id)
         return mix.get(songs,stars,tracks,selected,detail,stamp,settings)
       }
-      function playlist(row,detail){
+      function playlist(row,detail,available=tracks){
         const {id,name,comment,shared,created,changed}=row
         let duration=0,coverArt=row.coverArt
-        const ids=JSON.parse(row.entries)
+        const ids=Array.isArray(row.entries)?row.entries:JSON.parse(row.entries)
         const entry=[]
         for(const k of ids){
-          const track=tracks.get(k)
+          const track=available.get(k)
           duration+=track?.duration||0
           if(!coverArt&&track?.coverArt)coverArt=track.coverArt
           if(detail)entry.push(track?publicSong(track):{id:k,title:k.startsWith('svc-')?'授权曲库文件不可用':'本地文件不可用',isDir:false,type:'music',duration:0})
         }
         return {id,name,owner:username,comment,public:!!shared,created,changed,songCount:ids.length,duration,...(coverArt?{coverArt}:{}),...(detail?{entry}:{})}
       }
-      function chartPlaylist(chart,detail){
+      function chartPlaylist(chart,detail,available=tracks){
         const totalDuration=(chart.tracks||[]).reduce((sum,t)=>sum+(t.duration||0),0)
         const base=playlist({
           id:chart.id,name:chart.name,comment:chart.comment,shared:0,
           created:chart.updated,changed:chart.updated,
-          entries:JSON.stringify((chart.tracks||[]).map(t=>t.id)),
+          entries:(chart.tracks||[]).map(t=>t.id),
           coverArt:chart.id
-        },detail)
+        },detail,available)
         return {...base,duration:totalDuration||base.duration}
       }
       const getById=id=>requireItem(getList.get(id))
@@ -480,6 +510,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   }
   const backup=collectionBackup(db,atomic,()=>transient.clear())
   const subscriptions=collectionSubscriptions(db,username,atomic,trackId,likedSync.onPublish)
+  let summary
   function dashboardCounts(day){
     const totals=db.prepare(`SELECT (SELECT COUNT(*) FROM playlists) AS playlists,
       (SELECT COUNT(*) FROM lx_tracks) AS tracks,
