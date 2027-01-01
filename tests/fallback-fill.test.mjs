@@ -260,3 +260,36 @@ test('Kugou primary hashes must match and shared playback tolerates callback err
  hash='a'.repeat(32)
  assert.deepEqual(c.identify(id).alts,[{...kw,duration:180}])
 })
+
+test('plan looks up all and only uncovered saved IDs in one batch and falls back after a peer error',t=>{
+ const requests=[]
+ let offline=false
+ const read=ids=>{
+  requests.push(ids)
+  if(offline)throw Error('unavailable')
+  return new Map([[ids[0],[sharedRow(ids[0])]]])
+ }
+ const {store,list,id}=setup(t,[song,song,{...song,sourceId:'8',alts:[kw]},{...song,sourceId:'9'}],':memory:',read)
+ const last=list.entries[3]
+ assert.deepEqual(store.plan(list.id),{total:3,covered:2,ids:[last]})
+ assert.deepEqual(requests,[[id,last]])
+ offline=true
+ assert.deepEqual(store.plan(list.id),{total:3,covered:1,ids:[id,last]})
+})
+
+test('a peer gaining a match during a search prevents a write and borrowed IDs never become local state',async t=>{
+ const peers=new Map()
+ const {c,store,list,id}=setup(t,[song],':memory:',()=>peers)
+ const result=await store.fill(list.id,id,async()=>{
+  peers.set(id,[sharedRow(id)])
+  return [tx]
+ },['kw','tx'],yes)
+ assert.equal(result,'skipped')
+ const row=c.identify(id)
+ assert.equal(await store.fill(list.id,id,assert.fail,['kw'],yes),'skipped')
+ assert.equal(store.remember(row,row.alts[0]),false)
+ peers.clear()
+ assert.equal(store.remember(row,row.alts[0]),false)
+ assert.equal(c.identify(id).alts,undefined)
+ assert.deepEqual(c.readFallbacks([id]),[])
+})

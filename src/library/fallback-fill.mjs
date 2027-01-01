@@ -150,13 +150,24 @@ export function createFallbackFill(db,atomic,{findLX,readTrack,sharedFallbacks})
  function plan(playlistId,providers){
   const members=selection(playlistId)
   if(!members)return null
-  const ids=[]
+  const ids=[],missing=[]
   let total=0,covered=0
+  function queue(row){
+   if((!providers||providers.some(s=>s!==row.source))&&queryFor(row))ids.push(row.id)
+  }
   for(const raw of selected.iterate(JSON.stringify([...members]))){
    total++
    const row=readTrack(raw)
    if(local(row,raw.learned).length)covered++
-   else if((!providers||providers.some(s=>s!==row.source))&&queryFor(row))ids.push(row.id)
+   else if(sharedFallbacks)missing.push(row)
+   else queue(row)
+  }
+  if(missing.length){
+   const peers=shared(missing.map(row=>row.id))
+   for(const row of missing){
+    if(borrowed(row,peers?.get(row.id)).length)covered++
+    else queue(row)
+   }
   }
   return {total,covered,ids}
  }
@@ -171,7 +182,7 @@ export function createFallbackFill(db,atomic,{findLX,readTrack,sharedFallbacks})
   })
  }
  function remember(row,alt){
-  if(!row?.id||!queryFor(row))return false
+  if(!row?.id||row.alts?.length||!queryFor(row))return false
   const alts=candidates(row,[alt],[alt?.source])
   return alts.length>0&&save(row,alts,()=>true)
  }
