@@ -11,7 +11,7 @@ test('mobile fallback controls require preview, permit pause and clear on logout
  t.after(()=>browser.close())
  const page=await browser.newPage({viewport:{width:375,height:812}})
  page.setDefaultTimeout(3000)
- const status={learn:true,auto:false,available:true,list:null,paused:false,checked:0,added:0,used:0,limit:200,errors:0}
+ const status={cooldowns:[{source:'tx',until:Date.now()+1800000}],learn:true,auto:false,available:true,list:null,paused:false,checked:0,added:0,used:0,limit:200,errors:0}
  const actions=[]
  await page.route('**/*',route=>{
   const req=route.request()
@@ -33,10 +33,13 @@ test('mobile fallback controls require preview, permit pause and clear on logout
  await page.click('#fillCard summary')
  await page.waitForSelector('#fillPreview:enabled')
  assert.equal(await page.isDisabled('#fillStart'),true)
+ assert.match(await page.textContent('#fillState'),/QQ音乐.*限流.*恢复/)
+ status.cooldowns=[]
  await page.click('label:has(#fillAuto)')
  await page.click('#fillPreview')
  await page.waitForSelector('#fillStart:enabled')
  assert.match(await page.textContent('#fillResult'),/待补齐 6/)
+ assert.doesNotMatch(await page.textContent('#fillState'),/限流/)
  await page.click('#fillStart')
  await page.click('#fillPause')
  await page.waitForSelector('#fillPause:text("继续")')

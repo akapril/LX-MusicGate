@@ -36,7 +36,11 @@ function bindFill(api){
   const mode=s.list?'指定歌单 · '+(name||'已移除'):s.auto?'自动补齐':'无后台任务'
   const state=s.paused?'已暂停':!s.available?'请启用在线搜索和可用的洛雪音源':s.used>=s.limit?'明日继续':
    s.retryAt>Date.now()?'检索失败，稍后重试':s.waiting?'等待空闲':''
-  get('State').textContent=[mode,state,'已处理 '+s.checked+' 首，新增 '+s.added+' 首，异常 '+s.errors+' 次',
+  const limits=(s.cooldowns||[]).map(({source,until})=>{
+   const date=new Date(until).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})
+   return (names[source]||source)+' 后台搜索限流，预计 '+date+' 恢复'
+  })
+  get('State').textContent=[mode,state,...limits,'已处理 '+s.checked+' 首，新增 '+s.added+' 首，异常 '+s.errors+' 次',
    '本机今日已用 '+s.used+' / '+s.limit+' 首，所有账号共享'].filter(Boolean).join(' · ')
  }
  function clear(){preview='';msg.textContent='';controls()}
