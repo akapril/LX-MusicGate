@@ -689,3 +689,17 @@ test('Node liked subscription only adds, respects unstar across restart and rest
  assert.deepEqual(call('star',id),{})
  assert.equal(favorites().length,5)
 })
+
+test('Node manual NetEase imports only submit fresh hits to favorites in each batch',async t=>{
+ const {send,source,stores,importAction,database}=await fixture(t,false)
+ source.name='用户喜欢的音乐'
+ source.ids=Array.from({length:12},(_,i)=>i+1)
+ const first=await send(importAction,{input:'9134'})
+ assert.ok(first.next)
+ assert.equal(stores.guest.backup.read().stars.length,9)
+ database(db=>db.exec(`CREATE TRIGGER detect_replay BEFORE INSERT ON stars
+  WHEN EXISTS(SELECT 1 FROM stars WHERE id=NEW.id)
+  BEGIN SELECT RAISE(ABORT,'replayed old batch'); END`))
+ assert.ok((await send(importAction,{input:'9134',next:first.next})).ok)
+ assert.equal(stores.guest.backup.read().stars.length,12)
+})

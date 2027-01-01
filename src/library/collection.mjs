@@ -175,7 +175,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
         const date=now()
         putList.run('pl-'+randomUUID(),nameOf(name),'',0,date,date,entries,importKey)
       }
-      likedSync.imported(name,importKey,entries)
+      likedSync.imported(name,importKey,JSON.stringify(ids))
       return true
     })
   }
