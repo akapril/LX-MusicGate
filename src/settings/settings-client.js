@@ -1,3 +1,4 @@
+import {fillJs} from './fallback-ui.js'
 import {systemJs} from './system-ui.js'
 import {auditJs} from './audit-ui.js'
 import {subscriptionJs} from './subscription-ui.js'
@@ -90,6 +91,7 @@ function clear(secretMessage){
  resetTasks(false)
  backupSession()
  subscriptions.reset()
+ resetFill(false)
  resetLikedSync()
  panel.hidden=logout.hidden=true
  login.hidden=false
@@ -149,6 +151,8 @@ ${backupJs}
 const backupSession=bindBackup(send)
 ${subscriptionJs}
 const subscriptions=bindSubscriptions(send,'neteaseInput')
+${fillJs}
+const resetFill=bindFill(send)
 ${likedSyncJs}
 const resetLikedSync=bindLikedSync(send)
 ${poolJs}
@@ -220,6 +224,7 @@ async function signin(u,p){
   resetDashboard(isAdmin,response.dashboard)
   resetSystem(isAdmin)
   resetAudit(isAdmin)
+  resetFill(response.fallbackFill===true)
   resetTasks(isAdmin)
   configureTabs(isAdmin)
   if(isAdmin){

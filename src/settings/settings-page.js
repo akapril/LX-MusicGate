@@ -1,3 +1,4 @@
+import {fillCard} from './fallback-ui.js'
 import {systemPanel} from './system-ui.js'
 import {auditPanel} from './audit-ui.js'
 import {subscribeButton,subscriptionPanel} from './subscription-ui.js'
@@ -83,6 +84,7 @@ ${settingsHeader}
     </details>
     </fieldset>
     ${subscriptionPanel}
+    ${fillCard}
     ${likedSyncCard}
     ${poolCard}
     ${backupCard}
