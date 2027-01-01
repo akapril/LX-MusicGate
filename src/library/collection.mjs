@@ -1,3 +1,4 @@
+import {playlistEntries} from '../shared/playlist-entries.js'
 import {likedSyncStore} from './liked-sync.mjs'
 import {playTotals} from '../shared/admin-dashboard.js'
 import {collectionSubscriptions} from './subscriptions.mjs'
@@ -160,7 +161,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   }
   function saveSearchedPlaylist(key,{name,tracks}){
     return atomic(()=>{
-      const ids=tracks.map(t=>storeTrack(t,trackId(t)))
+      const ids=playlistEntries(key,tracks.map(t=>storeTrack(t,trackId(t))))
       if(!seen.get(key))add(name,ids,key)
       else db.prepare('UPDATE playlists SET entries=?,changed=? WHERE importKey=?').run(JSON.stringify(ids),now(),key)
       likedSync.imported(name,key,JSON.stringify(ids))
@@ -348,7 +349,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       function playlist(row,detail,available=tracks){
         const {id,name,comment,shared,created,changed}=row
         let duration=0,coverArt=row.coverArt
-        const ids=Array.isArray(row.entries)?row.entries:JSON.parse(row.entries)
+        const ids=Array.isArray(row.entries)?row.entries:playlistEntries(row.importKey,JSON.parse(row.entries))
         const entry=[]
         for(const k of ids){
           const track=available.get(k)
@@ -450,26 +451,26 @@ export function collection(file,{recommendations=false,username='lx'}={}){
             let id=listId
             if(id){
               const r=getById(id)
-              editList.run(p.has('name')?nameOf(get('name')):r.name,r.comment,r.shared,now(),renameOnly?r.entries:JSON.stringify(ids),id)
+              editList.run(p.has('name')?nameOf(get('name')):r.name,r.comment,r.shared,now(),renameOnly?r.entries:JSON.stringify(playlistEntries(r.importKey,ids)),id)
             }else id=add(get('name'),ids)
             return {playlist:playlist(getById(id),true)}
           }
           case 'updatePlaylist':{
-            const r=getById(listId),old=JSON.parse(r.entries)
+            const r=getById(listId),old=playlistEntries(r.importKey,JSON.parse(r.entries))
             const remove=new Set(multi('songIndexToRemove').map(i=>{
               valid(/^\d+$/.test(i)&&Number(i)<old.length)
               return Number(i)
             }))
             const extra=multi('songIdToAdd')
             checkIds(extra)
-            const entries=old.filter((_,i)=>!remove.has(i)).concat(extra)
+            const entries=playlistEntries(r.importKey,old.filter((_,i)=>!remove.has(i)).concat(extra))
             valid(entries.length<=50000)
             const name=p.has('name')?nameOf(get('name')):r.name
             const comment=p.has('comment')?clean(get('comment')):r.comment
             valid(comment.length<=4096)
             if(p.has('public'))valid(['true','false','1','0'].includes(get('public')))
             const shared=p.has('public')?Number(['1','true'].includes(get('public'))):r.shared
-            editList.run(name,comment,shared,now(),JSON.stringify(entries),listId)
+            editList.run(name,comment,shared,now(),remove.size||extra.length?JSON.stringify(entries):r.entries,listId)
             return {}
           }
           case 'deletePlaylist':

@@ -201,3 +201,20 @@ test('Node list and queue requests format only their selected songs, even with a
  assert.equal(q.currentIndex,2)
  assert.deepEqual(q.entry.map(s=>s.id),list.entry.map(s=>s.id))
 })
+
+test('Cloud legacy NetEase lists use unique IDs in summaries, detail and edit positions',async t=>{
+ const {api,sql,add}=fixture(t)
+ const ids=['lx-n1','lx-n2','lx-n3']
+ ids.forEach(add)
+ const {playlist:{id}}=await api('createPlaylist',new URLSearchParams([['name','Imported'],...[ids[0],...ids].map(i=>['songId',i])]))
+ sql.prepare("UPDATE user_playlists SET importKey='wy:12:legacy' WHERE id=?").run(id)
+ const summary=(await api('getPlaylists')).playlists.playlist.find(p=>p.id===id)
+ assert.equal(summary.songCount,3)
+ assert.equal(summary.duration,540)
+ const detail=async()=>(await api('getPlaylist',{id})).playlist.entry.map(t=>t.id)
+ assert.deepEqual(await detail(),ids)
+ await api('updatePlaylist',{playlistId:id,songIndexToRemove:1})
+ assert.deepEqual(await detail(),[ids[0],ids[2]])
+ await api('updatePlaylist',{playlistId:id,songIdToAdd:ids[0]})
+ assert.deepEqual(JSON.parse(sql.prepare('SELECT entries FROM user_playlists WHERE id=?').get(id).entries),[ids[0],ids[2]])
+})

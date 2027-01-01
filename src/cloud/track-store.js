@@ -1,3 +1,4 @@
+import {playlistEntries} from '../shared/playlist-entries.js'
 import {importLiked} from './liked-sync.js'
 import {lyricScorer} from '../shared/lyrics.js'
 import {cachedCharts,loadCharts} from './discovery.js'
@@ -286,7 +287,7 @@ export async function saveSearchedPlaylist(db,user,revision,key,{name,tracks}){
  const allowed=user==='lx'?'':'(SELECT revision FROM account_users WHERE username=?) IS ?'
  const guard=allowed?'WHERE '+allowed:''
  const params=guard?[user,revision]:[]
- const date=new Date().toISOString(),entries=JSON.stringify(tracks.map(t=>t.id))
+ const date=new Date().toISOString(),entries=JSON.stringify(playlistEntries(key,tracks.map(t=>t.id)))
  const write=db.prepare('INSERT INTO user_playlists(id,username,name,comment,shared,created,changed,entries,importKey) '+
   'SELECT COALESCE((SELECT id FROM user_playlists WHERE username=? AND importKey=?),?),?,?,\'\',0,?,?,?,? '+guard+
   ' ON CONFLICT(id) DO UPDATE SET changed=excluded.changed,entries=excluded.entries')

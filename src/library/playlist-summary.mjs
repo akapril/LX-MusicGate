@@ -1,3 +1,4 @@
+import {playlistEntries} from '../shared/playlist-entries.js'
 import {sortPlaylistsByOrder} from '../shared/subscription-store.js'
 
 // Bound both the text and the number of objects retained per account.
@@ -32,7 +33,7 @@ export function playlistSummaryCache(db,username,allLists,selectedLX,readTrack){
     for(const list of lists){
       chars+=list.id.length+list.created.length+list.changed.length+list.entries.length+
         list.comment.length+list.name.length+(list.importKey?.length||0)
-      list.entries=JSON.parse(list.entries)
+      list.entries=playlistEntries(list.importKey,JSON.parse(list.entries))
       entries+=list.entries.length
       for(const id of list.entries)ids.add(id)
     }

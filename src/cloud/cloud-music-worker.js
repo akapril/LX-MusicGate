@@ -1,3 +1,4 @@
+import {playlistEntries} from '../shared/playlist-entries.js'
 import {virtualPlaylistActions,virtualPlaylists,implicitPlaylistSearch,appendVirtualPlaylistAlbums} from '../shared/virtual-playlists.js'
 import {ensureLikedSync,manualStars} from './liked-sync.js'
 import {isNeteaseLiked} from '../shared/netease-liked.js'
@@ -278,9 +279,14 @@ export default {
     // Drive the join from the list. Otherwise SQLite can rescan its JSON
     // for every track in the user's entire collection.
     db.prepare(`SELECT id,name,comment,shared,created,changed,importKey,
-     json_array_length(entries) AS songCount,json_extract(entries,'$[0]') AS coverArt,
-     (SELECT coalesce(sum(t.duration),0) FROM json_each(p.entries) e
-      CROSS JOIN user_tracks t WHERE t.username=p.username AND t.id=e.value) AS duration
+     CASE WHEN importKey GLOB 'wy:*' OR importKey GLOB 'plsearch:wy:*'
+      THEN (SELECT count(DISTINCT value) FROM json_each(p.entries))
+      ELSE json_array_length(entries) END AS songCount,json_extract(entries,'$[0]') AS coverArt,
+     CASE WHEN importKey GLOB 'wy:*' OR importKey GLOB 'plsearch:wy:*'
+      THEN (SELECT coalesce(sum(t.duration),0) FROM (SELECT DISTINCT value FROM json_each(p.entries)) e
+       CROSS JOIN user_tracks t WHERE t.username=p.username AND t.id=e.value)
+      ELSE (SELECT coalesce(sum(t.duration),0) FROM json_each(p.entries) e
+      CROSS JOIN user_tracks t WHERE t.username=p.username AND t.id=e.value) END AS duration
      FROM user_playlists p WHERE username=? ORDER BY p.rowid`).bind(currentUser).all(),
     db.prepare('SELECT sourceId,position FROM playlist_order WHERE username=?').bind(currentUser).all().catch(()=>({results:[]}))
    ])
@@ -321,7 +327,7 @@ export default {
    }
    const row=await db.prepare('SELECT * FROM user_playlists WHERE username=? AND id=?').bind(currentUser,id).first()
    if(!row)return reply(missing)
-   const ids=JSON.parse(row.entries||'[]')
+   const ids=playlistEntries(row.importKey,JSON.parse(row.entries||'[]'))
    const [found,stars]=await Promise.all([findTracks(db,currentUser,ids,{warm:true}),
     isNeteaseLiked(row.name,row.importKey)?ensureStars():null])
    const validTracks=ids.map(id=>found.get(id)).filter(Boolean)
@@ -348,14 +354,14 @@ export default {
    const additions=multi(create?'songId':'songIdToAdd')
    const renameOnly=create&&p.has('name')&&!p.has('songId')&&!p.has('songId[]')
    let entries=[]
-   if(row&&(!create||renameOnly))entries=JSON.parse(row.entries)
+   if(row&&(!create||renameOnly))entries=playlistEntries(row.importKey,JSON.parse(row.entries))
    if(!create){
     const remove=multi('songIndexToRemove')
     if(remove.some(i=>!/^\d+$/.test(i)||Number(i)>=entries.length))return reply(invalid)
     const indices=new Set(remove.map(Number))
     entries=entries.filter((_,i)=>!indices.has(i))
    }
-   entries=entries.concat(additions)
+   entries=playlistEntries(row?.importKey,entries.concat(additions))
    if(entries.length>50000)return reply(invalid)
    const tracks=await findTracks(db,currentUser,additions)
    if(additions.some(id=>!tracks.has(id)))return reply(missing)
@@ -363,9 +369,10 @@ export default {
    const name=p.has('name')?clean(get('name'))||'新建歌单':row?.name||'新建歌单'
    const comment=!create&&p.has('comment')?clean(get('comment')):row?.comment||''
    const nowIso=new Date().toISOString()
+   const editSongs=create?!renameOnly:additions.length||multi('songIndexToRemove').length
    const save=row?
     db.prepare('UPDATE user_playlists SET name=?,comment=?,changed=?,entries=? WHERE id=? AND username=?')
-     .bind(name,comment,nowIso,JSON.stringify(entries),id,currentUser):
+     .bind(name,comment,nowIso,editSongs?JSON.stringify(entries):row.entries,id,currentUser):
     db.prepare("INSERT INTO user_playlists(id,username,name,comment,shared,created,changed,entries) VALUES(?,?,?,'',0,?,?,?)")
      .bind(id,currentUser,name,nowIso,nowIso,JSON.stringify(entries))
    await persistTracks(db,currentUser,tracks,save)
