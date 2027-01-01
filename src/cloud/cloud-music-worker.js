@@ -5,9 +5,9 @@ import {isNeteaseLiked} from '../shared/netease-liked.js'
 import {readJson} from './netease-import.js'
 // Pure Cloudflare Workers Subsonic server backed by D1 + QuickJS WASM.
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
-import {dailyId} from '../shared/recommendations.js'
+import {isMix} from '../shared/recommendations.js'
 import {withFunctionGraph} from './functiongraph.js'
-import {cloudDaily} from './daily.js'
+import {cloudMixes} from './daily.js'
 import {savePlay} from './admin-dashboard.js'
 import {Buffer} from 'node:buffer'
 import {stripParens} from '../shared/track-match.js'
@@ -272,7 +272,7 @@ export default {
    return reply(appendVirtualPlaylistAlbums(res,action,await playlists))
   }
 
-  const dailyForUser=detail=>cloudDaily(db,currentUser,ensureCharts,ensureStars,toSong,detail)
+  const mixesForUser=(id,detail)=>cloudMixes(db,currentUser,ensureCharts,ensureStars,toSong,id,detail)
   if(action==='getPlaylists'){
    const [charts,plRes,orderRes]=await Promise.all([
     display.includeChartsInPlaylists?ensureCharts():[],
@@ -298,18 +298,16 @@ export default {
     id:c.id,name:c.name,owner:'system',comment:c.comment,public:true,created:c.updated,changed:c.updated,
     songCount:c.tracks.length,duration:c.tracks.reduce((s,t)=>s+(t.duration||0),0),coverArt:c.id
    }))
-   const mix=await dailyForUser(false)
-   if(mix)userPls.push(mix.playlist)
+   for(const mix of await mixesForUser())userPls.push(mix.playlist)
    return reply({playlists:{playlist:userPls.concat(chartPls)}})
   }
   if(action==='getPlaylist'){
    const id=get('id')
-   if(id===dailyId){
-    const mix=await dailyForUser(true)
+   if(isMix(id)){
+    const [mix]=await mixesForUser(id,true)
     if(!mix)return reply(missing)
     lastListByUser.set(currentUser,mix.rows)
     if(ctx?.waitUntil&&mix.rows.length)ctx.waitUntil(primeCoverUrls(mix.rows,currentUser).catch(()=>{}))
-    markStars(mix.playlist,await ensureStars())
     return reply({playlist:mix.playlist})
    }
    if(id.startsWith('chart-')){
@@ -342,7 +340,7 @@ export default {
    return reply({playlist:{id:row.id,name:row.name,owner:currentUser,comment:row.comment,public:!!row.shared,created:row.created,changed:row.changed,songCount:entry.length,duration:dur,...(entry[0]?{coverArt:entry[0].id}:{}),entry}})
   }
   if(['createPlaylist','updatePlaylist','deletePlaylist'].includes(action)&&
-     (get('playlistId')===dailyId||get('id')===dailyId))return reply({error:{code:50,message:'每日推荐为只读歌单'}})
+     (isMix(get('playlistId'))||isMix(get('id'))))return reply({error:{code:50,message:'自动推荐歌单为只读'}})
   if(action==='createPlaylist'||action==='updatePlaylist'){
    const create=action==='createPlaylist'
    const existing=get('playlistId')||(create?'':get('id'))
@@ -495,7 +493,7 @@ export default {
    return reply({[indexed?'playQueueByIndex':'playQueue']:body})
   }
   if(action==='getCoverArt'){
-   const rawId=get('id')===dailyId?(await dailyForUser(false))?.playlist.coverArt||'':get('id')
+   const rawId=isMix(get('id'))?(await mixesForUser(get('id')))[0]?.playlist.coverArt||'':get('id')
    const cleanId=rawId.replace(/^(?:al|ar|so)-/,'')
    let imgUrl=null
    for(const cid of [rawId,cleanId]){

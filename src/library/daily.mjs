@@ -1,4 +1,4 @@
-import {dailyId,dailyPlaylist,playable,dailyKey} from '../shared/recommendations.js'
+import {dailyId,mixPlaylist,playable,mixKey} from '../shared/recommendations.js'
 
 // This table lives in the account's SQLite file. Keep one mix and enough
 // public metadata to play a selected item even after the pool or charts rotate.
@@ -14,10 +14,10 @@ export function mixSnapshot(db,username,mix){
  const ids=()=>entries.map(t=>t.id)
  function request(now,settings){
   const stamp=mix.stamp(now)
-  const nextKey=dailyKey(stamp,settings)
+  const nextKey=mixKey(mix,stamp,settings)
   const current=key===nextKey
-  function generate(songs,stars,publicRows){
-   const picked=mix.pick(songs,stars,username,stamp,settings,ids())
+  function generate(pickMix,publicRows){
+   const picked=pickMix(mix,stamp,ids())
    if(!picked.length)return null
    const next=picked.map(({id,coverArt})=>{
     const row=publicRows.get(id)
@@ -34,7 +34,7 @@ export function mixSnapshot(db,username,mix){
   function render(available,detail){
    if(key!==nextKey)return null
    const list=entries.map(t=>available.get(t.id)).filter(t=>t&&playable(t))
-   return list.length?dailyPlaylist(username,stamp,list,detail,settings,mix):null
+   return list.length?mixPlaylist(username,stamp,list,detail,settings,mix):null
   }
   return {current,rows,generate,render,ids}
  }

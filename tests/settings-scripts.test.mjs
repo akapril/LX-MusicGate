@@ -84,11 +84,11 @@ test('Worker migrates active D1 row and falls through stale and Ogg URLs in Quic
   const res=await worker.fetch(new Request('https://example.org/rest/'+action+'?u=guest&p=guest-secret&f=json&id='+id),env)
   return (await res.json())['subsonic-response']
  }
- assert.deepEqual((await rest('getPlaylists')).playlists.playlist.map(p=>p.id),['pl-1','auto-daily'])
+ assert.deepEqual((await rest('getPlaylists')).playlists.playlist.map(p=>p.id),['pl-1','auto-daily','auto-roaming'])
  assert.equal((await rest('getPlaylist','chart-kw-hot')).error.code,70)
  assert.equal((await rest('getPlaylist','chart-kw-new')).playlist.entry[0].title,'Demo 〔酷我 · LX 点播〕')
  await api('setDisplaySettings',{display:{...display,titleSuffix:false,includeChartsInPlaylists:true}})
- assert.deepEqual((await rest('getPlaylists')).playlists.playlist.map(p=>p.id),['pl-1','auto-daily','chart-kw-new'])
+ assert.deepEqual((await rest('getPlaylists')).playlists.playlist.map(p=>p.id),['pl-1','auto-daily','auto-roaming','chart-kw-new'])
  assert.equal((await rest('getPlaylist','chart-kw-new')).playlist.entry[0].title,'Demo')
  const stale='https://a.kuwo.cn/'+'a'.repeat(32)+'/65000000/song.mp3'
  const good='https://example.org/song.mp3?sig=hidden-value'

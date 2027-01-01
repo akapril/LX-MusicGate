@@ -5,7 +5,7 @@ import * as mixes from '../src/shared/recommendations.js'
 const stamp='2026-12-29T14:00:00.000Z'
 const track=i=>({id:'s'+i,title:'Track '+i,artist:'Artist '+i,duration:120})
 const many=Array.from({length:200},(_,i)=>track(i))
-const pick=(songs,stars=new Map(),previous=[],user='lx')=>mixes.roaming(songs,stars,user,stamp,mixes.defaultRecommendations,previous)
+const pick=(songs,stars=new Map(),previous=[],user='lx')=>mixes.roaming(songs,stars,user,stamp,mixes.defaultRecommendations,{previous})
 
 test('roaming prioritizes unheard similar tracks, varies artists and leaves room for discovery',()=>{
  const recent={...track(0),playCount:2,played:'2026-12-29T10:00:00.000Z'}
@@ -39,4 +39,10 @@ test('small roaming catalogs fall back to previous then recently played songs, e
  const songs=[{...track(1),played:stamp},track(2),track(3),{...track(3),id:'duplicate'},
   {...track(4),playable:false},{...track(5),fileId:'s3'}]
  assert.deepEqual(pick(songs,new Map(),['s2']).map(s=>s.id),['s3','s2','s1'])
+})
+
+test('cold-start roaming has its own shuffle even at the daily boundary',()=>{
+ const midnight='2026-12-29T16:00:00.000Z'
+ const first=mixes.daily(many,new Map(),'lx',midnight)
+ assert.notDeepEqual(mixes.roaming(many,new Map(),'lx',midnight,mixes.defaultRecommendations),first)
 })

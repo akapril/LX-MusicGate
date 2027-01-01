@@ -11,7 +11,7 @@ import {mixSnapshot} from './daily.mjs'
 import {createScanCounter} from './scan-count.mjs'
 import {playlistSummaryCache} from './playlist-summary.mjs'
 import {createAlbumIndex} from './album-index.mjs'
-import {mixes,isMix,defaultRecommendations} from '../shared/recommendations.js'
+import {mixes,mixPicker,isMix,defaultRecommendations} from '../shared/recommendations.js'
 import {stations} from './stations.mjs'
 import {platforms,sourceIndex} from './lx-sources.mjs'
 import { DatabaseSync } from 'node:sqlite'
@@ -351,7 +351,8 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       function recommendationsForUser(detail){
         if(generate){
           for(const id of known.keys())selected.delete(id)
-          for(const mix of active)if(!mix.current)mix.generate(songs,stars,selected)
+          const pickMix=mixPicker(songs,stars,username,settings)
+          for(const mix of active)if(!mix.current)mix.generate(pickMix,selected)
           // A still-current mix may contain tracks no longer in the pool.
           // Resolve them only after ranking to keep them out of the new mix.
           for(const mix of active)if(mix.current)for(const row of mix.rows.values()){

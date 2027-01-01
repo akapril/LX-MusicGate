@@ -83,6 +83,12 @@ CREATE TABLE IF NOT EXISTS user_daily (
   entries TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS user_roaming (
+  username TEXT PRIMARY KEY,
+  day TEXT NOT NULL,
+  entries TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS playlist_order (
   username TEXT NOT NULL,
   sourceId TEXT NOT NULL,

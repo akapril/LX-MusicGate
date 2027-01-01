@@ -184,3 +184,20 @@ test('Cloud ignores a slow snapshot writer after an admin changes the policy in 
  assert.equal(calls.filter(q=>/FROM user_daily|id='recommendations'/.test(q)).length,1,
   'the winning snapshot and current preferences must be read together without regeneration')
 })
+
+for(const platform of ['Node','Cloud']){
+ test(platform+' roaming uses shared sources and limit but ignores the daily personal reserve',async t=>{
+  const {api,set}=fixture(t,platform)
+  const roam=()=>api('getPlaylist','lx','auto-roaming')
+  const settings={...defaults,limit:1,personal:0}
+  await set(settings)
+  const first=(await roam()).playlist
+  assert.equal(first.songCount,1)
+  await set({...settings,personal:1})
+  assert.deepEqual((await roam()).playlist,first)
+  await set({...defaults,includeCharts:false})
+  assert.deepEqual((await roam()).playlist.entry.map(s=>s.id).sort(),['lx-2','lx-3'])
+  await set({...defaults,enabled:false})
+  assert.equal((await roam()).error.code,70)
+ })
+}
