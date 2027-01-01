@@ -310,6 +310,13 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
     }
     continue
    }
+   if(id.startsWith('pl-')){
+    const source=targetCollections?.playlistSourceId?.(id)
+    if(source){
+     const image=await lxExtras.getPlaylistCover(source,username)
+     if(image)return image
+    }
+   }
    const direct=lxCharts.findTrack(id)||poolIndex.get(id)||targetCollections?.identify?.(id)||targetCollections?.coverFor?.(id,songs)
    if(direct){
     const img=await lxExtras.getCover(direct,username)

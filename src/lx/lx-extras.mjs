@@ -1,7 +1,8 @@
 import {stripParens} from '../shared/track-match.js'
 import {metadataCache,metadataKey,imageResponse} from '../shared/metadata-cache.js'
 import {normalizeLrc,structuredLyrics,kuwoLrc,decodeLyricText} from '../shared/lyrics.js'
-import {defaultHeaders,readNeteaseLyrics,readNeteaseCover,readNeteaseCovers,neteaseImageUrl} from '../providers/netease-core.js'
+import {readJson} from '../providers/netease-import.mjs'
+import {readPlaylistIndex,defaultHeaders,readNeteaseLyrics,readNeteaseCover,readNeteaseCovers,neteaseImageUrl} from '../providers/netease-core.js'
 // Optional online cover art and lyrics lookup for search/playlist tracks.
 // Uses SSRF-safe public requests with bounded size, timeouts and memory cache.
 import {followPublic,openPublic} from './stream-http.mjs'
@@ -132,9 +133,21 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
     if(res.statusCode!==200||!/^image\/(?:jpeg|png|webp|gif)$/.test(type))return null
     const data=await readAll(res,maxImageBytes)
     if(!data.length)return null
-    return {data,type}
+    const png=data.length>=8&&data.readUInt32BE(0)===0x89504e47&&data.readUInt32BE(4)===0x0d0a1a0a
+    return {data,type:png?'image/png':type}
    }finally{res.destroy()}
   }))
+ }
+
+ async function getPlaylistCover(id,user){
+  const url=await meta.load(JSON.stringify(['wy-playlist',user,id]),async()=>{
+   const list=await readPlaylistIndex(id,u=>readJson(u,open,2500),1)
+   if(list.id!==id||!list.coverUrl||list.coverUrl.length>2048)return null
+   const target=new URL(list.coverUrl)
+   if(target.username||target.password||target.port||!/(?:^|\.)music\.126\.net$/i.test(target.hostname))return null
+   return target.href
+  })
+  return fetchImage(url,user)
  }
 
  function primePlaylistCovers(rows,user){
@@ -237,6 +250,6 @@ export function createLXExtras({open=openPublic,follow=(url,opts)=>followPublic(
   return null
  }
 
- return {getCover,getCoverByUrl:url=>fetchImage(url),primeCover,primePlaylistCovers,getLyrics,getLyricText,
+ return {getCover,getPlaylistCover,getCoverByUrl:url=>fetchImage(url),primeCover,primePlaylistCovers,getLyrics,getLyricText,
   clear(){meta.clear();images.clear();lyrics.clear();wyFlights.clear()}}
 }

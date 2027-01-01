@@ -256,3 +256,26 @@ test('Node mg lyrics never hits cover lookup, user negative cache is respected, 
  })
  assert.equal(sentBody[0].id,'12345678901234567890')
 })
+
+test('saved NetEase cover uses the playlist image, coalesces reads and allows fallback on failure',async()=>{
+ let count=0
+ const extras=createLXExtras({open:async url=>{
+  count++
+  const id=new URL(url).searchParams.get('id')
+  if(id==='3')throw Error('offline')
+  return mockNode(JSON.stringify({code:200,playlist:{id,coverImgUrl:id==='2'?'http://localhost/image':'http://p1.music.126.net/a.jpg'}}))
+ },follow:async url=>({res:mockNode(url,'image/jpeg')})})
+ const read=id=>extras.getPlaylistCover(id,'a')
+ const results=await Promise.all([read('1'),read('1')])
+ for(const img of results)assert.equal(await img.text(),'https://p1.music.126.net/a.jpg?param=300y300')
+ assert.equal(count,1)
+ assert.equal(await read('2'),null)
+ assert.equal(await read('3'),null)
+})
+
+test('Node reports PNG bytes as PNG when the playlist CDN labels them JPEG',async()=>{
+ const png=Buffer.from('89504e470d0a1a0a','hex')
+ const extras=createLXExtras({follow:async()=>({res:mockNode(png,'image/jpeg')})})
+ const response=await extras.getCoverByUrl('https://p1.music.126.net/cover.jpg')
+ assert.equal(response.headers.get('content-type'),'image/png')
+})

@@ -174,3 +174,18 @@ test('legacy NetEase lists expose one entry per ID and edit by visible position'
  call('updatePlaylist',{playlistId:id,songIdToAdd:ids[0]})
  assert.deepEqual(JSON.parse(raw.prepare('SELECT entries FROM playlists').get().entries),[ids[0],ids[2]])
 })
+
+test('NetEase summary and detail advertise the saved playlist cover independently of the first song',t=>{
+ const db=open(t,{username:'alice'})
+ const bind=row=>({onlinePlayable:true,coverArt:row.id})
+ for(const key of ['wy:123:legacy','plsearch:wy:456']){
+  db.saveSearchedPlaylist(key,{name:key,tracks:[track(1),track(2)]})
+  const list=lists(db,{bind}).find(l=>l.name===key)
+  assert.equal(list.coverArt,list.id)
+  const detail=db.handle('getPlaylist',new URLSearchParams({id:list.id}),[],'GET',null,bind).playlist
+  assert.equal(detail.coverArt,list.id)
+  assert.equal(detail.entry[0].coverArt,detail.entry[0].id)
+  assert.equal(db.playlistSourceId(list.id),key.includes('123')?'123':'456')
+  assert.equal(open(t,{username:'bob'}).playlistSourceId(list.id),null)
+ }
+})

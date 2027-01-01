@@ -107,6 +107,9 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   const delStar=db.prepare('DELETE FROM stars WHERE id=?')
   const listStars=db.prepare('SELECT id,at FROM stars ORDER BY at DESC,rowid DESC')
   const selectedStars=db.prepare('SELECT id,at FROM stars WHERE id IN (SELECT value FROM json_each(?))')
+  const sourceId=key=>/^(?:plsearch:)?wy:(\d{1,20})(?::|$)/.exec(key)?.[1]||null
+  const getSource=db.prepare('SELECT importKey FROM playlists WHERE id=?')
+  const playlistSourceId=id=>sourceId(getSource.get(id)?.importKey)
   const getList=db.prepare('SELECT * FROM playlists WHERE id=?')
   const putList=db.prepare('INSERT INTO playlists VALUES(?,?,?,?,?,?,?,?)')
   const editList=db.prepare('UPDATE playlists SET name=?,comment=?,shared=?,changed=?,entries=? WHERE id=?')
@@ -372,6 +375,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
           if(!coverArt&&track?.coverArt)coverArt=track.coverArt
           if(detail)entry.push(track?publicSong(track):{id:k,title:k.startsWith('svc-')?'授权曲库文件不可用':'本地文件不可用',isDir:false,type:'music',duration:0})
         }
+        if(coverArt?.startsWith('lx-')&&sourceId(row.importKey))coverArt=id
         return {id,name,owner:username,comment,public:!!shared,created,changed,songCount:ids.length,duration,...(coverArt?{coverArt}:{}),...(detail?{entry}:{})}
       }
       function chartPlaylist(chart,detail,available=tracks){
@@ -554,5 +558,5 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     const reports=db.prepare(playTotals).all(JSON.stringify([username]),day-89,day,day)
     return {...totals,reports}
   }
-  return {likedSync,backup,subscriptions,dashboardCounts,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,previewPlaylist,saveSearchedPlaylist,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
+  return {likedSync,backup,subscriptions,dashboardCounts,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,previewPlaylist,saveSearchedPlaylist,playlistSourceId,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
 }
