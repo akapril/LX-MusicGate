@@ -104,6 +104,27 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' imports past 200, 
  assert.equal(lists('guest').length,1)
 })
 
+for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' keeps the first occurrence of a track across import batches and retries',async t=>{
+ const {source,send,lists,titles}=fixture(t,cloud)
+ source.ids=[21,4,5,6,7,8,9,10,11,4,21,13]
+ source.total=source.ids.length
+ const first=await send({})
+ assert.ok(first.next)
+ const completed=await send({next:first.next})
+ assert.equal(completed.next,null)
+ assert.equal(completed.ok,true)
+ assert.equal(completed.stats.entries,1)
+ const id=lists('guest')[0].id
+ const expected=[21,4,5,6,7,8,9,10,11,13].map(n=>'测试'+n)
+ assert.deepEqual(titles('guest',id),expected)
+ source.queries.length=0
+ const retry=await send({})
+ assert.equal(retry.ok,true)
+ assert.equal(retry.stats.entries,0)
+ assert.deepEqual(source.queries,[])
+ assert.deepEqual(titles('guest',id),expected)
+})
+
 for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' preserves detail-only lists and handles duplicate requests without creating copies',async t=>{
  const {source,send,lists,titles}=fixture(t,cloud)
  source.noIds=true

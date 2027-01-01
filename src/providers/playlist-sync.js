@@ -1,12 +1,9 @@
-import {createHash} from 'node:crypto'
+import {digest,localId,neteaseEntries,readNeteaseEntries,visibleSlots} from './netease-entries.js'
 import {matchNeteaseSlots,readPlaylistIndex,readPlaylistTracks} from './netease-core.js'
 
 const limit=10000,batchSize=9
-const digest=items=>createHash('sha256').update(JSON.stringify(items)).digest('hex').slice(0,32)
 const sourceId=id=>typeof id==='string'&&/^\d{1,20}$/.test(id)
-const localId=id=>typeof id==='string'&&/^[a-z0-9_.:-]{1,64}$/i.test(id)
 const validSlots=(slots,n)=>Array.isArray(slots)&&slots.length===n&&slots.every(s=>s===null||localId(s))
-const bitmap=slots=>slots.map(s=>s?'1':'0').join('')
 const fail=code=>{throw Error(code)}
 
 // Compatible with the manual import marker. Never silently adopt an edited list,
@@ -15,17 +12,15 @@ function verify(id,existing,saved){
  if(saved&&(!Array.isArray(saved.ids)||saved.ids.length>limit||!saved.ids.every(sourceId)||
    !validSlots(saved.slots,saved.ids.length)))fail('SYNC_INVALID')
  if(!existing)return null
- const marker=/^wy:(\d{1,20}):([a-f0-9]{32}):([a-f0-9]{32}):([01]{1,10000})$/.exec(existing.importKey)
- if(!marker||marker[1]!==id)fail('SYNC_EDITED')
- const [,,revision,signature,bits]=marker
- let entries
- try{entries=JSON.parse(existing.entries)}catch{fail('SYNC_EDITED')}
- if(!Array.isArray(entries)||entries.length>limit||!entries.every(localId)||digest(entries)!==signature)fail('SYNC_EDITED')
- let i=0
- const slots=Array.from(bits,bit=>bit==='1'?entries[i++]:null)
- if(i!==entries.length)fail('SYNC_EDITED')
- if(saved&&(digest(saved.ids)!==revision||bitmap(saved.slots)!==bits||digest(saved.slots.filter(Boolean))!==signature))fail('SYNC_EDITED')
- return {revision,slots}
+ const row=readNeteaseEntries(existing)
+ if(row?.id!==id)fail('SYNC_EDITED')
+ if(saved){
+  // Older playlists stored every match. Validate that format before upgrading.
+  const expected=row.duplicates?saved.slots:visibleSlots(saved.slots)
+  if(digest(saved.ids)!==row.revision||row.slots.length!==expected.length||
+     row.slots.some((slot,i)=>slot!==expected[i]))fail('SYNC_EDITED')
+ }
+ return row
 }
 
 // Only public metadata can be reused by a continuation. A new run, cold
@@ -129,13 +124,12 @@ export async function syncPlaylistBatch(id,{saved,pending,existing},{readJson,se
   let n=0
   results.forEach((hit,i)=>{if(hit)matches.set(wanted[i],trackIds[n++])})
   const updated=slots.map((slot,i)=>slot||matches.get(ids[i])||null)
-  const entries=updated.filter(Boolean),matched=entries.length
+  const matched=updated.filter(Boolean).length
   if(offset<total){
    const processed=updated.reduce((count,slot,i)=>count+Number(!!slot||attempted.has(ids[i])),0)
    return {processed,matched,pending:{id,revision,offset,slots:updated},saved:null,entries:null,importKey:null}
   }
-  return {processed:total,matched,pending:null,saved:{ids,slots:updated},entries:JSON.stringify(entries),
-   importKey:'wy:'+id+':'+revision+':'+digest(entries)+':'+bitmap(updated)}
+  return {processed:total,matched,pending:null,saved:{ids,slots:updated},...neteaseEntries(id,revision,updated)}
  }
  return {name:index.name,total,hits,finish}
 }

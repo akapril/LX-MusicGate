@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {syncPlaylistBatch} from '../src/providers/playlist-sync.js'
+import {importPlaylistBatch} from '../src/providers/netease-batches.js'
 
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32)
 const ids=n=>Array.from({length:n},(_,i)=>String(i+1))
@@ -84,9 +85,33 @@ test('sync aligns occurrences after additions, removals and reordering without r
  const batch=await syncPlaylistBatch('123',{saved,existing:existing(saved.ids,saved.slots)},f)
  assert.deepEqual(f.queries,['4'])
  const result=finish(batch)
- assert.deepEqual(JSON.parse(result.entries),['lx-a','lx-4','lx-one','lx-4','lx-b','lx-one','lx-a'])
+ assert.deepEqual(JSON.parse(result.entries),['lx-a','lx-4','lx-one','lx-b'])
+ assert.deepEqual(result.saved.slots,['lx-a','lx-4','lx-one','lx-4','lx-b','lx-one','lx-a'])
  assert.equal(result.matched,7)
  assert.deepEqual(saved.slots,['lx-one','lx-a','lx-three','lx-b'])
+})
+
+test('sync compacts old duplicate local IDs and reuses their source matches after a reorder',async()=>{
+ const saved={ids:['1','2','3'],slots:['lx-shared','lx-other','lx-shared']}
+ const f=create(saved.ids)
+ const result=finish(await syncPlaylistBatch('123',{saved,existing:existing(saved.ids,saved.slots)},f))
+ assert.deepEqual(JSON.parse(result.entries),['lx-shared','lx-other'])
+ assert.equal(result.importKey,existing(saved.ids,['lx-shared','lx-other',null]).importKey)
+ assert.equal(result.matched,3)
+ f.source=['2','3']
+ const next=finish(await syncPlaylistBatch('123',{saved:result.saved,existing:result},f))
+ assert.deepEqual(JSON.parse(next.entries),['lx-other','lx-shared'])
+ assert.deepEqual(f.queries,[])
+})
+
+test('reimport repairs duplicate local IDs even if all positions were matched previously',async()=>{
+ const f=create(ids(3))
+ let row=existing(f.source,['lx-shared','lx-other','lx-shared'])
+ const store={load:()=>row,save:({assemble})=>{row=assemble([]);return true}}
+ const result=await importPlaylistBatch('123',null,{...f,store})
+ assert.equal(result.ok,true)
+ assert.deepEqual(row,existing(f.source,['lx-shared','lx-other',null]))
+ assert.deepEqual(f.queries,[])
 })
 
 test('a previously imported public playlist can be subscribed to without losing manual edits',async()=>{
@@ -196,6 +221,7 @@ test('duplicate positions survive a detail-only upstream, while invalid or incom
  f.patch={trackIds:undefined,tracks:f.source.map(song)}
  const result=finish(await syncPlaylistBatch('123',{},f))
  assert.deepEqual(result.saved.slots,['lx-5','lx-5','lx-6'])
+ assert.deepEqual(JSON.parse(result.entries),['lx-5','lx-6'])
  f.patch={trackIds:[{id:'5'},{id:'unreadable'},{id:'6'}],trackCount:2}
  await assert.rejects(syncPlaylistBatch('123',{saved:result.saved},f),{message:'SYNC_INCOMPLETE'})
 })

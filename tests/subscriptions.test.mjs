@@ -423,17 +423,18 @@ for(const cloud of [false,true]){
   assert.equal(source.reads,reads)
   now+=86400001
   await scheduled()
-  assert.deepEqual(await titles(),[['样本3','样本4','样本1','样本1']])
+  assert.deepEqual(await titles(),[['样本3','样本4','样本1']])
+  assert.equal((await send('exportBackup')).backup.playlists[0].entries.length,3)
   source.offline=true
   const down=await send('syncSubscription',{id:'15'})
   assert.equal(down.subscriptions[0].status,'error')
-  assert.deepEqual(await titles(),[['样本3','样本4','样本1','样本1']])
+  assert.deepEqual(await titles(),[['样本3','样本4','样本1']])
   source.offline=false
   edit(before)
   const changed=await send('syncSubscription',{id:'15'})
   assert.equal(changed.subscriptions[0].status,'conflict')
   assert.equal(changed.subscriptions[0].nextSync,null)
-  assert.deepEqual(await titles(),[['样本4','样本1','样本1']])
+  assert.deepEqual(await titles(),[['样本4','样本1']])
   edit(before,true)
   assert.equal((await send('syncSubscription',{id:'15'})).subscriptions[0].status,'conflict')
   assert.deepEqual(await titles(),[])
