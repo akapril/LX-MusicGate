@@ -4,17 +4,30 @@ const initial={learn:true,auto:false,paused:false,list:null,added:0,checked:0,er
 export function fallbackJobs({state,save,guard,store,providers,search,now=Date.now}){
  const accounts=new Map(Object.entries(state?.accounts||{}))
  const plans=new Map()
+ // Search pressure is shared by this process. Never associate a limit with a
+ // particular account, query, track or upstream response body.
+ const limits=new Map(Object.entries(state?.limits||{}).filter(([,until])=>Number.isSafeInteger(until)&&until>now()))
+ const cooldowns=()=>providers().filter(source=>limits.get(source)>now()).map(source=>({source,until:limits.get(source)}))
+ function persist(rows){
+  save({day,used,limits:Object.fromEntries(limits),accounts:rows})
+ }
+ function onLimit(source,until){
+  if(!Number.isSafeInteger(until)||until<=now()||limits.get(source)>=until)return
+  limits.set(source,until)
+  // Persist independently of the task token, even if the user just paused.
+  persist(Object.fromEntries(accounts))
+ }
  let day=state?.day,used=state?.used||0,active=0,idleAt=0,busy=false,next=0
  const today=()=>Math.floor((now()+8*3600000)/dayMs)
  const get=user=>accounts.get(user)||initial
  function update(user,patch){
   const row={...get(user),...patch}
-  save({day,used,accounts:{...Object.fromEntries(accounts),[user]:row}})
+  persist({...Object.fromEntries(accounts),[user]:row})
   accounts.set(user,row)
  }
  function status(user){
   const {learn,auto,paused,list,added,checked,errors,retryAt}=get(user)
-  return {learn,auto,paused,list,added,checked,errors,retryAt,limit,used:day===today()?used:0,
+  return {learn,auto,paused,list,added,checked,errors,retryAt,limit,cooldowns:cooldowns(),used:day===today()?used:0,
    available:!!providers().length,waiting:!!active||idleAt>now()}
  }
  function configure(user,{learn,auto}){
@@ -51,7 +64,7 @@ export function fallbackJobs({state,save,guard,store,providers,search,now=Date.n
    if(cfg.paused||(!cfg.auto&&!cfg.list)||cfg.retryAt>now())continue
    const access=guard(user)
    if(!access())continue
-   const sources=providers()
+   const sources=providers().filter(source=>!(limits.get(source)>now()))
    if(!sources.length)return
    const data=store(user)
    if(!data)continue
@@ -65,7 +78,7 @@ export function fallbackJobs({state,save,guard,store,providers,search,now=Date.n
     plans.set(user,plan)
    }
    if(!plan.ids.length){
-    if(list){update(user,{list:null});plans.delete(user)}
+    if(list&&!cooldowns().length){update(user,{list:null});plans.delete(user)}
     continue
    }
    const id=plan.ids[0]
@@ -75,18 +88,26 @@ export function fallbackJobs({state,save,guard,store,providers,search,now=Date.n
    const token=get(user)
    const allowed=()=>get(user)===token&&access()&&!transferring()&&!active&&idleAt<=now()&&
     sources.every(source=>providers().includes(source))
+   let limited=false
+   const report=(source,until)=>{
+    if(!sources.includes(source))return
+    limited=true
+    onLimit(source,until)
+   }
    busy=true
    try{
-    const result=await data.fill(list,id,(q,src)=>search(q,src,{background:true,allowed}),sources,allowed)
+    const result=await data.fill(list,id,(q,src)=>search(q,src,{background:true,allowed,onLimit:report}),sources,allowed)
     if(!allowed())return
     const misses=Object.fromEntries(Object.entries(cfg.misses||{}).filter(([,expiry])=>expiry>now()))
-    if(result==='unmatched')misses[id]=now()+7*dayMs
-    const finished=list&&plan.ids.length===1
+    // Missing results from paused providers are not evidence of a bad match.
+    const paused=cooldowns()
+    if(result==='unmatched')misses[id]=Math.min(now()+7*dayMs,...paused.map(c=>c.until))
+    const finished=list&&plan.ids.length===1&&!paused.length
     update(user,{misses,...(finished?{list:null}:{}),checked:cfg.checked+1,added:cfg.added+Number(result==='added'),retryAt:0})
     if(finished)plans.delete(user)
     else plan.ids.shift()
    }catch{
-    if(allowed())update(user,{errors:cfg.errors+1,retryAt:now()+60000})
+    if(!limited&&allowed())update(user,{errors:cfg.errors+1,retryAt:now()+60000})
    }finally{busy=false}
    return
   }
