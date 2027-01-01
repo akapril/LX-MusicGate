@@ -42,7 +42,7 @@ async function checkCatalog(get,count){
 test('Node exposes pool to discovery and empty search, not playlists or remote search',async()=>{
  let reads=0
  const remoteTrack={...track,id:'lx-'+'2'.repeat(32),sourceId:'2',title:'远端'}
- const panel={binding:()=>false,lxStreamEnabled:true,lxCharts:async()=>[{id:'chart-a',name:'榜',tracks:[]}],
+ const panel={binding:()=>false,lxStreamEnabled:true,lxCachedCharts:()=>[{id:'chart-a',name:'榜',tracks:[]}],
   discoveryPool:()=>{reads++;return {tracks:[track]}},findPoolTrack:id=>id===track.id?track:null}
  const get=client((await loadWorker()).default,{MUSIC_PASS:'test',collections:collection(':memory:',{recommendations:false}),panel,hideDemoTracks:true,providerSearch:async q=>q==='远端'?[remoteTrack]:[]})
  assert.equal((await get('getPlaylists?')).playlists.playlist.length,1)

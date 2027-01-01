@@ -9,6 +9,7 @@ import {kugouCharts,neteaseCharts} from '../settings/display-settings.js'
 import {fetchNeteasePlaylist} from './netease-import.mjs'
 
 const ttlMs=30*60*1000
+const retryMs=60*1000
 const maxBodyBytes=2*1024*1024
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32)
 const chartDefs=[
@@ -52,6 +53,7 @@ function normalizeUrl(url){
 export function createLXCharts({open=openPublic,primeCover,limit=100,helper}={}){
  const cache=new Map()
  const pending=new Map()
+ const retryAfter=new Map()
  const tracksById=new Map()
  const chartIds=new Set(chartDefs.map(c=>c.id))
 
@@ -156,7 +158,11 @@ export function createLXCharts({open=openPublic,primeCover,limit=100,helper}={})
     cache.set(id,{value,until:Date.now()+ttlMs})
    }
    return value||hit?.value||null
-  }).catch(()=>hit?.value||null).finally(()=>pending.delete(id))
+  }).catch(()=>hit?.value||null).finally(()=>{
+   pending.delete(id)
+   if(cache.get(id)===hit)retryAfter.set(id,Date.now()+retryMs)
+   else retryAfter.delete(id)
+  })
   pending.set(id,task)
   return task
  }
@@ -180,6 +186,10 @@ export function createLXCharts({open=openPublic,primeCover,limit=100,helper}={})
  return {
   ids:chartIds,
   isChart:id=>chartIds.has(id),
+  needsRefresh(id){
+   const now=Date.now()
+   return chartIds.has(id)&&!pending.has(id)&&!(cache.get(id)?.until>now)&&!(retryAfter.get(id)>now)
+  },
   getChart,
   listCharts,
   cachedCharts:enabledCharts=>enabledCharts.map(id=>cache.get(id)?.value).filter(Boolean),

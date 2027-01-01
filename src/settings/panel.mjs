@@ -276,6 +276,20 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
   if(chart)collections?.registerTracks?.(chart.tracks)
   return chart
  }
+ let backgroundCharts=null
+ function lxRefreshStaleCharts(){
+  if(backgroundCharts||!lxStream.enabled||!display.includeChartsInPlaylists)return
+  const queue=display.enabledCharts.filter(lxCharts.needsRefresh)
+  if(!queue.length)return
+  async function refresh(){
+   while(queue.length&&display.includeChartsInPlaylists){
+    const id=queue.shift()
+    if(lxCharts.needsRefresh(id))await getChart(id)
+   }
+  }
+  backgroundCharts=Promise.all(Array.from({length:Math.min(3,queue.length)},refresh))
+   .catch(()=>console.warn('Background chart refresh failed')).finally(()=>{backgroundCharts=null})
+ }
  const lxCoverForId=async(rawId,songs=[],targetCollections=collections,username)=>{
   if(!lxStream.enabled||!rawId)return null
   const candidates=[rawId]
@@ -835,6 +849,7 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
   poolStatus,refreshPool:()=>jobs.execute('pool'),discoveryPool:()=>pool,findPoolTrack:id=>poolIndex.get(id),
   lxCharts:loadCharts,
   lxCachedCharts:()=>lxCharts.cachedCharts(display.enabledCharts),
+  lxRefreshStaleCharts,
   refreshCharts:()=>loadCharts({force:true}),
   lxChart:getChart,
   lxFindTrack:id=>lxCharts.findTrack(id),
