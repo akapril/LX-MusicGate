@@ -17,6 +17,7 @@ import {createProviderSearch} from '../providers/provider-search.mjs'
 import {nodeFunctionGraph} from './functiongraph.mjs'
 import {library} from '../library/local-library.mjs'
 import {collection} from '../library/collection.mjs'
+import {sharedFallbackPool} from '../library/shared-fallbacks.mjs'
 import {fileURLToPath} from 'node:url'
 process.umask(0o077)
 
@@ -33,15 +34,26 @@ const dataDir=new URL('../data/',import.meta.url)
 mkdirSync(dataDir,{recursive:true,mode:0o700})
 const usersDir=new URL('users/',dataDir)
 mkdirSync(usersDir,{recursive:true,mode:0o700})
-const collections=collection(testing?':memory:':fileURLToPath(new URL('music.db',dataDir)),{recommendations:true,username:'lx'})
-const userCollections=new Map([['lx',collections]])
+const userCollections=new Map()
+const libraryPath=user=>fileURLToPath(user==='lx'?new URL('music.db',dataDir):new URL(user+'.db',usersDir))
+// Consult live account permissions on every lookup. No separate index of
+// owners or copied fallback records survives a permission change.
+const peers=sharedFallbackPool({
+ accounts:()=>Object.keys(users),
+ allowed:user=>!!users[user]&&panel.permissions(user).import,
+ opened:user=>userCollections.get(user),
+ file:testing?null:libraryPath
+})
 const collectionsFor=user=>{
  if(userCollections.has(user))return userCollections.get(user)
- if(!/^[a-zA-Z0-9_-]{1,32}$/.test(user))return collections
- const db=collection(testing?':memory:':fileURLToPath(new URL(user+'.db',usersDir)),{recommendations:true,username:user})
+ if(!/^[a-zA-Z0-9_-]{1,32}$/.test(user))return null
+ const db=collection(testing?':memory:':libraryPath(user),{
+  recommendations:true,username:user,sharedFallbacks:peers.forUser(user)
+ })
  userCollections.set(user,db)
  return db
 }
+const collections=collectionsFor('lx')
 const helper=nodeFunctionGraph(process.env,testing?null:new URL('../.release/setup/node.fg.json',import.meta.url))
 const rawProviderSearch=process.env.LX_CATALOG_SEARCH==='0'?null:createProviderSearch({helper,onLimit:(source,until)=>panel.limitFallback(source,until)})
 const transcodeOgg=process.env.LX_OGG_TRANSCODE!=='0'
@@ -203,7 +215,7 @@ const server=http.createServer(async(req,res)=>{
 })
 server.requestTimeout=15000
 server.headersTimeout=10000
-server.once('close',()=>panel.stopMonitor?.())
+server.once('close',()=>{peers.close();panel.stopMonitor?.()})
 server.listen(port,host)
 await once(server,'listening')
 console.log(new Date().toISOString(),'LX-Subsonic listening on http://'+host+':'+server.address().port)

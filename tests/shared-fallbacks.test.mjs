@@ -68,3 +68,38 @@ test('cold peer lookup does not create accounts or migrate old databases, and yi
  open.set('guest',{readFallbacks:()=>[]})
  assert.equal(query([id]).size,0)
 })
+
+test('two independent libraries reuse learned and imported IDs, never playlists, credentials or private state',async t=>{
+ const {collection}=await import('../src/library/collection.mjs')
+ const active=new Map(),names=['lx','guest']
+ const pool=sharing.sharedFallbackPool({accounts:()=>names,allowed:u=>names.includes(u),opened:u=>active.get(u)})
+ t.after(()=>{pool.close();for(const c of active.values())c.close()})
+ const primary={source:'wy',sourceId:'12',title:'共享样本',artist:'测试',album:'合辑',duration:200}
+ const alt={...primary,source:'kw',sourceId:'21',refs:{rid:'21'}}
+ const other={...primary,sourceId:'13'}
+ const setup=(username,tracks)=>{
+  const c=collection(':memory:',{username,sharedFallbacks:pool.forUser(username)})
+  active.set(username,c)
+  c.importLists([{name:username,tracks}])
+  return c
+ }
+ const owner=setup('lx',[primary,other])
+ const guest=setup('guest',[primary,{...other,alts:[{...alt,sourceId:'22',refs:{rid:'22'}}]},{...other,sourceId:'14'}])
+ const [list]=owner.backup.read().playlists
+ const [one,two]=list.entries
+ const privateId=guest.backup.read().playlists[0].entries[2]
+ const before=owner.backup.read()
+ assert.equal(owner.identify(privateId),null)
+ assert.equal(owner.identify(two).alts?.[0].sourceId,'22')
+ assert.equal(owner.fallbackFill.plan(list.id).covered,1)
+ assert.equal(guest.fallbackFill.remember(guest.identify(one),alt),true)
+ assert.equal(owner.identify(one).alts[0].sourceId,'21')
+ assert.equal(owner.fallbackFill.plan(list.id).covered,2)
+ let searches=0
+ assert.equal(await owner.fallbackFill.fill(list.id,one,async()=>{searches++;return []},['kw'],()=>true),'skipped')
+ assert.equal(searches,0)
+ assert.deepEqual(owner.backup.read(),before)
+ names.pop()
+ assert.equal(owner.identify(one).alts,undefined)
+ assert.equal(owner.fallbackFill.plan(list.id).covered,0)
+})
