@@ -1,6 +1,7 @@
 // Same request handler as the Worker. Only Tailscale Serve terminates TLS.
 import http from 'node:http'
 import {createHash} from 'node:crypto'
+import {subscriptionPacing} from './subscription-pacing.mjs'
 import {startMonitor} from './performance.mjs'
 import {accessReader} from './access-links.mjs'
 import {readFileSync,existsSync,mkdirSync} from 'node:fs'
@@ -49,6 +50,7 @@ const host=testing?'127.0.0.1':(process.env.LX_HOST||'127.0.0.1')
 const accessInfo=accessReader({host,port})
 const panel=createPanel({monitorFactory:startMonitor,accessInfo:testing?undefined:accessInfo,dataDir,pass:MUSIC_PASS,collectionsFor,testing,localLibrary,publicTrack,streamPublic,collections,fallbackSearch:rawProviderSearch,transcodeOgg,helper})
 const users=panel.users
+const pacing=subscriptionPacing()
 if(!testing){
  const tick=async()=>{
   try{await panel.runMaintenance()}
@@ -61,7 +63,7 @@ if(!testing){
   let delay=60000
   const skipScriptCheck=Date.now()-lastScriptCheck<60000
   if(!skipScriptCheck)lastScriptCheck=Date.now()
-  try{if(await panel.runScheduledSync(user=>userCollections.has(user)||existsSync(new URL(user+'.db',usersDir)),{skipScriptCheck}))delay=10000}
+  try{if(await panel.runScheduledSync(user=>userCollections.has(user)||existsSync(new URL(user+'.db',usersDir)),{skipScriptCheck,pacing}))delay=10000}
   catch{console.warn('Playlist sync deferred')}
   finally{setTimeout(sync,delay).unref()}
  }
@@ -95,6 +97,7 @@ function acceptsGzip(header){
 const providerSearch=rawProviderSearch?panel.search(rawProviderSearch):null
 const server=http.createServer(async(req,res)=>{
  const started=Date.now()
+ let finishForeground
  try {
   const method=req.method
   const rawUrl=(req.url||'/').replace(/^\/{2,}/,'/')
@@ -128,6 +131,10 @@ const server=http.createServer(async(req,res)=>{
   res.once('close',()=>{if(!res.writableFinished)client.abort()})
   const request=new Request(origin+rawUrl,{headers,method,body:postBody,signal:client.signal})
   const hideDemoTracks=!testing&&process.env.LX_HIDE_DEMO_TRACKS!=='0'
+  if(method!=='HEAD'&&(adapter||rawUrl.startsWith('/rest/'))){
+   finishForeground=pacing.start()
+   res.once('close',finishForeground)
+  }
   const response=adapter?await panel.adapterRequest(request):settings?await panel.handle(request):await worker.fetch(request,{MUSIC_PASS,users,localLibrary,collections,collectionsFor,providerSearch,panel,hideDemoTracks})
   if(client.signal.aborted){await response.body?.cancel();return}
   const parsed=new URL('http://localhost'+rawUrl)
@@ -180,12 +187,13 @@ const server=http.createServer(async(req,res)=>{
    res.writeHead(response.status,outHeaders).end(method==='HEAD'?undefined:raw);return
   }
   res.writeHead(response.status,outHeaders)
+  finishForeground?.() // The remainder of an audio stream need not block sync.
   if(response.body&&method!=='HEAD')await pipeline(Readable.fromWeb(response.body),res)
   else res.end()
  }catch{
   if(!res.headersSent)res.writeHead(502)
   res.end()
- }
+ }finally{finishForeground?.()}
 })
 server.requestTimeout=15000
 server.headersTimeout=10000

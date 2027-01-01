@@ -176,10 +176,11 @@ export async function subscriptionRequest(data,service,scheduled=true){
 
 // Rotate unfinished lists behind other due accounts. Workers use one batch
 // per invocation since each song can consume three outbound requests.
-export async function runDueSubscriptions(rows,getService,budget=1){
+export async function runDueSubscriptions(rows,getService,budget=1,beforeBatch){
  const start=Date.now(),queue=[...rows]
  let ran=0
  while(queue.length&&budget>0&&Date.now()-start<20000){
+  if(beforeBatch&&!await beforeBatch())return true
   budget--
   const {username,sourceId,resume}=queue.shift()
   try{

@@ -148,7 +148,7 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
   const store=source.withAccess(allowed)
   return {store,search:fallbackSearch,readJson:url=>readPlaylistJson(url,open),keepNative:supportsNativeWy,searchSources:matchSources}
  }
- async function syncSubscriptions(available=()=>true){
+ async function syncSubscriptions(available=()=>true,budget=8,beforeBatch){
   if(!fallbackSearch)return false
   const rows=[]
   for(const username of Object.keys(users)){
@@ -159,13 +159,14 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
    }catch{console.warn('Unable to check playlist subscriptions for one account')}
   }
   rows.sort((a,b)=>a.dueAt-b.dueAt)
-  return await runDueSubscriptions(rows,username=>users[username]?subscriptions(username):null,8)
+  return await runDueSubscriptions(rows,username=>users[username]?subscriptions(username):null,budget,beforeBatch)
  }
- async function runScheduledSync(available,{skipScriptCheck=false}={}){
+ async function runScheduledSync(available,{skipScriptCheck=false,pacing}={}){
   // Keep a failed or outdated script from blocking other users' subscriptions.
   const policy=await jobs.settings()
+  const scan=(budget,beforeBatch)=>syncSubscriptions(available,budget,beforeBatch)
   const [hasMore]=await Promise.all([
-   policy.subscriptionSync?syncSubscriptions(available):false,
+   policy.subscriptionSync?(pacing?pacing.run(scan):scan()):false,
    !skipScriptCheck&&policy.scriptChecks?editScripts(null).catch(()=>console.warn('Script update deferred')):null
   ])
   return !!hasMore

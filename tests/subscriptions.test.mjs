@@ -86,7 +86,7 @@ async function fixture(t,cloud){
     open:async url=>Object.assign(Readable.from([JSON.stringify(await read(new URL(url)))]),{statusCode:200})})
    panel.users.guest='fixture'
    dispatch=req=>panel.handle(req)
-   scheduled=()=>panel.syncSubscriptions()
+   scheduled=event=>event?.pacing?panel.runScheduledSync(undefined,event):panel.syncSubscriptions()
   }
   restart()
  }
@@ -702,4 +702,24 @@ test('Node manual NetEase imports only submit fresh hits to favorites in each ba
   BEGIN SELECT RAISE(ABORT,'replayed old batch'); END`))
  assert.ok((await send(importAction,{input:'9134',next:first.next})).ok)
  assert.equal(stores.guest.backup.read().stars.length,12)
+})
+
+test('Node scheduler paces automatic subscriptions without blocking manual operations',async t=>{
+ const {subscriptionPacing}=await import('../src/server/subscription-pacing.mjs')
+ const {source,send,scheduled,titles}=await fixture(t,false)
+ let time=0
+ const pacing=subscriptionPacing(()=>time)
+ const finish=pacing.start()
+ for(const id of ['711','712','713','714'])assert.ok((await send('subscribePlaylist',{input:id,defer:true})).ok)
+ const tick=()=>scheduled({skipScriptCheck:true,pacing})
+ assert.equal(await tick(),true)
+ assert.equal(source.reads,0)
+ assert.ok((await send('syncSubscription',{id:'714'})).ok)
+ assert.equal((await titles()).length,1)
+ finish()
+ time+=5000
+ assert.equal(await tick(),true)
+ assert.equal((await titles()).length,3)
+ await tick()
+ assert.equal((await titles()).length,4)
 })
