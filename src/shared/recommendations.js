@@ -1,6 +1,11 @@
 import {publicSong} from './catalog.js'
 
 export const dailyId='auto-daily'
+export const mixes=[
+ {id:dailyId,name:'每日推荐',stamp:dailyStamp,pick:daily},
+ {id:'auto-roaming',name:'私人漫游',stamp:roamingStamp,pick:roaming}
+]
+export const isMix=id=>mixes.some(m=>m.id===id)
 export const defaultRecommendations=Object.freeze({enabled:true,limit:30,personal:10,includePool:true,includeCharts:true})
 
 export function validRecommendations(value){
@@ -104,10 +109,11 @@ export function daily(songs,stars=new Map(),username='lx',day=dailyStamp(),setti
  return ranked.filter(song=>chosen.has(song))
 }
 
-export function dailyPlaylist(username,day,songs,detail,settings=defaultRecommendations){
+export function dailyPlaylist(username,day,songs,detail,settings=defaultRecommendations,mix=mixes[0]){
  const coverArt=songs.find(s=>s.coverArt)?.coverArt
- return {id:dailyId,name:'每日推荐',owner:username,public:false,created:day,changed:day,
-  comment:'根据收藏、评分和播放记录，每天为你推荐最多 '+settings.limit+' 首歌。',
+ return {id:mix.id,name:mix.name,owner:username,public:false,created:day,changed:day,
+  comment:mix.id!==dailyId?'根据听歌偏好探索相似歌曲，每两小时更新，最多 '+Math.min(settings.limit,30)+' 首。':
+   '根据收藏、评分和播放记录，每天为你推荐最多 '+settings.limit+' 首歌。',
   songCount:songs.length,duration:songs.reduce((sum,s)=>sum+(s.duration||0),0),
   ...(coverArt?{coverArt}:{}),...(detail?{entry:songs.map(publicSong)}:{})}
 }

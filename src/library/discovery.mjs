@@ -97,6 +97,8 @@ export function discovery(db,username='lx'){
   CREATE TABLE IF NOT EXISTS discovery_marks (
    id TEXT PRIMARY KEY, position INTEGER NOT NULL, comment TEXT NOT NULL, created TEXT NOT NULL, changed TEXT NOT NULL);`)
  const stats=db.prepare('SELECT * FROM discovery_stats')
+ const selectedStats=db.prepare('SELECT * FROM discovery_stats WHERE id IN (SELECT value FROM json_each(?))')
+ const selectedMarks=db.prepare('SELECT id,position FROM discovery_marks WHERE id IN (SELECT value FROM json_each(?))')
  const ratings=db.prepare('SELECT id,rating FROM discovery_stats WHERE rating>0')
  const marks=db.prepare('SELECT * FROM discovery_marks ORDER BY changed DESC')
  const rate=db.prepare(`INSERT INTO discovery_stats(id,rating) VALUES(?,?)
@@ -111,9 +113,9 @@ export function discovery(db,username='lx'){
   DO UPDATE SET position=excluded.position,comment=excluded.comment,changed=excluded.changed`)
  const remove=db.prepare('DELETE FROM discovery_marks WHERE id=?')
 
- function decorate(songs){
-  const counts=new Map(stats.all().map(r=>[r.id,r]))
-  const positions=new Map(marks.all().map(r=>[r.id,r.position]))
+ function decorate(songs,ids){
+  const counts=new Map((ids?selectedStats.all(ids):stats.all()).map(r=>[r.id,r]))
+  const positions=new Map((ids?selectedMarks.all(ids):marks.all()).map(r=>[r.id,r.position]))
   return songs.map(s=>{
    const row=counts.get(s.id)
    if(!row&&!positions.has(s.id))return s
@@ -235,7 +237,7 @@ export function discovery(db,username='lx'){
   return null
  }
  function decorateRatings(action,result){
-  if(!result||typeof result!=='object'||result.error)return result
+  if(!result||typeof result!=='object'||result.error||action==='getPlaylist'||action==='getPlaylists')return result
   const map=new Map(ratings.all().map(r=>[r.id,r.rating]))
   if(!map.size)return result
   const apply=item=>{

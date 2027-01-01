@@ -1,3 +1,4 @@
+import {isMix} from '../src/shared/recommendations.js'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {randomBytes,createHash} from 'node:crypto'
@@ -13,7 +14,7 @@ async function request(action,args='',method='POST',format='json',auth=true){
   assert.equal(r.status,200)
   return format==='json'?(await r.json())['subsonic-response']:r.text()
 }
-const list=async()=> (await request('getPlaylists')).playlists.playlist.filter(x=>x.id!=='auto-daily')
+const list=async()=> (await request('getPlaylists')).playlists.playlist.filter(x=>!isMix(x.id))
 assert.equal((await request('createPlaylist','name=bad','POST','json',false)).error.code,40)
 assert.equal((await list()).length,0)
 const pl=(await request('createPlaylist','name=A%26B&songId=s1&songId=live&songId=s1')).playlist

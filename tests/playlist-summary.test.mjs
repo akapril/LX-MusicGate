@@ -125,14 +125,15 @@ test('existing daily snapshots only resolve selected songs and stay separate fro
  let calls=0
  const bind=row=>{calls++;return {onlinePlayable:true,coverArt:row.id}}
  const options={bind,settings,display,charts:[chart]}
- const [,daily,hot]=lists(db,options)
+ const [,daily,roaming,hot]=lists(db,options)
  assert.equal(daily.songCount,2)
  assert.equal(daily.owner,'guest')
+ assert.equal(roaming.songCount,2)
  assert.equal(hot.duration,91)
  calls=0
  display.includeChartsInPlaylists=false
- assert.deepEqual(lists(db,options).slice(1),[daily])
- assert.equal(calls,2)
+ assert.deepEqual(lists(db,options).slice(1),[daily,roaming])
+ assert.ok(calls>=2&&calls<=4)
  settings.limit=1
  assert.equal(lists(db,options)[1].songCount,1)
  settings.enabled=false

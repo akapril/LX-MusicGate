@@ -1,3 +1,4 @@
+import {isMix} from './recommendations.js'
 import {validPlatform} from './lx-platforms.js'
 import {displaySettings,validDisplay} from '../settings/display-settings.js'
 
@@ -64,7 +65,7 @@ function validate(b){
  const keys=new Set()
  for(const p of b.playlists){
   check(fields(p,['id','name','comment','created','changed','shared','entries','importKey']))
-  check(!p.id.startsWith('chart-')&&p.id!=='auto-daily'&&text(p.name,256)&&p.name.trim()&&text(p.comment,4096))
+  check(!p.id.startsWith('chart-')&&!isMix(p.id)&&text(p.name,256)&&p.name.trim()&&text(p.comment,4096))
   check(stamp(p.created)&&stamp(p.changed)&&[0,1].includes(p.shared)&&sequence(p.entries))
   if(p.importKey!==null){
    check(text(p.importKey,10100)&&/^(?:[a-f0-9]{32}|plsearch:(?:wy|tx|kg):\d{1,20}|wy:\d{1,20}:[a-f0-9]{32}:[a-f0-9]{32}:[01]{1,10000})$/.test(p.importKey))

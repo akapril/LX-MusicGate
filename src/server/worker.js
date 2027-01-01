@@ -1,6 +1,6 @@
 import {virtualPlaylistActions,virtualPlaylists,implicitPlaylistSearch,appendVirtualPlaylistAlbums} from '../shared/virtual-playlists.js'
 import {readJson} from '../providers/netease-import.mjs'
-import {dailyId} from '../shared/recommendations.js'
+import {isMix} from '../shared/recommendations.js'
 import {poolActions} from '../providers/discovery-pool.js'
 import {routeSearch} from '../providers/search-routing.js'
 import {catalog} from '../shared/catalog.js'
@@ -117,7 +117,7 @@ function media(req){
  h['Content-Length']=String(end-start+1)
  return new Response(req.method==='HEAD'?null:audio.slice(start,end+1),{status:r?206:200,headers:h})
 }
-// Handled below using the requested ID. The daily cover alone needs its playlist.
+// Handled below using the requested ID. Automatic covers need their playlists.
 const directActions=new Set(['getCoverArt','getLyrics','getLyricsBySongId','getOpenSubsonicExtensions'])
 const playlistJson=(url,signal)=>readJson(url,undefined,undefined,signal)
 export default {async fetch(req,env){
@@ -216,8 +216,8 @@ export default {async fetch(req,env){
  }
  const demoSongs=env.hideDemoTracks?[]:[song,...origins.values(),trial]
  const songs=[...demoSongs,...localSongs,...(env.panel?.serviceTracks?.()||[])]
- const dailyCover=action==='getCoverArt'&&get('id')===dailyId
- const routed=dailyCover?'getPlaylist':action==='startScan'?'getScanStatus':action
+ const mixCover=action==='getCoverArt'&&isMix(get('id'))
+ const routed=mixCover?'getPlaylist':action==='startScan'?'getScanStatus':action
  const syncAction=isSearch||routed==='getIndexes'||routed==='getScanStatus'
  const includePool=routed==='getSong'||(poolActions.has(routed)&&(!syncAction||includePoolInSearch)&&
   (!isSearch||(!scope?.rows?.length&&!['local','service'].includes(scope?.selected||''))))
@@ -226,7 +226,7 @@ export default {async fetch(req,env){
   const tracks=routed==='getSong'?[env.panel?.findPoolTrack?.(get('id'))].filter(Boolean):pool?.tracks
   if(tracks?.length)charts=[...charts,{id:'discovery',updated:pool.updatedAt,tracks}]
  }
- // Daily generation consumes only the discovery snapshot and already cached charts.
+ // Mix generation consumes only the discovery snapshot and already cached charts.
  const dailyRows=settings=>{
   if(!env.panel?.lxStreamEnabled)return []
   const pool=settings.includePool?env.panel.discoveryPool?.()?.tracks||[]:[]
@@ -249,7 +249,7 @@ export default {async fetch(req,env){
   }
  }
  if(result?.scanStatus)result.scanStatus.scanning=!!local?.scanning
- if(result&&!dailyCover){
+ if(result&&!mixCover){
   if((action==='getArtistInfo'||action==='getArtistInfo2')&&env.panel?.lxArtistInfo){
    const key=action==='getArtistInfo2'?'artistInfo2':'artistInfo'
    const info=result[key]
@@ -270,7 +270,7 @@ export default {async fetch(req,env){
   return reply({openSubsonicExtensions:names.map(name=>({name,versions:[1]}))})
  }
  case 'getCoverArt':case 'getLyrics':case 'getLyricsBySongId':{
-  const rawId=dailyCover?result?.playlist?.coverArt||'':get('id')
+  const rawId=mixCover?result?.playlist?.coverArt||'':get('id')
   let id=rawId
   const lxRow=rawId.startsWith('lx-')?(userCollections?.identify(rawId)||env.panel?.lxFindTrack?.(rawId)||env.panel?.findPoolTrack?.(rawId)):null
   if(id.startsWith('lx-'))id=userCollections?.resolve(id,songs)||''

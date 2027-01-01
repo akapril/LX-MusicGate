@@ -27,7 +27,7 @@ function client(fetch){
  const summary=async u=>(await api('getPlaylists',{},u)).playlists.playlist.find(p=>p.id===id)
  return {api,detail,summary,request}
 }
-async function readOnly(api){
+async function readOnly(api,id='auto-daily'){
  for(const action of ['createPlaylist','updatePlaylist','deletePlaylist']){
   const r=await api(action,{id,playlistId:id,name:'overwrite'})
   assert.equal(r.error?.code,50,action)
@@ -186,4 +186,55 @@ test('Cloud draws from the discovery pool for new users and freezes ranking thro
  assert.equal((await detail('lx')).entry.find(s=>s.id===rated)?.userRating,5)
  assert.equal((await api('setRating',{id:rated,rating:0})).status,'ok')
  assert.equal((await api('getSong',{id:rated})).song.userRating,undefined)
+})
+
+const roamingId='auto-roaming'
+test('Node roaming uses one pool read for both mixes, survives restarts and rotates independently',async t=>{
+ let now=Date.parse('2026-12-29T11:59:59Z')
+ t.mock.method(Date,'now',()=>now)
+ const dir=mkdtempSync(join(tmpdir(),'lx-roaming-node-'))
+ const open=()=>collection(join(dir,'lx.db'),{recommendations:true})
+ let db=open(),tracks=pool(),reads=0
+ t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true})})
+ const panel={display:{includeChartsInPlaylists:false,enabledCharts:[]},lxStreamEnabled:true,
+  binding:()=>track=>({onlinePlayable:true,coverArt:track.id,pending:true}),
+  discoveryPool:()=>{reads++;return {tracks}},lxStreamPlay:async(_req,tr)=>tr?new Response(tr.id):null,
+  lxCover:async tr=>new Response(tr.id)}
+ const {api,request}=client(req=>node.fetch(req,{users:{lx:'fixture'},collections:db,hideDemoTracks:true,panel}))
+ const lists=async()=>(await api('getPlaylists')).playlists.playlist
+ const detail=async()=>(await api('getPlaylist',{id:roamingId})).playlist
+ const [daily,roaming]=await lists()
+ assert.equal(roaming?.name,'私人漫游')
+ assert.equal(roaming.id,roamingId)
+ assert.equal(roaming.changed,'2026-12-29T10:00:00.000Z')
+ assert.equal(roaming.public,false)
+ assert.equal(roaming.owner,'lx')
+ assert.equal(roaming.songCount,30)
+ assert.equal(roaming.duration,2700)
+ assert.equal(roaming.entry,undefined)
+ const first=await detail()
+ const ids=first.entry.map(t=>t.id)
+ assert.equal(roaming.coverArt,ids[0])
+ await readOnly(api,roamingId)
+ tracks=[]
+ db.close()
+ db=open()
+ assert.deepEqual(await detail(),first)
+ assert.equal(await (await request('stream',{id:ids[0]})).text(),ids[0])
+ assert.equal(await (await request('getCoverArt',{id:roamingId})).text(),ids[0])
+ assert.equal(reads,1)
+ assert.equal((await api('star',{id:ids[0]})).status,'ok')
+ assert.equal((await detail()).entry[0].starred!=null,true)
+ tracks=pool()
+ now+=1000
+ const [same,next]=await lists()
+ assert.deepEqual(same,daily)
+ assert.equal(next.changed,'2026-12-29T12:00:00.000Z')
+ assert.ok((await detail()).entry.every(s=>!ids.includes(s.id)))
+ tracks=[row(1000)]
+ now+=7200000
+ const [old,fresh]=await lists()
+ assert.deepEqual(old,daily)
+ assert.equal(fresh.songCount,2)
+ assert.equal(reads,3)
 })

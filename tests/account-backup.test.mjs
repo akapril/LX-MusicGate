@@ -92,7 +92,7 @@ for(const platform of ['Node','Cloud']){
  test(platform+' rejects an invalid file before writing, protects owner and administrator preferences',async t=>{
   const {send}=service(t,platform)
   const restore=(backup,u='lx')=>send('restoreBackup',{backup,confirm:true},u)
-  for(const changes of [{version:2},{queue:{...sample.queue,idx:7}},{stars:[{id,at:when},{id,at:when}]},
+  for(const changes of [{version:2},{playlists:[{...sample.playlists[0],id:'auto-roaming'}]},{queue:{...sample.queue,idx:7}},{stars:[{id,at:when},{id,at:when}]},
    {tracks:[{...sample.tracks[0],refs:{url:'https://invalid.test'}}]},{settings:{...sample.settings,script:'forbidden'}}]){
    assert.equal((await restore({...sample,...changes})).status,400)
   }
