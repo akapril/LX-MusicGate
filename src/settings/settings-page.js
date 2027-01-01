@@ -1,6 +1,7 @@
 import {systemPanel} from './system-ui.js'
 import {auditPanel} from './audit-ui.js'
 import {subscribeButton,subscriptionPanel} from './subscription-ui.js'
+import {likedSyncCard} from './liked-sync-ui.js'
 import {platforms as platformNames} from '../shared/lx-platforms.js'
 import {settingsStyles,settingsHeader,settingsTabs,userCard,displayCard,poolCard,diagnosticsHtml} from './settings-components.js'
 import {scriptControls} from './script-controls.js'
@@ -82,6 +83,7 @@ ${settingsHeader}
     </details>
     </fieldset>
     ${subscriptionPanel}
+    ${likedSyncCard}
     ${poolCard}
     ${backupCard}
   </section>

@@ -10,9 +10,10 @@ ${scriptControlsStyles}
 .importTips{margin:8px 0;font-size:13px;color:var(--muted)}
 .importTips summary{cursor:pointer;user-select:none}
 .displayGroup{padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--rule)}
-#subscriptionMessage{margin-top:10px}
+#subscriptionMessage,#likedSyncMessage{margin-top:10px}
+#retryLikedSync{margin-top:8px}
 #subscriptionBackground{margin-top:8px}
-#subscriptionMessage[data-kind=err]{background:var(--alert);color:var(--danger)}
+#subscriptionMessage[data-kind=err],#likedSyncMessage[data-kind=err]{background:var(--alert);color:var(--danger)}
 #mySubscriptions{position:relative}
 #mySubscriptions summary{padding-right:24px}
 #reloadSubscriptions{margin-bottom:10px;font-size:14px}

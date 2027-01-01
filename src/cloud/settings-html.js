@@ -1,6 +1,7 @@
 import {systemPanel,systemJs} from '../settings/system-ui.js'
 import {auditPanel,auditJs} from '../settings/audit-ui.js'
 import {subscriptionJs,subscribeButton,subscriptionPanel} from '../settings/subscription-ui.js'
+import {likedSyncCard,likedSyncJs} from '../settings/liked-sync-ui.js'
 import {playlistBatchesJs,playlistSearchControls,playlistSearchJs} from '../settings/source-actions.js'
 import {backupCard,backupJs} from '../settings/backup-ui.js'
 import {dashboardCard,dashboardJs} from '../settings/dashboard-ui.js'
@@ -67,6 +68,7 @@ ${temporary?'<aside class="card"><strong>FunctionGraph · 临时存储</strong><
    </fieldset>
   </div>
   ${subscriptionPanel}
+  ${likedSyncCard}
   <div class="card" id="chartCard">
    <h2>公开榜单</h2>
    <div class="tools"><button id="refreshCharts">立即刷新已启用榜单</button></div>
@@ -110,11 +112,13 @@ ${backupJs}
 const backupSession=bindBackup(call)
 ${subscriptionJs}
 const subscriptions=bindSubscriptions(call,'wyInput')
+${likedSyncJs}
+const resetLikedSync=bindLikedSync(call)
 ${poolJs}
 const renderPool=bindPool(call)
 ${diagnosticsJs}
 const resetDiagnostics=bindDiagnostics(call,()=>auth)
-$('logout').onclick=()=>{auth={};resetDiagnostics();resetDashboard();resetSystem();resetAudit();resetTasks(false);backupSession();subscriptions.reset();location.reload()}
+$('logout').onclick=()=>{auth={};resetDiagnostics();resetDashboard();resetSystem();resetAudit();resetTasks(false);backupSession();subscriptions.reset();resetLikedSync();location.reload()}
 $('loginCard').onsubmit=async event=>{
  event.preventDefault()
  $('loginBtn').disabled=true

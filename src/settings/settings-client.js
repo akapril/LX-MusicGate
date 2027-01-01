@@ -1,6 +1,7 @@
 import {systemJs} from './system-ui.js'
 import {auditJs} from './audit-ui.js'
 import {subscriptionJs} from './subscription-ui.js'
+import {likedSyncJs} from './liked-sync-ui.js'
 import {platforms as platformNames} from '../shared/lx-platforms.js'
 import {settingsNavigation,managementJs,poolJs,diagnosticsJs} from './settings-components.js'
 import {backupJs} from './backup-ui.js'
@@ -89,6 +90,7 @@ function clear(secretMessage){
  resetTasks(false)
  backupSession()
  subscriptions.reset()
+ resetLikedSync()
  panel.hidden=logout.hidden=true
  login.hidden=false
  byId('session').removeAttribute('data-on')
@@ -147,6 +149,8 @@ ${backupJs}
 const backupSession=bindBackup(send)
 ${subscriptionJs}
 const subscriptions=bindSubscriptions(send,'neteaseInput')
+${likedSyncJs}
+const resetLikedSync=bindLikedSync(send)
 ${poolJs}
 const renderPool=bindPool(send)
 ${diagnosticsJs}
