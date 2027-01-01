@@ -101,11 +101,31 @@ function track(source,r){
  if(!row.name||!row.singer||!/^\d{1,6}$/.test(row.duration)||Number(row.duration)<=0)return
  return parseRows([{name:'Search',list:[{source,...row}]}])[0].tracks[0]
 }
+function retryTime(response){
+ const raw=response.headers.get('retry-after')||''
+ if(!/^\d+$|^[a-z]{3,9}[, ]/i.test(raw))return 0
+ const time=/^\d/.test(raw)?Date.now()+Number(raw)*1000:Date.parse(raw)
+ return Number.isSafeInteger(time)&&time<=8640000000000000?time:0
+}
+function rateLimited(data){
+ const codes=[data?.code,data?.status,data?.errorCode,data?.error_code]
+ if(codes.some(code=>code===429||code==='429'))return true
+ const messages=[data?.msg,data?.message,data?.error,data?.errorMsg,data?.error_msg]
+ return messages.some(s=>typeof s==='string'&&/(?:请求|访问|操作|搜索|调用)(?:过于|太)?频繁|请求次数过多|请求被限流|too many requests|rate[ _-]?limit(?:ed| exceeded)/i.test(s))
+}
+function parseData(source,text){
+ return source==='kw'?parseKuwo(text):JSON.parse(text)
+}
 export function collect(source,text,decorate){
- const data=source==='kw'?parseKuwo(text):JSON.parse(text)
+ return collectRows(source,parseData(source,text),decorate)
+}
+function collectRows(source,data,decorate,limited=false){
  const rows=source==='wy'?data.result?.songs:source==='mg'?data.songResultData?.result??data.songResultData?.songs??data.musics:
   source==='kw'?data.abslist:source==='tx'?data.data?.song?.list:data.data?.lists
- if(!Array.isArray(rows))throw Error('Missing results')
+ if(!Array.isArray(rows)){
+  if(limited)return []
+  throw Error('Missing results')
+ }
  const results=new Map()
  for(const row of rows.slice(0,80)){
   try{
@@ -133,13 +153,27 @@ async function readBody(response){
  return text+decoder.decode()
 }
 
-export async function readProviderText(source,q,fetchImpl,signal){
+async function providerResponse(source,q,fetchImpl,signal){
  if(!Object.hasOwn(endpoints,source)||!q||keyword(q)!==q)throw Error('Invalid search')
- const response=await fetchImpl(endpoints[source]+encodeURIComponent(q),{
+ return fetchImpl(endpoints[source]+encodeURIComponent(q),{
   ...(source==='wy'?{headers:{Referer:'https://music.163.com/'}}:{}),
   redirect:'error',credentials:'omit',signal
  })
- return readBody(response)
+}
+export async function readProviderText(source,q,fetchImpl,signal){
+ return readBody(await providerResponse(source,q,fetchImpl,signal))
+}
+async function directSearch(source,q,fetchImpl,signal,decorate){
+ const response=await providerResponse(source,q,fetchImpl,signal)
+ const retryAt=retryTime(response)
+ const cooldown=()=>Math.max(Date.now()+30*60*1000,retryAt)
+ if(response.status===429||response.status===503&&retryAt){
+  response.body?.cancel().catch(()=>{})
+  return {items:[],until:cooldown()}
+ }
+ const data=parseData(source,await readBody(response))
+ const limited=rateLimited(data)
+ return {items:collectRows(source,data,decorate,limited),until:limited?cooldown():0}
 }
 
 // Only promote exact matches. Preserve source order for ties and don't fold
@@ -160,7 +194,7 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defau
  const cache=new Map(),pending=new Map(),waiting=new Set(),queries=new Map()
  const timeout=Number.isFinite(timeoutMs)?Math.max(1,Math.min(10000,timeoutMs)):defaultTimeout
  let active=0
- async function request(source,q){
+ async function request(source,q,useHelper){
   const budget=source==='wy'||source==='mg'?Math.min(timeout,1200):timeout
   const end=Date.now()+budget
   // A playlist import may occupy all nine slots briefly. Wait only a fraction
@@ -183,13 +217,13 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defau
    const expire=new Promise((_,reject)=>{
     timer=setTimeout(()=>{ctl.abort();reject(Error('Timeout'))},remaining)
    })
-   const parse=text=>collect(source,text,decorate)
-   if(helper){
+   if(useHelper){
+    const parse=text=>collect(source,text,decorate)
     const rows=await Promise.race([helper.search(source,q,ctl.signal,remaining,parse),expire])
-    if(rows)return rows
+    if(rows)return {items:rows}
     ctl.signal.throwIfAborted()
    }
-   return parse(await Promise.race([readProviderText(source,q,fetchImpl,ctl.signal),expire]))
+   return await Promise.race([directSearch(source,q,fetchImpl,ctl.signal,decorate),expire])
   }finally{
    clearTimeout(timer)
    const [next]=waiting
@@ -197,20 +231,24 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defau
    else active--
   }
  }
- function lookup(source,q){
+ function lookup(source,q,background=false){
   const key=source+':'+q.toLowerCase()
   const saved=cache.get(key)
   if(saved&&saved.expires>Date.now())return saved
-  if(pending.has(key))return pending.get(key)
+  // Relay lookups hide provider throttling. Only coalesce direct requests with each other.
+  const useHelper=helper&&!background
+  const pendingKey=useHelper?'helper:'+key:key
+  if(pending.has(pendingKey))return pending.get(pendingKey)
   if(waiting.size>=maxQueued)return null
-  const task=request(source,q).then(items=>{
+  const task=request(source,q,useHelper).then(({items,until})=>{
+   if(until)return {items,until}
    const hit={items,expires:Date.now()+(items.length?ttl:missTtl)}
    cache.delete(key)
    if(cache.size>=maxCached)cache.delete(cache.keys().next().value)
    cache.set(key,hit)
    return hit
-  }).catch(()=>null).finally(()=>pending.delete(key))
-  pending.set(key,task)
+  }).catch(()=>null).finally(()=>pending.delete(pendingKey))
+  pending.set(pendingKey,task)
   return task
  }
  function results(entry,selected,q){
@@ -238,8 +276,9 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defau
    let received=false
    for(const source of selected){
     if(options.allowed&&!options.allowed())return rows
-    const hit=await lookup(source,q)
-    if(hit){received=true;rows.push(...hit.items)}
+    const hit=await lookup(source,q,true)
+    if(hit?.until)options.onLimit?.(source,hit.until)
+    else if(hit){received=true;rows.push(...hit.items)}
    }
    if(!received)throw Error('Search unavailable')
    return structuredClone(rows)

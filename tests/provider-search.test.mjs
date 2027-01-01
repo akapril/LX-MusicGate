@@ -158,3 +158,69 @@ test('background searches preserve platform IDs, yield between providers and rep
  await assert.rejects(search('other',['kg'],{background:true}),/unavailable/)
  assert.deepEqual(await search('other',['kg']),[])
 })
+
+test('background search honors longer Retry-After values and keeps unrestricted results',async t=>{
+ const now=1800000000000
+ t.mock.timers.enable({apis:['Date'],now})
+ const limits=[]
+ const search=createProviderSearch({fetchImpl:async url=>{
+  if(url.includes('kuwo'))return new Response(null,{status:429,headers:{'Retry-After':'3600'}})
+  if(url.includes('qq.com'))return new Response(null,{status:503,headers:{'Retry-After':new Date(now+7200000).toUTCString()}})
+  if(url.includes('kugou'))return new Response(null,{status:429,headers:{'Retry-After':'1'}})
+  if(url.includes('163.com'))return new Response(null,{status:503})
+  return respond({musics:[{copyrightId:'A01',name:'歌曲',singer:'歌手',duration:120}]})
+ }})
+ const rows=await search('歌曲',['kw','tx','kg','wy','mg'],{background:true,onLimit:(...args)=>limits.push(args)})
+ assert.deepEqual(rows.map(r=>r.source),['mg'])
+ assert.deepEqual(limits,[['kw',now+3600000],['tx',now+7200000],['kg',now+1800000]])
+})
+
+test('only explicit top-level throttle errors trigger cooldown, never song metadata',async t=>{
+ const now=1800000000000
+ t.mock.timers.enable({apis:['Date'],now})
+ const limits=[]
+ const search=createProviderSearch({fetchImpl:async url=>{
+  if(url.includes('kuwo'))return new Response("{'msg':'请求过于频繁，请稍后再试','abslist':[]}")
+  if(url.includes('qq.com'))return qq([{...tx,songname:'Too Many Requests',albumname:'访问频繁',code:429}])
+  if(url.includes('kugou'))return respond({message:'Too many requests'})
+  if(url.includes('163.com'))return Response.json({code:429},{headers:{'Retry-After':'5400'}})
+  return respond({code:500,msg:'服务暂不可用，请稍后再试'})
+ }})
+ const rows=await search('歌曲',['kw','tx','kg','wy','mg'],{background:true,onLimit:(...args)=>limits.push(args)})
+ assert.deepEqual(rows.map(r=>r.title),['Too Many Requests'])
+ assert.deepEqual(limits,[['kw',now+1800000],['kg',now+1800000],['wy',now+5400000]])
+})
+
+test('background callers see throttling on a shared direct request while interactive search stays empty',async()=>{
+ const limits=[]
+ let calls=0
+ const search=createProviderSearch({fetchImpl:async()=>{calls++;return new Response(null,{status:429})}})
+ const interactive=search('共享',['kw'])
+ const background=()=>search('共享',['kw'],{background:true,onLimit:source=>limits.push(source)})
+ await Promise.all([assert.rejects(background(),/unavailable/),assert.rejects(background(),/unavailable/)])
+ assert.deepEqual(await interactive,[])
+ assert.equal(calls,1)
+ assert.deepEqual(limits,['kw','kw'])
+})
+
+test('background searches bypass even a pending interactive FunctionGraph lookup',async()=>{
+ const limits=[]
+ const helper={search:async(source,q,signal,timeout,parse)=>parse(JSON.stringify({abslist:[kw]}))}
+ const search=createProviderSearch({helper,fetchImpl:async()=>new Response(null,{status:429})})
+ const interactive=search('并发',['kw'])
+ await assert.rejects(search('并发',['kw'],{background:true,onLimit:source=>limits.push(source)}),/unavailable/)
+ assert.deepEqual((await interactive).map(r=>r.sourceId),['91'])
+ assert.deepEqual(limits,['kw'])
+})
+
+test('interactive search still reads usable tracks from a throttled envelope without caching the limit',async()=>{
+ let calls=0
+ const search=createProviderSearch({fetchImpl:async()=>++calls===1?respond({code:'429',abslist:[kw]}):kuwo([{...kw,MUSICRID:'MUSIC_92'}])})
+ const limits=[]
+ const options={background:true,onLimit:source=>limits.push(source)}
+ const first=search('部分',['kw'])
+ await assert.rejects(search('部分',['kw'],options),/unavailable/)
+ assert.deepEqual((await first).map(r=>r.sourceId),['91'])
+ assert.deepEqual((await search('部分',['kw'],options)).map(r=>r.sourceId),['92'])
+ assert.deepEqual(limits,['kw'])
+})
