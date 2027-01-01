@@ -123,7 +123,7 @@ function search(songs,artists,albums,get,legacy,original) {
   return {[legacy?'searchResult2':'searchResult3']:result}
 }
 
-function indexes(artists) {
+export function indexes(artists) {
   const groups=new Map()
   for (const artist of artists.slice().sort(byName)) {
     const initial=[...artist.name.trim()][0]?.toUpperCase()
@@ -142,7 +142,7 @@ function filter(list,get) {
      row.year>=Math.min(from,to)&&row.year<=Math.max(from,to)))
 }
 
-function albumList(list,get) {
+export function albumList(list,get) {
   switch(get('type')) {
     case 'random': return randomize(list)
     case 'byYear': {

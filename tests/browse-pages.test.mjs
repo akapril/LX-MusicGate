@@ -41,3 +41,52 @@ test('browse pages isolate chart generations, dedupe, invalid folders and track 
  charts[0].tracks=[]
  assert.equal(count({}),80)
 })
+
+test('artist and album views reuse groups, refresh stars, ratings and plays without rebuilding',t=>{
+ const {run,reads}=fixture(t)
+ const initial=run('search3',{songCount:80}).searchResult3
+ const song=initial.song[12]
+ const before=reads()
+ const list=(type,offset=0)=>run('getAlbumList2',{type,offset,size:10}).albumList2.album
+ assert.deepEqual(list('newest',3),initial.album.slice(3,13))
+ const artist=run('getArtists').artists.index.flatMap(i=>i.artist)
+ assert.equal(artist.length,5)
+ assert.equal(reads(),before)
+ assert.deepEqual(run('star',{albumId:song.albumId}),{})
+ assert.equal(list('starred')[0].id,song.albumId)
+ assert.deepEqual(run('unstar',{albumId:song.albumId}),{})
+ assert.ok(!list('newest',10).some(a=>a.starred))
+ assert.deepEqual(run('setRating',{id:song.albumId,rating:5}),{})
+ assert.equal(list('highest')[0].userRating,5)
+ const n=reads()
+ assert.deepEqual(run('scrobble',{id:song.id}),{})
+ assert.equal(list('recent')[0].id,song.albumId)
+ assert.equal(list('frequent')[0].playCount,1)
+ assert.ok(reads()-n<10)
+})
+
+test('random albums reuse eligible online groups but draw a fresh page',t=>{
+ const {run,reads}=fixture(t)
+ const charts=[{id:'discovery',tracks:[]}]
+ const list=()=>run('getAlbumList2',{type:'random',size:4},charts).albumList2.album
+ const random=t.mock.method(Math,'random',()=>0)
+ const one=list()
+ const n=reads()
+ random.mock.mockImplementation(()=>.99)
+ const two=list()
+ assert.notDeepEqual(one,two)
+ assert.equal(reads(),n)
+})
+
+test('album and artist browsing does not wait for remote charts',async t=>{
+ const {loadWorker}=await import('../scripts/load-worker.mjs')
+ const {default:worker}=await loadWorker()
+ const {db}=fixture(t)
+ let fetched=0
+ const panel={binding:()=>null,lxStreamEnabled:true,lxCachedCharts:()=>[],lxCharts:async()=>{fetched++;return []}}
+ for(const action of ['getAlbumList2','getArtists']){
+  const res=await worker.fetch(new Request('https://bench.test/rest/'+action+'?u=lx&p=demo&f=json'),{MUSIC_PASS:'demo',collections:db,panel})
+  assert.equal((await res.json())['subsonic-response'].status,'ok')
+ }
+ assert.equal(fetched,0)
+})

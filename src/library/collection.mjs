@@ -1,4 +1,4 @@
-import {createBrowsePages,browsePage} from './browse-pages.mjs'
+import {createBrowsePages,browsePage,browseGroups} from './browse-pages.mjs'
 import {playlistEntries} from '../shared/playlist-entries.js'
 import {likedSyncStore} from './liked-sync.mjs'
 import {playTotals} from '../shared/admin-dashboard.js'
@@ -306,17 +306,39 @@ export function collection(file,{recommendations=false,username='lx'}={}){
         for(const chart of charts||[])result.push(chartPlaylist(chart,false,available))
         return {playlists:{playlist:result}}
       }
-      const paging=(action==='search2'||action==='search3')&&!get('query')&&
+      const grouped=!scope&&['getArtists','getIndexes','getAlbumList','getAlbumList2'].includes(action)
+      const ranked=grouped&&action.startsWith('getAlbumList')&&['recent','frequent','highest'].includes(get('type'))
+      const paging=(grouped||((action==='search2'||action==='search3')&&!get('query')))&&
         !scope?.selected&&!scope?.rows?.length&&!scope?.playable&&['','0','1','-1'].includes(get('musicFolderId'))
       const pageKey=paging&&{binding:viaScript?.browseKey??viaScript,local,charts,
         dedupe:display?.dedupeTracks===true,suffix:display?.titleSuffix??showTitleSuffix()}
       function renderPage(index){
-        const result=browsePage(index,action,get,(ids,extra)=>{
+        function read(ids,extra){
           if(!ids.length)return []
           const json=JSON.stringify(ids)
           const rows=new Map(selectedLX.all(json).map(row=>[row.id,lxSong(readTrack(row),idx,viaScript,display?.titleSuffix)]))
           return history.decorate(ids.map(id=>rows.get(id)||extra.get(id)),json)
-        })
+        }
+        if(grouped){
+          const stars=new Map(listStars.all().map(r=>[r.id,r.at]))
+          const result=ranked?history.handle(action,p,read(browse.rankedIds(index),index.extra),stars,method):
+            browseGroups(index,action,get,stars)
+          const view=result.albumList||result.albumList2
+          if(ranked&&charts.length&&!view.album.length&&get('type')!=='highest'){
+            const target=charts.find(c=>c.id===(get('type')==='frequent'?'chart-kw-hot':'chart-kw-soar'))||charts[0]
+            const ids=new Set((target.tracks||[]).map(t=>t.id))
+            const matches=Array.from(index.bySong.keys()).filter(id=>ids.has(id))
+            const pool=read(matches,index.extra).filter(song=>song.coverArt)
+            if(pool.length){
+              const fallback=catalog(pool,action,k=>k==='type'?'newest':get(k),stars)
+              view.album=(fallback.albumList||fallback.albumList2).album
+            }
+          }
+          const items=view?view.album:(result.artists||result.indexes).index.flatMap(g=>g.artist)
+          for(const item of items)if(stars.has(item.id))item.starred=stars.get(item.id)
+          return history.decorateRatings(action,result)
+        }
+        const result=browsePage(index,action,get,read)
         const items=Object.values(Object.values(result)[0]).flat()
         const stars=new Map(selectedStars.all(JSON.stringify(items.map(r=>r.id))).map(r=>[r.id,r.at]))
         for(const item of items)if(stars.has(item.id))item.starred=stars.get(item.id)
