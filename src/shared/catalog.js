@@ -31,10 +31,14 @@ function preferred(a,b) {
   return (sourceRank[a.source]??Infinity)<(sourceRank[b.source]??Infinity)
 }
 
+export function songGroupKey(song){
+  return JSON.stringify([norm(song.originalTitle??song.title),norm(song.artist)])
+}
+
 export function dedupeSongs(songs) {
   const groups=new Map()
   for(const song of songs){
-    const key=JSON.stringify([norm(song.originalTitle??song.title),norm(song.artist)])
+    const key=songGroupKey(song)
     const previous=groups.get(key)
     if(!previous){groups.set(key,song);continue}
     const best=preferred(song,previous)?song:previous

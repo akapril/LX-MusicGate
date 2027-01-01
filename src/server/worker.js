@@ -182,7 +182,10 @@ export default {async fetch(req,env){
  let charts=[]
  const discoverNeedsCharts=new Set(['getScanStatus','startScan','getSimilarSongs','getSimilarSongs2','getTopSongs','getRandomSongs','getAlbumList','getAlbumList2','getAlbum','getArtists','getArtist','getArtistInfo','getArtistInfo2','getSong'])
  if(env.panel?.lxStreamEnabled){
-  if(action==='getPlaylists'&&env.panel.display?.includeChartsInPlaylists!==false){
+  if(['getScanStatus','startScan','getAlbum','getArtist'].includes(action)&&env.panel.lxCachedCharts){
+   charts=env.panel.lxCachedCharts()
+   env.panel.lxRefreshStaleCharts?.()
+  }else if(action==='getPlaylists'&&env.panel.display?.includeChartsInPlaylists!==false){
    charts=env.panel.lxCachedCharts?.()||[]
    env.panel.lxRefreshStaleCharts?.()
   }else if((!includePoolInSearch&&(action==='getIndexes'||(isSearch&&!get('query')&&!scope?.selected)))||

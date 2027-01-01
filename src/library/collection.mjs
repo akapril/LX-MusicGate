@@ -7,6 +7,7 @@ import {validPlatform} from '../shared/lx-platforms.js'
 import {refsForStorage,storedFallbackTracks} from '../shared/track-match.js'
 import {discovery} from './discovery.mjs'
 import {dailySnapshot} from './daily.mjs'
+import {createScanCounter} from './scan-count.mjs'
 import {playlistSummaryCache} from './playlist-summary.mjs'
 import {dailyId,dailyStamp,defaultRecommendations} from '../shared/recommendations.js'
 import {stations} from './stations.mjs'
@@ -202,6 +203,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     const multi=k=>[...p.getAll(k),...p.getAll(k+'[]')]
     if(['ping','stream','download','getUser','getLicense','probe','lxProbe'].includes(action))return null
     function work(){
+      if(action==='getScanStatus'&&!scope)return {scanStatus:{scanning:false,count:scanCount(local,charts,display?.dedupeTracks===true)}}
       const stationResult=radio(action,p)
       if(stationResult)return stationResult
       const idx=sourceIndex(local)
@@ -511,6 +513,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   const backup=collectionBackup(db,atomic,()=>transient.clear())
   const subscriptions=collectionSubscriptions(db,username,atomic,trackId,likedSync.onPublish)
   let summary
+  const scanCount=createScanCounter(db,trackId)
   function dashboardCounts(day){
     const totals=db.prepare(`SELECT (SELECT COUNT(*) FROM playlists) AS playlists,
       (SELECT COUNT(*) FROM lx_tracks) AS tracks,
