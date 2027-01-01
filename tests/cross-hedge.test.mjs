@@ -124,3 +124,21 @@ test('a rejected alternate lookup does not interrupt primary playback',async t=>
  assert.equal(queries.length,1)
  assert.deepEqual(opened.map(x=>x.source),['tx'])
 })
+
+test('only a winning fresh fallback is reported, and persistence cannot break audio',async t=>{
+ const {player}=await fixture(t,kw,s=>s==='kw'?new Promise(()=>{}):reply())
+ const wins=[]
+ const onFallback=alt=>{wins.push(alt.sourceId);throw Error('disk full')}
+ const pending=player.stream(request(),kw,{onFallback})
+ await nextTurn()
+ t.mock.timers.tick(230)
+ await nextTurn()
+ assert.equal(await (await pending).text(),'ID3')
+ assert.deepEqual(wins,['2'])
+ const known=player.stream(request(),{...kw,alts:[tx]},{onFallback})
+ await nextTurn()
+ t.mock.timers.tick(110)
+ await nextTurn()
+ assert.equal(await (await known).text(),'ID3')
+ assert.deepEqual(wins,['2'])
+})

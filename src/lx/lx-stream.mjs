@@ -159,18 +159,23 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
   return null
  }
 
- async function stream(req,row,{canRedirect=false}={}){
+ async function stream(req,row,{canRedirect=false,onFallback}={}){
   if(!enabled||!available()||!row)return null
-  return playback.measure(req,sample=>play(req,row,canRedirect,sample))
+  return playback.measure(req,sample=>play(req,row,canRedirect,sample,onFallback))
  }
 
- async function play(req,row,canRedirect,sample){
+ async function play(req,row,canRedirect,sample,onFallback){
   sample.audioDeadline??=Date.now()+8000
   const stored=playableAlternatives(row)
   const alternatives=async(signal=req.signal)=>await waitForLookup(signal,sample.audioDeadline,()=>findFallbackRows(row,stored))||[]
   const skipPrimary=!enabledScripts(getConfig(),getProfile?.(),row.source).length
   const range=req.headers.get('range')
   const seek=req.headers.has('if-range')||range&&!/^bytes=0-/i.test(range)
+  function remember(alt,res){
+   if(!onFallback||stored.length||seek||req.method==='HEAD'||req.signal.aborted||(!res.ok&&res.status!==302))return
+   // A redirect confirms resolution only. Never persist the returned URL.
+   try{onFallback(alt)}catch{}
+  }
   const hedgeFallback=!skipPrimary&&!seek&&req.method!=='HEAD'&&(stored.length>0||!!fallbackSearch)
   if(!hedgeFallback){
    let deferredOgg=null
@@ -183,6 +188,7 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
     const res=await tryPlayRow(req,alt,{sample,canRedirect,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:!deferredOgg}).catch(()=>null)
     if(res instanceof Response){
      deferredOgg?.res?.destroy?.()
+     remember(alt,res)
      return res
     }
    }
@@ -229,7 +235,7 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
        if(settled||req.signal?.aborted)break
        const res=await tryPlayRow(backup,alt,{sample,canRedirect,finished,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:!deferredOgg}).catch(()=>null)
        if(res instanceof Response){
-        if(!settled){cleanupDeferred();finish(res,backup);return}
+        if(!settled){cleanupDeferred();finish(res,backup);remember(alt,res);return}
         res.body?.cancel?.().catch(()=>{})
         return
        }
