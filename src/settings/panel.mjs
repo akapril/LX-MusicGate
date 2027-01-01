@@ -482,6 +482,13 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
   const admin=data.u==='lx'
   const rights=permissions(data.u),reason=denied(data,rights)
   if(reason)return fail(reason,403)
+  if(data.action==='readLikedSync'||data.action==='saveLikedSync'){
+   const store=accountCollection(data.u)?.likedSync
+   if(!store)return fail('账号歌单库暂不可用。',503)
+   if(data.action==='readLikedSync')return send({ok:true,enabled:store.enabled()})
+   if(typeof data.enabled!=='boolean')return fail('请选择是否自动收藏。')
+   return send({ok:true,enabled:store.save(data.enabled)})
+  }
   if(subscriptionActions.includes(data.action)){
    const sync=await jobs.settings().then(s=>s.subscriptionSync,()=>false)
    const {body,status}=await subscriptionRequest(data,subscriptions(data.u),sync)

@@ -20,7 +20,7 @@ async function fixture(t,cloud){
    if(source.wait){source.started.resolve();await source.wait.promise}
    if(source.offline)throw Error('offline')
    if(source.missing)return {code:404}
-   return {code:200,playlist:{id:url.searchParams.get('id'),name:'公开歌单',privacy:source.private?10:0,trackCount:source.ids.length,
+   return {code:200,playlist:{id:url.searchParams.get('id'),name:source.name||'公开歌单',privacy:source.private?10:0,trackCount:source.ids.length,
     tracks:source.ids.map(song),trackIds:source.ids.map(id=>({id}))}}
   }
   return {songs:JSON.parse(url.searchParams.get('c')).map(x=>song(x.id))}
@@ -632,4 +632,36 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' setPlaylistOrder p
   assert.deepEqual(list.map(p=>p.id),[id32,id33,id31])
  }
  void idOf
+})
+
+test('Node liked sync defaults on, backfills per account and only accepts NetEase liked lists',async t=>{
+ const {send,source,stores,importAction,restart,database}=await fixture(t,false)
+ const stars=()=>stores.guest.backup.read().stars
+ assert.equal((await send('readLikedSync')).enabled,true)
+ assert.equal((await send('saveLikedSync',{enabled:'false'})).code,400)
+ assert.equal((await send('saveLikedSync',{enabled:false})).enabled,false)
+ assert.equal((await send('readLikedSync',{},'lx')).enabled,true)
+ source.name='小明喜欢的音乐'
+ assert.ok((await send(importAction,{input:'9101'})).ok)
+ restart()
+ assert.equal((await send('readLikedSync')).enabled,false)
+ assert.equal(stars().length,0)
+ assert.equal((await send('saveLikedSync',{enabled:true})).enabled,true)
+ assert.equal(stars().length,3)
+ assert.equal(stores.lx.backup.read().stars.length,0)
+ source.ids=[4]
+ source.name='我喜欢的音乐合集'
+ assert.ok((await send(importAction,{input:'9102'})).ok)
+ assert.equal(stars().length,3)
+ source.name='小红喜欢的音乐'
+ assert.ok((await send(importAction,{input:'9103'})).ok)
+ assert.equal(stars().length,4)
+ const tracks=[{source:'kw',sourceId:'998',title:'测试',artist:'乐队'}]
+ stores.guest.saveSearchedPlaylist('plsearch:qq:9',{name:source.name,tracks})
+ assert.equal(stars().length,4)
+ stores.guest.saveSearchedPlaylist('plsearch:wy:9',{name:source.name,tracks})
+ assert.equal(stars().length,5)
+ database(db=>db.exec('DELETE FROM stars; DROP TABLE liked_sync_settings'))
+ restart()
+ assert.equal(stars().length,5)
 })

@@ -1,3 +1,4 @@
+import {likedSyncStore} from './liked-sync.mjs'
 import {playTotals} from '../shared/admin-dashboard.js'
 import {collectionSubscriptions} from './subscriptions.mjs'
 import {sortPlaylistsByOrder} from '../shared/subscription-store.js'
@@ -102,6 +103,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     try{const result=fn();db.exec('COMMIT');return result}
     catch(err){db.exec('ROLLBACK');throw err}
   }
+  const likedSync=likedSyncStore(db,atomic)
   function add(name,ids,fingerprint=null){
     const id='pl-'+randomUUID(),date=now()
     putList.run(id,nameOf(name),'',0,date,date,JSON.stringify(ids),fingerprint)
@@ -150,6 +152,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       const ids=tracks.map(t=>storeTrack(t,trackId(t)))
       if(!seen.get(key))add(name,ids,key)
       else db.prepare('UPDATE playlists SET entries=?,changed=? WHERE importKey=?').run(JSON.stringify(ids),now(),key)
+      likedSync.imported(name,key,JSON.stringify(ids))
       return true
     })
   }
@@ -172,6 +175,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
         const date=now()
         putList.run('pl-'+randomUUID(),nameOf(name),'',0,date,date,entries,importKey)
       }
+      likedSync.imported(name,importKey,entries)
       return true
     })
   }
@@ -483,5 +487,5 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     const reports=db.prepare(playTotals).all(JSON.stringify([username]),day-89,day,day)
     return {...totals,reports}
   }
-  return {backup,subscriptions,dashboardCounts,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,previewPlaylist,saveSearchedPlaylist,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
+  return {likedSync,backup,subscriptions,dashboardCounts,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,previewPlaylist,saveSearchedPlaylist,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
 }
