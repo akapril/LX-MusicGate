@@ -96,6 +96,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   const query='SELECT t.*,r.extra,a.added FROM lx_tracks t LEFT JOIN lx_identifiers r ON r.id=t.id LEFT JOIN lx_added a ON a.id=t.id'
   const addDate=db.prepare('INSERT OR IGNORE INTO lx_added VALUES(?,?)')
   const allLX=db.prepare(query)
+  const playedIds=db.prepare('SELECT id FROM lx_tracks WHERE id IN (SELECT value FROM json_each(?))')
   const selectedLX=db.prepare(query+' WHERE t.id IN (SELECT value FROM json_each(?))')
   const listedLX=db.prepare(query+' WHERE t.id IN (SELECT j.value FROM playlists p,json_each(p.entries) j WHERE p.id=?)')
   const queuedLX=db.prepare(query+' WHERE t.id IN (SELECT j.value FROM discovery_queue q,json_each(q.ids) j WHERE q.slot=1)')
@@ -219,7 +220,51 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     const get=k=>p.get(k)||''
     const multi=k=>[...p.getAll(k),...p.getAll(k+'[]')]
     if(['ping','stream','download','getUser','getLicense','probe','lxProbe'].includes(action))return null
+    function scrobble(){
+      const ids=multi('id')
+      valid(ids.length&&ids.length<=50000)
+      // Saved tracks always keep their own ID, even when a local file matches.
+      const songs=playedIds.all(JSON.stringify(ids))
+      const pending=new Set(ids)
+      for(const song of songs)pending.delete(song.id)
+      if(!pending.size)return history.handle(action,p,songs,undefined,method)
+
+      const selected=new Map()
+      for(const id of pending){
+        const row=temporaryRow(id)
+        if(row)selected.set(id,row)
+      }
+      for(const chart of charts||[])for(const t of chart.tracks||[]){
+        if(!validPlatform(t?.source)||!t.sourceId||!t.title)continue
+        const id=t.id||trackId(t)
+        if(pending.has(id))selected.set(id,{...t,id,added:t.added||chart.updated||now()})
+      }
+      // Only temporary hits need binding. The target file must still exist
+      // in the caller's catalog before discovery can count or announce it.
+      const index=selected.size&&sourceIndex(local),links=new Map()
+      for(const [id,row] of selected){
+        const file=index(row)
+        const linked=viaScript?viaScript(row,file):file
+        songs.push(row)
+        pending.delete(id)
+        if(linked?.id)links.set(id,linked.id)
+      }
+      const targets=new Set(links.values())
+      if(pending.size||targets.size){
+        for(const song of local)if(pending.has(song.id)||targets.has(song.id))songs.push(song)
+      }
+      if(!links.size)return history.handle(action,p,songs,undefined,method)
+
+      for(const song of songs)targets.delete(song.id)
+      const available=targets.size?songs.concat(playedIds.all(JSON.stringify([...targets]))):songs
+      const params=new URLSearchParams(p)
+      params.delete('id')
+      params.delete('id[]')
+      for(const id of ids)params.append('id',links.get(id)||id)
+      return history.handle(action,params,available,undefined,method)
+    }
     function work(){
+      if(action==='scrobble'&&!scope)return scrobble()
       if(action==='getScanStatus'&&!scope)return {scanStatus:{scanning:false,count:scanCount(local,charts,display?.dedupeTracks===true)}}
       const stationResult=radio(action,p)
       if(stationResult)return stationResult
