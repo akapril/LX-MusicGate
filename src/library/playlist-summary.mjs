@@ -2,7 +2,7 @@ import {sortPlaylistsByOrder} from '../shared/subscription-store.js'
 
 // Bound both the text and the number of objects retained per account.
 // Repeated IDs cost array slots even when they resolve to a single track.
-const maxChars=10*1024*1024,maxRows=50000,maxEntries=250000,maxLists=5000
+const maxChars=16*1024*1024,maxRows=65536,maxEntries=250000,maxLists=5000
 
 // Keep one snapshot per open collection. A lease renewal or scrobble needn't
 // evict it. TEMP triggers follow local transactions (including rollbacks),

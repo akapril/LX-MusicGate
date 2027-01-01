@@ -61,12 +61,12 @@ test('summaries skip unlisted imports, retain duplicate durations and reuse read
 test('large imports reuse the snapshot while resolving fresh bindings with stored identifiers',t=>{
  const db=open(t,{})
  const album='A'.repeat(128)
- const tracks=Array.from({length:25781},(_,i)=>({...track(i+1),album,duration:180}))
+ const tracks=Array.from({length:51000},(_,i)=>({...track(i+1),album,duration:180}))
  tracks[0].alts=[{source:'wy',sourceId:'901',title:'Song 1',artist:'Band',duration:180}]
  db.importLists([{name:'Large',tracks}])
  const [first]=lists(db)
- assert.equal(first.songCount,25781)
- assert.equal(first.duration,25781*180)
+ assert.equal(first.songCount,51000)
+ assert.equal(first.duration,51000*180)
  const reads=countReads(t)
  const bind=row=>row.source==='kw'&&row.refs.rid==='1'&&row.alts?.[0].sourceId==='901'&&row.album===album
    ?{duration:181,coverArt:'new-art'}:null
