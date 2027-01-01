@@ -44,7 +44,7 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
  let streamMode=modes.includes(mode)?mode:'proxy'
  const history=createHistory()
  const health=createSourceHealth({adaptive:true})
- const {available,canResolve,reset,resolve,warm:preload,cacheStats,evict}=createStreamResolver({getConfig,getProfile,open,history,health,helper})
+ const {available,canResolve,reset,resolve,warm:preload,queueWarm,cacheStats,evict}=createStreamResolver({getConfig,getProfile,open,history,health,helper})
  const monitor=monitorFactory?.({cache:()=>cacheStats().cache})
  const playback=createPlaybackStats(Date.now,monitor?.record)
  const {proxyOnce,finalizeOgg}=createStreamProxy({open,transcodeOgg,ffmpegPath})
@@ -58,6 +58,19 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
   const [backup]=playableAlternatives(row)
   if(canResolve(row.source))preload(row,backup)
   else preload(backup)
+ }
+ function warmNext(rows,user){
+  if(!enabled||!available())return
+  const upcoming=[],backups=[]
+  for(const row of rows.slice(0,5)){
+   const [backup]=playableAlternatives(row)
+   if(canResolve(row.source)){
+    upcoming.push(row)
+    if(backup&&upcoming.length<=2)backups.push(backup)
+   }else if(backup)upcoming.push(backup)
+  }
+  // Give the next two songs and their verified alternatives the first slots.
+  queueWarm(user,[...upcoming.slice(0,2),...backups,...upcoming.slice(2)])
  }
  function diagnostics(){
   return {circuit:getHostCircuit(),logs:history.read(),cache:cacheStats(),playback:playback.snapshot(),
@@ -291,7 +304,7 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
  }
 
  return {
-  monitor,state,set,resolve,stream,test,warm,diagnostics,probe,clearCache:reset,scriptStats:health.summary,
+  monitor,state,set,resolve,stream,test,warm,warmNext,diagnostics,probe,clearCache:reset,scriptStats:health.summary,
   reset(){reset();health.reset()},
   resetHostCircuit(){resetHostCircuit();health.reset()},
   get enabled(){return available()&&enabled},

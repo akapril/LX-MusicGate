@@ -316,3 +316,19 @@ test('Kugou ranks normalize hash, filename, identifiers and covers',async()=>{
  assert.equal(b.sourceId,'B'.repeat(32))
  assert.deepEqual(covers.slice(0,2),[a.coverUrl,'https://img.example.com/400/b.jpg'])
 })
+
+test('a successful start schedules at most five distinct future songs for the active account',async t=>{
+ const {default:worker}=await loadWorker()
+ const db=collection(':memory:')
+ t.after(()=>db.close())
+ const tracks=['1','2','2','3','4','5','6','7'].map(sourceId=>({source:'kw',sourceId,title:'S'+sourceId,artist:'B'}))
+ db.importLists([{name:'Batch',tracks}])
+ const list=db.handle('getPlaylists',new URLSearchParams(),[],'GET').playlists.playlist[0]
+ const batches=[]
+ const panel={lxStreamEnabled:true,binding:()=>false,lxStreamWarmNext:(rows,user)=>batches.push([user,...rows.map(t=>t.sourceId)]),
+  lxStreamPlay:async()=>new Response(null,{status:302})}
+ const call=(op,id)=>worker.fetch(new Request('https://example.org/rest/'+op+'?u=lx&p=demo&f=json&id='+id),{MUSIC_PASS:'demo',collections:db,panel})
+ const first=(await (await call('getPlaylist',list.id)).json())['subsonic-response'].playlist.entry[0]
+ await call('stream',first.id)
+ assert.deepEqual(batches,[['lx','2','3','4','5','6']])
+})

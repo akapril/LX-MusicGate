@@ -292,3 +292,68 @@ test('automatic prewarm falls back after a stalled high bitrate without parallel
  assert.equal(await joined,media('fallback'))
  assert.deepEqual(calls,['flac','128k'])
 })
+
+test('queue prefetch limits concurrency, replaces stale work and drops pending jobs on reset',{timeout:5000},async()=>{
+ const calls=[],gate=Promise.withResolvers(),done=Promise.withResolvers()
+ let active=0,peak=0
+ const player=stream({helper:{resolve:async song=>{
+  calls.push(song.sourceId)
+  peak=Math.max(peak,++active)
+  await gate.promise
+  active--
+  if(song.sourceId==='10')done.resolve()
+  return {url,quality:'128k'}
+ }}})
+ const songs=n=>Array.from({length:6},(_,i)=>({...row,sourceId:String(n+i)}))
+ player.warmNext(songs(1),'alice')
+ assert.deepEqual(calls,['1','2','3'])
+ player.warmNext(songs(6),'alice')
+ gate.resolve()
+ await done.promise
+ await nextTurn()
+ assert.equal(peak,3)
+ assert.deepEqual(calls,['1','2','3','6','7','8','9','10'])
+ assert.equal(player.diagnostics().cache.cache,8)
+ calls.length=0
+ player.warmNext(songs(20),'bob')
+ player.reset()
+ await nextTurn()
+ assert.deepEqual(calls,['20','21','22'])
+ assert.equal(player.diagnostics().cache.cache,0)
+})
+
+test('queue prefetch prepares a verified backup even when primary succeeds, without opening audio',{timeout:5000},async()=>{
+ const calls=[],done=Promise.withResolvers()
+ const player=stream({getConfig:()=>({...cfg,script:lookup('alt').script}),
+  helper:{resolve:async t=>{calls.push(t.sourceId);return {url,quality:'128k'}}},
+  open:async target=>{calls.push(new URL(target).pathname);done.resolve();return resolved('alt')},
+  fallbackSearch:async()=>{calls.push('search');return []}})
+ player.warmNext([{...row,alts:[{...other,title:'Song (Live)'},other]}],'alice')
+ await done.promise
+ assert.equal(await player.resolve(other),media('alt'))
+ assert.equal(await player.resolve(row),url)
+ assert.deepEqual(calls,['71','/alt'])
+ assert.deepEqual(player.diagnostics().cache,{cache:2,failCache:0})
+})
+
+test('queued lookups rotate accounts, expire and ignore duplicate starts',{timeout:5000},async t=>{
+ t.mock.timers.enable({apis:['Date'],now:1000})
+ const gate=Promise.withResolvers(),calls=[]
+ const player=stream({helper:{resolve:async song=>{
+  calls.push(song.sourceId)
+  await gate.promise
+  return {url,quality:'128k'}
+ }}})
+ const songs=n=>Array.from({length:5},(_,i)=>({...row,sourceId:String(n+i)}))
+ player.warmNext(songs(1),'a')
+ player.warmNext(songs(1),'a')
+ player.warmNext(songs(6),'b')
+ t.mock.timers.tick(16000)
+ player.warmNext(songs(11),'c')
+ player.warmNext(songs(16),'d')
+ gate.resolve()
+ await nextTurn()
+ assert.deepEqual(calls.slice(0,5),['1','2','3','11','16'])
+ assert.equal(new Set(calls).size,13)
+ assert.equal(calls.length,13)
+})

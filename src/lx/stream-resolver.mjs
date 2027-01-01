@@ -22,6 +22,7 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
  const cache=new Map(),inflight=new Map(),failCache=new Map(),lastQuality=new Map()
  // Reset invalidates results, but running workers still occupy their slots until they settle.
  const warming=new Set()
+ const queues=new Map()
  let settings=new AbortController()
  let epoch=0,lastScript='',scriptHash=''
 
@@ -43,6 +44,7 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
   return scripts.length>0||source==='kw'&&open===openPublic&&enabledScripts(getConfig()).length>1
  }
  function reset(){
+  queues.clear()
   cache.clear()
   inflight.clear()
   failCache.clear()
@@ -320,12 +322,31 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
    }
    return miss()
   }).finally(()=>{
-   warming.delete(work)
    if(inflight.get(key)===work)inflight.delete(key)
+   if(warming.delete(work)&&queues.size)queueMicrotask(drain)
   })
   if(prewarm)warming.add(work)
   inflight.set(key,work)
   return work
+ }
+ // One short queue per listener account. Rotate accounts on every attempt
+ // and replace pending rows immediately when the listener skips to a new song.
+ function queueWarm(user,rows){
+  queues.delete(user)
+  if(!rows.length)return
+  if(queues.size>=16)queues.delete(queues.keys().next().value)
+  queues.set(user,{rows,until:Date.now()+15000})
+  drain()
+ }
+ function drain(){
+  while(queues.size&&warming.size<maxWarmTracks){
+   const [user,batch]=queues.entries().next().value
+   queues.delete(user)
+   if(batch.until<=Date.now())continue
+   const row=batch.rows.shift()
+   if(batch.rows.length)queues.set(user,batch)
+   warm(row)
+  }
  }
  function warm(row,backup){
   if(!available()||!row||warming.size>=maxWarmTracks)return
@@ -343,5 +364,5 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
  function cacheStats(){
   return {cache:cache.size,failCache:failCache.size}
  }
- return {available,canResolve,reset,resolve,warm,cacheStats,evict}
+ return {available,canResolve,reset,resolve,warm,queueWarm,cacheStats,evict}
 }

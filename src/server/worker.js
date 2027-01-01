@@ -48,29 +48,35 @@ function rememberList(username,songs){
  if(lastListByUser.size>64)lastListByUser.delete(lastListByUser.keys().next().value)
 }
 function prewarmNextLocal(panel,collections,username,trackId){
- if(!panel.lxStreamWarm||!trackId)return
+ if(!trackId||(!panel.lxStreamWarmNext&&!panel.lxStreamWarm))return
+ const upcoming=[]
+ function schedule(){
+  if(panel.lxStreamWarmNext)panel.lxStreamWarmNext(upcoming,username)
+  else for(const row of upcoming)panel.lxStreamWarm(row)
+ }
  const queue=lastListByUser.get(username)||[]
  const index=queue.indexOf(trackId)
  const seen=new Set([trackId])
  if(index>=0){
-  for(let i=index+1;i<queue.length&&seen.size<3;i++){
+  for(let i=index+1;i<queue.length&&upcoming.length<5;i++){
    const id=queue[i]
    if(!id?.startsWith('lx-')||seen.has(id))continue
    const row=collections?.identify(id)||panel.lxFindTrack?.(id)||panel.findPoolTrack?.(id)
-   if(row){seen.add(id);panel.lxStreamWarm(row)}
+   if(row){seen.add(id);upcoming.push(row)}
   }
-  return
+  return schedule()
  }
  // Refreshing a chart may take seconds. Playback can only consult the in-memory snapshot.
  for(const {tracks} of panel.lxCachedCharts?.()||[]){
   const idx=tracks.findIndex(t=>t.id===trackId)
   if(idx<0)continue
-  for(let i=idx+1;i<tracks.length&&seen.size<3;i++){
+  for(let i=idx+1;i<tracks.length&&upcoming.length<5;i++){
    const row=tracks[i]
-   if(row.id&&!seen.has(row.id)){seen.add(row.id);panel.lxStreamWarm(row)}
+   if(row.id&&!seen.has(row.id)){seen.add(row.id);upcoming.push(row)}
   }
   break
  }
+ schedule()
 }
 // Only public, reviewed editions have client-facing destinations. Never copy
 // a user-supplied URL, Subsonic parameter or authenticated storage link here.

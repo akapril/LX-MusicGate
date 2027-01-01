@@ -51,7 +51,7 @@ async function nodeBench(){
    const a=row(String(100+i)),b=row(String(200+i))
    db.importLists([{name:'Pair',tracks:[a,b]}])
    let chartsReady=false
-   const panel={binding:()=>false,lxStreamEnabled:true,lxStreamPlay:player.stream,lxStreamWarm:player.warm,
+   const panel={binding:()=>false,lxStreamEnabled:true,lxStreamPlay:player.stream,lxStreamWarm:player.warm,lxStreamWarmNext:player.warmNext,
     async lxCharts(){
      charts++
      if(!chartsReady)await wait(chartMs)
