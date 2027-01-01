@@ -4,6 +4,7 @@ import {functionGraph} from './functiongraph.js'
 import {cloudAudit} from './admin-audit.js'
 import {readRecommendations,validRecommendations} from '../shared/recommendations.js'
 import {subscriptionActions,subscriptionRequest,subscribed} from '../providers/subscriptions.js'
+import {likedSync} from './liked-sync.js'
 import {cloudSubscriptions} from './subscriptions.js'
 import {taskActions} from '../shared/maintenance.js'
 import {cloudMaintenance} from './maintenance.js'
@@ -96,6 +97,14 @@ async function dispatch(env,data,identity){
  const admin=u==='lx'
  const reason=denied(data,identity.permissions)
  if(reason)return Response.json({ok:false,message:reason},{status:403,headers:privateHeaders})
+ if(data.action==='readLikedSync'||data.action==='saveLikedSync'){
+  const save=data.action==='saveLikedSync'
+  if(save&&typeof data.enabled!=='boolean')return Response.json({ok:false,message:'喜爱同步设置无效'},{status:400,headers:privateHeaders})
+  try{
+   const enabled=await likedSync(db,u,save?data.enabled:undefined)
+   return Response.json({ok:true,enabled},{headers:privateHeaders})
+  }catch{return Response.json({ok:false,message:'喜爱同步设置暂不可用'},{status:503,headers:privateHeaders})}
+ }
  if(subscriptionActions.includes(data.action)){
   const service=await cloudSubscriptions(db,u).catch(()=>null)
   const sync=await cloudMaintenance(env).settings().then(s=>s.subscriptionSync,()=>false)

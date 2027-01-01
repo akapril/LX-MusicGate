@@ -2,6 +2,7 @@ import {refsForStorage} from '../shared/track-match.js'
 import {playlistHeaders} from '../providers/playlist-search.js'
 import {importPlaylistBatch} from '../providers/netease-batches.js'
 import {searchAll} from './search.js'
+import {importLiked} from './liked-sync.js'
 import {evictUserTrack} from './track-store.js'
 import {scriptList,enabledScripts} from '../lx/lx-scripts.js'
 import {validPlatform} from '../shared/lx-platforms.js'
@@ -68,7 +69,10 @@ export async function importCloudPlaylist(db,user,id,next,revision){
       SELECT 1 FROM user_playlists WHERE id=? AND username=? AND importKey=?)`)
     .bind(user,r.id,r.source,r.sourceId,r.title,r.artist,r.album||'',r.duration||0,
      JSON.stringify(refsForStorage(r)),coverUrl||r.coverUrl||null,now,listId,user,importKey))
-   const [result]=await db.batch([write,...tracks])
+   const stars=await importLiked(db,user,name,importKey,hits.map(hit=>hit.track.id),
+    'EXISTS(SELECT 1 FROM user_playlists WHERE id=? AND username=? AND importKey=?)'+manual,
+    [listId,user,importKey,user,id,...authorized])
+   const [result]=await db.batch([write,...tracks,...stars])
    if(!(result.meta?.changes??result.changes))return false
    for(const {track} of hits)evictUserTrack(user,track.id)
    return true

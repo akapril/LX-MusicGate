@@ -1,3 +1,4 @@
+import {importLiked} from './liked-sync.js'
 import {lyricScorer} from '../shared/lyrics.js'
 import {cachedCharts,loadCharts} from './discovery.js'
 import {refsForStorage} from '../shared/track-match.js'
@@ -217,14 +218,14 @@ export async function findTracks(db,username,ids,{warm=false}={}){
 
 // Store public snapshots and the referencing list in one D1 batch. Each
 // page uses a single JSON binding to avoid one SQL parameter per column.
-export async function persistTracks(db,username,tracks,statement,guard='',params=[]){
+export async function persistTracks(db,username,tracks,statement,guard='',params=[],after=[]){
  const rows=[]
  for(const row of tracks.values()){
   if(row.username)continue
   rows.push([row.id,row.source,row.sourceId,row.title,row.artist,row.album||'',row.duration||0,
    JSON.stringify(refsForStorage(row)),row.coverUrl||null])
  }
- if(!rows.length)return statement.run()
+ if(!rows.length&&!after.length)return statement.run()
  const insert=db.prepare(`INSERT OR IGNORE INTO user_tracks(username,id,source,sourceId,title,artist,album,duration,refs,coverUrl,added)
   SELECT ?,json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),
    json_extract(value,'$[3]'),json_extract(value,'$[4]'),json_extract(value,'$[5]'),
@@ -232,9 +233,9 @@ export async function persistTracks(db,username,tracks,statement,guard='',params
   FROM json_each(?) ${guard}`)
  const batch=[],added=new Date().toISOString()
  for(let i=0;i<rows.length;i+=128)batch.push(insert.bind(username,added,JSON.stringify(rows.slice(i,i+128)),...params))
- const results=await db.batch([...batch,statement])
+ const results=await db.batch([...batch,statement,...after])
  for(const [id] of rows)evictUserTrack(username,id)
- return results.at(-1)
+ return results[batch.length]
 }
 
 export async function saveTrackIfNeeded(db,username,row){
@@ -282,13 +283,15 @@ export async function findTrackByMeta(rawArtist,rawTitle,username=''){
 // D1 batches are atomic. Resolve the existing ID inside the write so two
 // simultaneous stars share one playlist even on databases without a unique key.
 export async function saveSearchedPlaylist(db,user,revision,key,{name,tracks}){
- const guard=user==='lx'?'':'WHERE (SELECT revision FROM account_users WHERE username=?) IS ?'
+ const allowed=user==='lx'?'':'(SELECT revision FROM account_users WHERE username=?) IS ?'
+ const guard=allowed?'WHERE '+allowed:''
  const params=guard?[user,revision]:[]
  const date=new Date().toISOString(),entries=JSON.stringify(tracks.map(t=>t.id))
  const write=db.prepare('INSERT INTO user_playlists(id,username,name,comment,shared,created,changed,entries,importKey) '+
   'SELECT COALESCE((SELECT id FROM user_playlists WHERE username=? AND importKey=?),?),?,?,\'\',0,?,?,?,? '+guard+
   ' ON CONFLICT(id) DO UPDATE SET changed=excluded.changed,entries=excluded.entries')
   .bind(user,key,'pl-'+crypto.randomUUID(),user,name,date,date,entries,key,...params)
- const result=await persistTracks(db,user,new Map(tracks.map(t=>[t.id,t])),write,guard,params)
+ const stars=await importLiked(db,user,name,key,tracks.map(t=>t.id),allowed||'1',params)
+ const result=await persistTracks(db,user,new Map(tracks.map(t=>[t.id,t])),write,guard,params,stars)
  return !!(result.meta?.changes??result.changes)
 }

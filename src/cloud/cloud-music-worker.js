@@ -1,4 +1,6 @@
 import {virtualPlaylistActions,virtualPlaylists,implicitPlaylistSearch,appendVirtualPlaylistAlbums} from '../shared/virtual-playlists.js'
+import {ensureLikedSync} from './liked-sync.js'
+import {isNeteaseLiked} from '../shared/netease-liked.js'
 import {readJson} from './netease-import.js'
 // Pure Cloudflare Workers Subsonic server backed by D1 + QuickJS WASM.
 // No ffmpeg, no Node filesystem, no native SQLite, supports dynamic LX scripts in D1.
@@ -225,6 +227,8 @@ export default {
   }
   const ensureStars=async()=>{
    if(!_stars){
+    // A deferred migration must not block reads of the existing library.
+    await ensureLikedSync(db,currentUser).catch(()=>console.warn('Liked playlist migration deferred'))
     const starRows=(await db.prepare('SELECT id,at FROM user_stars WHERE username=? ORDER BY at DESC').bind(currentUser).all()).results||[]
     _stars=new Map(starRows.map(r=>[r.id,r.at]))
    }
@@ -318,11 +322,13 @@ export default {
    const row=await db.prepare('SELECT * FROM user_playlists WHERE username=? AND id=?').bind(currentUser,id).first()
    if(!row)return reply(missing)
    const ids=JSON.parse(row.entries||'[]')
-   const found=await findTracks(db,currentUser,ids,{warm:true})
+   const [found,stars]=await Promise.all([findTracks(db,currentUser,ids,{warm:true}),
+    isNeteaseLiked(row.name,row.importKey)?ensureStars():null])
    const validTracks=ids.map(id=>found.get(id)).filter(Boolean)
    lastListByUser.set(currentUser,validTracks)
    let dur=0
    const entry=validTracks.map(tr=>{const ps=publicSong(toSong(tr));dur+=ps.duration||0;return ps})
+   markStars(entry,stars)
    if(ctx?.waitUntil&&validTracks.length){
     ctx.waitUntil(primeCoverUrls(validTracks,currentUser).catch(()=>{}))
     if(shouldPrewarmPlaylist(row.id))ctx.waitUntil(resolveWithFallback(db,validTracks[0],ctx,{prewarm:true}).catch(()=>{}))
