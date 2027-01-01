@@ -40,8 +40,8 @@ export function fallbackJobs({state,save,guard,store,providers,search,now=Date.n
  function remember(user,row,alt){
   if(get(user).learn&&guard(user)())store(user)?.remember(row,alt)
  }
- async function tick(){
-  if(busy||active||idleAt>now()||!accounts.size)return
+ async function tick(transferring=()=>false){
+  if(busy||transferring()||active||idleAt>now()||!accounts.size)return
   if(day!==today()){day=today();used=0;plans.clear()}
   if(used>=limit)return
   const names=[...accounts.keys()]
@@ -73,7 +73,7 @@ export function fallbackJobs({state,save,guard,store,providers,search,now=Date.n
    used++
    update(user,{})
    const token=get(user)
-   const allowed=()=>get(user)===token&&access()&&!active&&idleAt<=now()&&
+   const allowed=()=>get(user)===token&&access()&&!transferring()&&!active&&idleAt<=now()&&
     sources.every(source=>providers().includes(source))
    busy=true
    try{

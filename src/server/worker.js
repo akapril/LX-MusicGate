@@ -332,7 +332,7 @@ export default {async fetch(req,env){
   const streaming=env.panel?.lxStreamEnabled
   if(streaming){
    if(row)env.panel.recordPlayed?.(currentUser,row)
-   const streamed=await env.panel.lxStreamPlay?.(req,row,{canRedirect})
+   const streamed=await env.panel.lxStreamPlay?.(req,row,{canRedirect,username:action==='stream'?currentUser:undefined})
    if(streamed){
     const range=req.headers.get('range')
     if(action==='stream'&&req.method!=='HEAD'&&!req.signal.aborted&&(!range||/^bytes=0-/i.test(range))&&

@@ -12,7 +12,7 @@ process.umask(0o077)
 const settings=new Set([
  'users.json','users.key','users-active.json','source-settings.json','connected-library.json',
  'panel-key','panel-origin','private-origin','authorized-service.json','lx-adapter.json',
- 'admin-audit.json','display-settings.json','recommendations.json','maintenance.json',
+ 'admin-audit.json','display-settings.json','recommendations.json','maintenance.json','fallback-jobs.json',
  'public-redirect.json','lx-redirect.json','lx-match.json','lx-stream.json','discovery-pool.json'
 ])
 const database=name=>name==='music.db'||/^users\/[a-z0-9_-]{1,32}\.db$/i.test(name)

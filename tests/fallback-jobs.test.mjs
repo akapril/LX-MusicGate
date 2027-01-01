@@ -101,3 +101,9 @@ test('unmatched IDs are suppressed across restart and manual selection excludes 
  assert.equal(make().preview('a','list').pending,249)
  assert.equal(job.preview('b','list').pending,250)
 })
+test('active client transfers block new jobs',async()=>{
+ const {job,rows}=fixture()
+ job.start('a','list')
+ await job.tick(()=>true)
+ assert.deepEqual(rows,[])
+})

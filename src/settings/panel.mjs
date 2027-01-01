@@ -1,3 +1,4 @@
+import {fallbackJobs} from './fallback-jobs.mjs'
 import {probeFunctionGraph} from '../shared/functiongraph.js'
 import {failureStats,label} from '../shared/diagnostics.js'
 import {audited} from '../shared/admin-audit.js'
@@ -206,6 +207,24 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
  }catch{}
  const lxStream=createLXStream({monitorFactory,getConfig:()=>current,getProfile:()=>profile,enabled:savedStream?.enabled===true,mode:savedStream?.mode||'proxy',
   persist:value=>{if(!testing)atomic(lxStreamFile,value)},fallbackSearch,transcodeOgg,helper})
+ const fillFile=new URL('fallback-jobs.json',dataDir)
+ let fillState
+ if(!testing)try{fillState=JSON.parse(read(fillFile))}catch{}
+ const fills=fallbackJobs({state:fillState,save:value=>{if(!testing)atomic(fillFile,value)},guard:guardImport,
+  search:fallbackSearch,store:user=>accountCollection(user)?.fallbackFill,
+  providers:()=>fallbackSearch&&lxStream.enabled?current.providers.filter(s=>Object.hasOwn(platforms,s)&&enabledScripts(current,profile,s).length):[]})
+ async function lxStreamPlay(req,row,{username,canRedirect}={}){
+  const finish=fills.foreground()
+  try{
+   const allowed=username&&guardImport(username)
+   const onFallback=alt=>{
+    if(allowed?.()&&fills.status(username).learn)setImmediate(()=>{
+     try{if(allowed()&&!req.signal.aborted)fills.remember(username,row,alt)}catch{}
+    })
+   }
+   return await lxStream.stream(req,row,{canRedirect,onFallback})
+  }finally{finish()}
+ }
  const lxExtras=createLXExtras({helper,open})
  const fetchArtistInfo=createArtistInfoFetcher({readText:async url=>{
   const res=await (open||openPublic)(url,{method:'GET',headers:{'User-Agent':'Mozilla/5.0'},timeoutMs:2500})
@@ -504,10 +523,64 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
   const admin=data.u==='lx'
   const rights=permissions(data.u),reason=denied(data,rights)
   if(reason)return fail(reason,403)
+  if(['fallbackLists','fallbackStatus','fallbackPreview','fallbackStart','fallbackPause','fallbackSave'].includes(data.action)){
+   if(!rights.import)return fail('此账号未开放歌单导入。',403)
+   const user=data.u,store=accountCollection(user)?.fallbackFill
+   if(!store)return fail('账号曲库暂不可用。',503)
+   const result={}
+   try{
+    if(data.action==='fallbackLists')result.lists=store.lists()
+    if(data.action==='fallbackSave'){
+     if(typeof data.learn!=='boolean'||typeof data.auto!=='boolean')return fail('请选择补齐方式。')
+     fills.configure(user,data)
+    }
+    if(data.action==='fallbackPause'){
+     if(typeof data.paused!=='boolean')return fail('请选择暂停或继续。')
+     fills.pause(user,data.paused)
+    }
+    if(data.action==='fallbackStart'||data.action==='fallbackPreview'){
+     if(typeof data.id!=='string'||!data.id||data.id.length>256)return fail('请选择歌单。')
+     if(data.action==='fallbackStart'){
+      if(!fills.start(user,data.id))return fail('请检查音源配置，并重新预览待补齐的曲目。')
+     }else{
+      result.preview=fills.preview(user,data.id)
+      if(!result.preview)return fail('歌单已不存在。')
+     }
+    }
+    return send({ok:true,...result,status:fills.status(user)})
+   }catch{return fail('备用音源任务暂不可用。',503)}
+  }
   if(data.action==='readLikedSync'||data.action==='saveLikedSync'){
    const store=accountCollection(data.u)?.likedSync
    if(!store)return fail('账号歌单库暂不可用。',503)
-   if(data.action==='readLikedSync')return send({ok:true,enabled:store.enabled()})
+   if(['fallbackLists','fallbackStatus','fallbackPreview','fallbackStart','fallbackPause','fallbackSave'].includes(data.action)){
+   if(!rights.import)return fail('此账号未开放歌单导入。',403)
+   const user=data.u,store=accountCollection(user)?.fallbackFill
+   if(!store)return fail('账号曲库暂不可用。',503)
+   const result={}
+   try{
+    if(data.action==='fallbackLists')result.lists=store.lists()
+    if(data.action==='fallbackSave'){
+     if(typeof data.learn!=='boolean'||typeof data.auto!=='boolean')return fail('请选择补齐方式。')
+     fills.configure(user,data)
+    }
+    if(data.action==='fallbackPause'){
+     if(typeof data.paused!=='boolean')return fail('请选择暂停或继续。')
+     fills.pause(user,data.paused)
+    }
+    if(data.action==='fallbackStart'||data.action==='fallbackPreview'){
+     if(typeof data.id!=='string'||!data.id||data.id.length>256)return fail('请选择歌单。')
+     if(data.action==='fallbackStart'){
+      if(!fills.start(user,data.id))return fail('请检查音源配置，并重新预览待补齐的曲目。')
+     }else{
+      result.preview=fills.preview(user,data.id)
+      if(!result.preview)return fail('歌单已不存在。')
+     }
+    }
+    return send({ok:true,...result,status:fills.status(user)})
+   }catch{return fail('备用音源任务暂不可用。',503)}
+  }
+  if(data.action==='readLikedSync')return send({ok:true,enabled:store.enabled()})
    if(typeof data.enabled!=='boolean')return fail('请选择是否自动收藏。')
    return send({ok:true,enabled:store.save(data.enabled)})
   }
@@ -523,8 +596,8 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
    return send(body,status)
   }
   if(data.action==='read'){
-   if(!admin)return send({ok:true,user:data.u,admin,display,scripts:[],...restricted(rights)})
-   return send({ok:true,dashboard:true,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
+   if(!admin)return send({ok:true,user:data.u,admin,display,fallbackFill:rights.import,scripts:[],...restricted(rights)})
+   return send({ok:true,dashboard:true,fallbackFill:true,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
   }
   if(data.action==='searchNeteasePlaylists'){
    try{
@@ -852,7 +925,7 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
  }
  return {playlistJson,playlistSave,primePlaylist,primePlaylistCovers:(rows,username)=>lxStream.enabled?lxExtras.primePlaylistCovers(rows,username):Promise.resolve(0),playlistImage:lxExtras.getCoverByUrl,users,recordActivity,permissions,syncSubscriptions,refreshScripts:async()=>!!await editScripts(null),get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
   get recommendations(){return recommendations},
-  get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay:lxStream.stream,lxStreamWarm:row=>lxStream.warm(row),
+  get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay,runFallback:fills.tick,lxStreamWarm:row=>lxStream.warm(row),
   lxStreamWarmNext:lxStream.warmNext,
   lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,
   lxCoverForId,

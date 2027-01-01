@@ -68,6 +68,12 @@ if(!testing){
   finally{setTimeout(sync,delay).unref()}
  }
  setTimeout(sync,15000).unref()
+ const fill=async()=>{
+  try{await panel.runFallback(pacing.busy)}
+  catch{console.warn('Fallback search deferred')}
+  finally{setTimeout(fill,10000).unref()}
+ }
+ setTimeout(fill,30000).unref()
 }
 const gzipAsync=promisify(gzip)
 const compressibleType=/^(?:application\/(?:json|xml|javascript)|text\/)/i
