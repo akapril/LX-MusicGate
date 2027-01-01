@@ -213,6 +213,7 @@ test('mobile admin changes immediately affect Subsonic and display settings',asy
  assert.equal(await ping('second-key'),'failed')
  await openTab(page,'playlists')
  assert.equal(await page.locator('.chartOptions input').count(),16)
+ await page.click('#displayCard > summary')
  await page.click('#chart-kw-new + span')
  await page.click('#includeChartsInPlaylists + span')
  assert.equal(await page.isChecked('#includePlaylistsInSearch'),true)

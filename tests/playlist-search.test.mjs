@@ -110,6 +110,7 @@ for(const cloud of [false,true])test((cloud?'Cloud':'Node')+' playlist results r
   if(!req.url().endsWith('/api/sources'))return route.abort()
   const data=req.postDataJSON(),{action,u}=data
   if(action==='read')return route.fulfill({json:{ok:true,admin:false,user:u,permissions:{...defaults,import:u!=='restricted',subscriptions:u!=='manual'}}})
+  if(action==='listSubscriptions')return route.fulfill({json:{ok:true,subscriptions:[]}})
   calls.push(data)
   if(action==='searchNeteasePlaylists')return route.fulfill({json:{ok:true,playlists:[row]}})
   return route.fulfill({json:{ok:true,message:'完成',subscriptions:[]}})

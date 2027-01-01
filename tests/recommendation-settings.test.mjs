@@ -58,15 +58,17 @@ function fixture(t,platform){
    .run(r.id,r.sourceId,r.title,r.artist,r.album,r.duration,JSON.stringify({...r.refs,_pool:day}),r.coverUrl)
   reopen=()=>{
    const DB={async batch(queries){
-    const pause=nextBatch
-    nextBatch=null
-    if(pause)await pause()
+    if(nextBatch&&queries.some(q=>q.query.includes('INSERT INTO user_daily'))){
+     const pause=nextBatch
+     nextBatch=null
+     await pause()
+    }
     return Promise.all(queries.map(q=>q.run()))
    },prepare(query){
     calls.push(query)
     const stmt=db.prepare(query)
     function bind(...args){
-     return {bind,first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)}),run:async()=>stmt.run(...args)}
+     return {query,bind,first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)}),run:async()=>stmt.run(...args)}
     }
     return bind()
    }}
