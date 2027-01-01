@@ -158,7 +158,7 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
   const skipPrimary=!enabledScripts(getConfig(),getProfile?.(),row.source).length
   const range=req.headers.get('range')
   const seek=req.headers.has('if-range')||range&&!/^bytes=0-/i.test(range)
-  const hedgeFallback=!skipPrimary&&!seek&&(stored.length>0||!!fallbackSearch)
+  const hedgeFallback=!skipPrimary&&!seek&&req.method!=='HEAD'&&(stored.length>0||!!fallbackSearch)
   if(!hedgeFallback){
    let deferredOgg=null
    const primary=skipPrimary?null:await tryPlayRow(req,row,{sample,canRedirect,sourceLabel:'lx-stream',deferOgg:true})
@@ -167,7 +167,7 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
    if(req.signal?.aborted){deferredOgg?.res?.destroy?.();return new Response(null,{status:499,headers:privateHeaders})}
    for(const alt of await alternatives()){
     if(req.signal?.aborted){deferredOgg?.res?.destroy?.();return new Response(null,{status:499,headers:privateHeaders})}
-    const res=await tryPlayRow(req,alt,{sample,canRedirect,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:!deferredOgg})
+    const res=await tryPlayRow(req,alt,{sample,canRedirect,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:!deferredOgg}).catch(()=>null)
     if(res instanceof Response){
      deferredOgg?.res?.destroy?.()
      return res
@@ -214,7 +214,7 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
      try{
       for(const alt of await alternatives(backup.signal)){
        if(settled||req.signal?.aborted)break
-       const res=await tryPlayRow(backup,alt,{sample,canRedirect,finished,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:!deferredOgg})
+       const res=await tryPlayRow(backup,alt,{sample,canRedirect,finished,sourceLabel:'lx-stream-fallback-'+alt.source,allowOgg:!deferredOgg}).catch(()=>null)
        if(res instanceof Response){
         if(!settled){cleanupDeferred();finish(res,backup);return}
         res.body?.cancel?.().catch(()=>{})
@@ -227,9 +227,10 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
      }
     })()
    }
-   // Kuwo has a fast local path. Give it a short head start before opening a
-   // matched alternate. A definitive failure starts the fallback immediately.
-   hedgeTimer=setTimeout(startFallback,stored.length?(row.source==='kw'?200:0):(row.source==='kw'?650:400))
+   // Stored matches need no catalog request. Give fast starts a short window
+   // to avoid a speculative search, but never wait after a definitive miss.
+   const delay=row.source==='kw'?(stored.length?100:220):(stored.length?0:150)
+   hedgeTimer=setTimeout(startFallback,delay)
    tryPlayRow(primary,row,{sample,canRedirect,finished,sourceLabel:'lx-stream',deferOgg:true}).then(result=>{
     primaryDone=true
     if(settled){
