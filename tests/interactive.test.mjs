@@ -98,7 +98,7 @@ test('daily playlist is read-only, survives restarts, and excludes unavailable m
  assert.equal((await api('deletePlaylist',{id:rec.id})).status,'failed')
  restart()
  assert.deepEqual(await ids(),a)
- assert.equal((await api('getPlaylists')).playlists.playlist.length,2)
+ assert.deepEqual((await api('getPlaylists')).playlists.playlist.map(p=>p.name),['user','每日推荐','私人漫游'])
 })
 test('radio management stores only user-entered station metadata, not fetched media',async t=>{
  const {api,restart}=setup(t)
