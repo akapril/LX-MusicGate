@@ -379,6 +379,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
               const date=now()
               for(const id of ids)putStar.run(id,date)
             }else for(const id of ids)delStar.run(id)
+            for(const id of ids)likedSync.manual(id,action==='star')
             return {}
           }
           case 'getPlaylists':{
@@ -478,7 +479,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     return null
   }
   const backup=collectionBackup(db,atomic,()=>transient.clear())
-  const subscriptions=collectionSubscriptions(db,username,atomic,trackId)
+  const subscriptions=collectionSubscriptions(db,username,atomic,trackId,likedSync.onPublish)
   function dashboardCounts(day){
     const totals=db.prepare(`SELECT (SELECT COUNT(*) FROM playlists) AS playlists,
       (SELECT COUNT(*) FROM lx_tracks) AS tracks,

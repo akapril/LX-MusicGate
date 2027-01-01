@@ -150,6 +150,8 @@ export function subscriptionStore(db,user,cloud,identify,allowed=()=>true){
     sql.push([`UPDATE ${lists} SET entries=?,importKey=?,changed=? WHERE ${owned}id=? AND ${ownsRevision}`,
      [entries,importKey,date,...who,before.id,...guard]])
    }
+   // Publish derived favorites under the same lease and transaction as the list.
+   if(db.onPublish)sql.push(...db.onPublish({summary,batch,user,guard,ownsRevision}))
   }
   if(!progress.pending)sql.push(['DELETE FROM playlist_sync_pending WHERE '+owner+' AND '+ownsRevision,[user,id,...guard]])
   const [result]=await db.batch(sql)

@@ -665,3 +665,27 @@ test('Node liked sync defaults on, backfills per account and only accepts NetEas
  restart()
  assert.equal(stars().length,5)
 })
+
+test('Node liked subscription only adds, respects unstar across restart and restores explicit stars',async t=>{
+ const {send,source,stores,restart}=await fixture(t,false)
+ const call=(action,id)=>stores.guest.handle(action,new URLSearchParams(id?{id}:{}),[],'POST')
+ const favorites=()=>call('getStarred2').starred2.song
+ source.name='甲喜欢的音乐'
+ assert.ok((await send('subscribePlaylist',{input:'9123'})).ok)
+ assert.equal(favorites().length,3)
+ const id=favorites()[0].id
+ assert.deepEqual(call('unstar',id),{})
+ restart()
+ await send('saveLikedSync',{enabled:false})
+ source.ids=[1,2,3,4]
+ assert.ok((await send('syncSubscription',{id:'9123'})).ok)
+ assert.equal(favorites().length,2)
+ await send('saveLikedSync',{enabled:true})
+ assert.equal(favorites().length,3)
+ source.ids=[1,2,3,5]
+ assert.ok((await send('syncSubscription',{id:'9123'})).ok)
+ assert.equal(favorites().length,4)
+ assert.ok(!favorites().some(s=>s.id===id))
+ assert.deepEqual(call('star',id),{})
+ assert.equal(favorites().length,5)
+})
