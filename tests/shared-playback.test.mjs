@@ -137,3 +137,42 @@ test('direct playback only upgrades HTTP for supported hosts and their subdomain
  }
  assert.equal(toDirectHttpsUrl('file:///a'),null)
 })
+
+test('adaptive priorities require platform-specific evidence and expire without changing manual order',()=>{
+ let time=0
+ const h=createSourceHealth({now:()=>time,adaptive:true})
+ const a={id:'first',updatedAt:'v1'},b={id:'second',updatedAt:'v1'}
+ const entries=Object.freeze([a,b])
+ for(let i=0;i<2;i++){
+  h.record('wy',a,true,{ms:2100})
+  h.record('wy',b,true,{ms:100})
+ }
+ assert.deepEqual(h.order('wy',entries),[a,b])
+ h.record('wy',a,true,{ms:2200})
+ h.record('wy',b,true,{ms:140})
+ assert.deepEqual(h.order('wy',entries),[b,a])
+ assert.deepEqual(h.order('kw',entries),[a,b])
+ assert.deepEqual(h.order('wy',[{...a,updatedAt:'v2'},b]).map(x=>x.id),['first','second'])
+ time+=300001
+ assert.deepEqual(h.order('wy',entries),[a,b])
+ for(let i=0;i<6;i++){
+  h.record('wy',a,i%2===1,{ms:50})
+  h.record('wy',b,true,{ms:250})
+ }
+ assert.deepEqual(h.order('wy',entries),[b,a])
+ h.reset()
+ assert.deepEqual(h.order('wy',entries),[a,b])
+ assert.equal(h.summary(a).total,9)
+})
+
+test('adaptive ordering keeps near ties stable and cooldown always comes first',()=>{
+ const h=createSourceHealth({adaptive:true})
+ const a={id:'a'},b={id:'b'}
+ for(let i=0;i<5;i++){
+  h.record('tx',a,true,{ms:203})
+  h.record('tx',b,true,{ms:199})
+ }
+ assert.deepEqual(h.order('tx',[a,b]),[a,b])
+ for(let i=0;i<3;i++)h.record('tx',b,false,{ms:1})
+ assert.deepEqual(h.order('tx',[b,a]),[a,b])
+})

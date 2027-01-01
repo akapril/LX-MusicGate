@@ -5,8 +5,22 @@ const windowMs=60000,cooldownMs=60000,threshold=3,maxEntries=256
 const keyOf=(source,entry)=>JSON.stringify([source,entry.id,entry.updatedAt])
 
 // Callers provide enabled scripts in manual priority order and one result per script attempt.
-export function createSourceHealth({now=Date.now}={}){
+export function createSourceHealth({now=Date.now,adaptive=false}={}){
  const states=new Map()
+ // Keep platform-specific foreground timings separate from lifetime diagnostics.
+ const recent=new Map()
+ function penalty(source,entry,time){
+  const rows=recent.get(keyOf(source,entry))
+  if(!rows)return 0
+  let n=0,cost=0
+  for(const row of rows)if(row.at>time-300000){
+   n++
+   cost+=row.ok?Math.min(row.ms,6500):4000
+  }
+  // Give new and normally fast sources their configured priority. Quantize
+  // larger differences so a few milliseconds cannot continually reorder them.
+  return n<3?0:Math.max(0,Math.floor(cost/n/250)-1)
+ }
  // Independent of cooldown: a subsequent success should not erase failure rates.
  const samples=new Map()
  const scriptKey=entry=>JSON.stringify([entry.id,entry.updatedAt])
@@ -30,6 +44,14 @@ export function createSourceHealth({now=Date.now}={}){
  function record(source,entry,ok,{ms,reason}={}){
   if(!validPlatform(source)||typeof entry?.id!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(entry.id))return
   if(Number.isFinite(ms)){
+   if(adaptive){
+    const key=keyOf(source,entry),recentRows=recent.get(key)||[]
+    recentRows.push({at:now(),ok,ms:Math.max(0,ms)})
+    if(recentRows.length>12)recentRows.shift()
+    recent.delete(key)
+    recent.set(key,recentRows)
+    if(recent.size>maxEntries)recent.delete(recent.keys().next().value)
+   }
    const id=scriptKey(entry)
    const rows=samples.get(id)||[]
    rows.push({ok,ms:Math.max(0,ms),reason:['timeout','expired','ogg'].includes(reason)?reason:'unavailable'})
@@ -56,6 +78,7 @@ export function createSourceHealth({now=Date.now}={}){
    if(current(keyOf(source,entry),time)?.until)deferred.push(entry)
    else ready.push(entry)
   }
+  if(adaptive&&ready.length>1)ready.sort((a,b)=>penalty(source,a,time)-penalty(source,b,time))
   return ready.concat(deferred)
  }
  function snapshot(entries){
@@ -71,5 +94,5 @@ export function createSourceHealth({now=Date.now}={}){
   }
   return rows
  }
- return {order,record,snapshot,summary,reset:()=>states.clear()}
+ return {order,record,snapshot,summary,reset(){states.clear();recent.clear()}}
 }

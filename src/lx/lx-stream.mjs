@@ -43,7 +43,7 @@ function redirectTarget(req,target,mode){
 export function createLXStream({monitorFactory,getConfig,getProfile,enabled=false,mode='proxy',open=openPublic,persist,fallbackSearch,transcodeOgg=true,ffmpegPath,helper}={}){
  let streamMode=modes.includes(mode)?mode:'proxy'
  const history=createHistory()
- const health=createSourceHealth()
+ const health=createSourceHealth({adaptive:true})
  const {available,canResolve,reset,resolve,warm:preload,cacheStats,evict}=createStreamResolver({getConfig,getProfile,open,history,health,helper})
  const monitor=monitorFactory?.({cache:()=>cacheStats().cache})
  const playback=createPlaybackStats(Date.now,monitor?.record)
