@@ -117,6 +117,8 @@ function media(req){
  h['Content-Length']=String(end-start+1)
  return new Response(req.method==='HEAD'?null:audio.slice(start,end+1),{status:r?206:200,headers:h})
 }
+// Handled below using the requested ID. The daily cover alone needs its playlist.
+const directActions=new Set(['getCoverArt','getLyrics','getLyricsBySongId','getOpenSubsonicExtensions'])
 const playlistJson=(url,signal)=>readJson(url,undefined,undefined,signal)
 export default {async fetch(req,env){
  const u=new URL(req.url),p=u.searchParams
@@ -229,7 +231,7 @@ export default {async fetch(req,env){
   const cached=charts.length?charts:env.panel.lxCachedCharts?.()||[]
   return pool.concat(cached.flatMap(chart=>chart.tracks||[]))
  }
- const result=userCollections?userCollections.handle(routed,p,songs,req.method,scope,env.panel?.binding(),charts,env.panel?.display,dailyRows,env.panel?.recommendations):catalog(songs,routed,get)
+ const result=directActions.has(routed)?null:userCollections?userCollections.handle(routed,p,songs,req.method,scope,env.panel?.binding(),charts,env.panel?.display,dailyRows,env.panel?.recommendations):catalog(songs,routed,get)
  if(playlists)appendVirtualPlaylistAlbums(result,action,await playlists)
  if(action==='getPlaylist'&&env.panel?.lxStreamEnabled&&Array.isArray(result?.playlist?.entry)){
   rememberList(currentUser,result.playlist.entry)
