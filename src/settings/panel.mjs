@@ -926,7 +926,7 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
  }
  return {playlistJson,playlistSave,primePlaylist,primePlaylistCovers:(rows,username)=>lxStream.enabled?lxExtras.primePlaylistCovers(rows,username):Promise.resolve(0),playlistImage:lxExtras.getCoverByUrl,users,recordActivity,permissions,syncSubscriptions,refreshScripts:async()=>!!await editScripts(null),get display(){return display},handle,search,choose,binding,fallback,get lxMatch(){return matching()},lxDirect:lxRedirect.lookup,get publicRedirect(){return publicRedirect},adapterPublicId:adapter.publicTarget,
   get recommendations(){return recommendations},
-  get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay,runFallback:fills.tick,lxStreamWarm:row=>lxStream.warm(row),
+  get lxStreamEnabled(){return lxStream.enabled},lxStreamPlay,runFallback:fills.tick,limitFallback:fills.onLimit,lxStreamWarm:row=>lxStream.warm(row),
   lxStreamWarmNext:lxStream.warmNext,
   lxCover:(row,username)=>lxStream.enabled?lxExtras.getCover(row,username):null,
   lxCoverForId,

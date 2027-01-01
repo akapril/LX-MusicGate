@@ -192,3 +192,21 @@ test('a late rate limit remains effective even if the initiating user pauses',as
  assert.deepEqual(make().status('b').cooldowns,[{source:'tx',until:options.now()+3600000}])
  assert.equal(job.status('a').checked,0)
 })
+test('a direct interactive rate limit also protects future background jobs without disabling playback searches',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:Date.UTC(2027,0,1)})
+ const {createProviderSearch}=await import('../src/providers/provider-search.mjs')
+ const {make,rows}=fixture()
+ const job=make()
+ job.start('a','list')
+ let calls=0
+ const search=createProviderSearch({onLimit:job.onLimit,fetchImpl:async()=>{
+  calls++
+  return new Response(null,{status:429})
+ }})
+ await search('interactive',['tx'])
+ assert.equal(job.status('a').cooldowns.length,1)
+ await job.tick()
+ assert.deepEqual(rows,[])
+ await search('foreground',['tx'])
+ assert.equal(calls,2)
+})

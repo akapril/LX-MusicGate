@@ -43,7 +43,7 @@ const collectionsFor=user=>{
  return db
 }
 const helper=nodeFunctionGraph(process.env,testing?null:new URL('../.release/setup/node.fg.json',import.meta.url))
-const rawProviderSearch=process.env.LX_CATALOG_SEARCH==='0'?null:createProviderSearch({helper})
+const rawProviderSearch=process.env.LX_CATALOG_SEARCH==='0'?null:createProviderSearch({helper,onLimit:(source,until)=>panel.limitFallback(source,until)})
 const transcodeOgg=process.env.LX_OGG_TRANSCODE!=='0'
 const port=testing?(process.env.PORT==='0'?0:18728):(Number(process.env.PORT)||18726)
 const host=testing?'127.0.0.1':(process.env.LX_HOST||'127.0.0.1')

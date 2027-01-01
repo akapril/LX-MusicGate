@@ -190,7 +190,7 @@ function rank(rows,query){
  return exact.concat(other)
 }
 
-export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defaultTimeout,decorate,helper}={}){
+export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defaultTimeout,decorate,helper,onLimit}={}){
  const cache=new Map(),pending=new Map(),waiting=new Set(),queries=new Map()
  const timeout=Number.isFinite(timeoutMs)?Math.max(1,Math.min(10000,timeoutMs)):defaultTimeout
  let active=0
@@ -241,7 +241,12 @@ export function createProviderSearch({fetchImpl=globalThis.fetch,timeoutMs=defau
   if(pending.has(pendingKey))return pending.get(pendingKey)
   if(waiting.size>=maxQueued)return null
   const task=request(source,q,useHelper).then(({items,until})=>{
-   if(until)return {items,until}
+   if(until){
+    // Notify even when no background job is currently attached. Failure to
+    // persist the cooldown must never discard usable interactive results.
+    try{onLimit?.(source,until)}catch{}
+    return {items,until}
+   }
    const hit={items,expires:Date.now()+(items.length?ttl:missTtl)}
    cache.delete(key)
    if(cache.size>=maxCached)cache.delete(cache.keys().next().value)
