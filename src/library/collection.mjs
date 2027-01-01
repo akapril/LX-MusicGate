@@ -6,7 +6,8 @@ import {collectionSubscriptions} from './subscriptions.mjs'
 import {sortPlaylistsByOrder} from '../shared/subscription-store.js'
 import {collectionBackup} from './account-backup.mjs'
 import {validPlatform} from '../shared/lx-platforms.js'
-import {refsForStorage,storedFallbackTracks} from '../shared/track-match.js'
+import {refsForStorage} from '../shared/track-match.js'
+import {createFallbackFill} from './fallback-fill.mjs'
 import {discovery} from './discovery.mjs'
 import {mixSnapshot} from './daily.mjs'
 import {createScanCounter} from './scan-count.mjs'
@@ -605,7 +606,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   function identify(id){
     const row=readTrack(findLX.get(id))||temporaryRow(id)
     if(!row)return null
-    const alts=storedFallbackTracks(row)
+    const alts=fallbackFill.alternatives(row)
     return {id:row.id,source:row.source,sourceId:row.sourceId,title:row.title,artist:row.artist,
       album:row.album,duration:row.duration,refs:row.refs,...(alts.length?{alts}:{})}
   }
@@ -648,5 +649,6 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     const reports=db.prepare(playTotals).all(JSON.stringify([username]),day-89,day,day)
     return {...totals,reports}
   }
-  return {likedSync,backup,subscriptions,dashboardCounts,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,previewPlaylist,saveSearchedPlaylist,playlistSourceId,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
+  const fallbackFill=createFallbackFill(db,atomic,{findLX,readTrack})
+  return {fallbackFill,likedSync,backup,subscriptions,dashboardCounts,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,previewPlaylist,saveSearchedPlaylist,playlistSourceId,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
 }
