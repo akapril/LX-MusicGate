@@ -25,7 +25,7 @@ const metrics=[
 ]
 const link=(target,title,kind=target)=>`<button type="button" class="dashLink" data-go="${target}">${icon(kind)}${title}${icon('arrow')}</button>`
 export const dashboardCard=`<div id="guestNote" hidden>
- <div class="card welcome"><h2>我的音乐</h2><p class="note">在这里管理个人歌单、订阅和备份。每日推荐可在音乐客户端的歌单中查看。</p>
+ <div class="card welcome"><h2>我的音乐</h2><p class="note">在这里管理个人歌单、订阅和备份。在音乐客户端刷新歌单，可查看已启用的「每日推荐」和「私人漫游」。</p>
  ${link('playlists','导入歌单')}
  <button class="dashLink" id="openSubscriptions" type="button">${icon('tasks')}我的订阅${icon('arrow')}</button>
  <button class="dashLink" id="openBackup" type="button">${icon('backup')}备份与恢复${icon('arrow')}</button>

@@ -92,7 +92,7 @@ async function selfCheck(env){
  await check('getLyrics',{title,artist:sample?.artist||''},b=>b.lyrics.value?1:0,'按歌名')
  if(sample)await check('getCoverArt',{id:sample.coverArt||sample.id,size:64},()=>null)
  else results.push({action:'getCoverArt',ok:true,status:0,ms:0,count:0,note:'无曲目，已跳过'})
- await check('getPlaylists',{},b=>length(b.playlists.playlist),'不含每日推荐')
+ await check('getPlaylists',{},b=>length(b.playlists.playlist),'不含每日推荐和私人漫游')
  return results
 }
 

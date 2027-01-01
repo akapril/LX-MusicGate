@@ -64,6 +64,8 @@ for(const cloud of [false,true]){
   const {page,errors,login,send,fits}=setup
   await page.click('#tab-system')
   await page.waitForSelector('#recommendationSettings:not(:disabled)')
+  assert.match(await page.innerText('label:has(#dailyEnabled)'),/每日推荐.*私人漫游/)
+  assert.match(await page.innerText('#recommendationSettings'),/每 2 小时/)
   assert.equal(await page.inputValue('#dailyLimit'),'30')
   await page.fill('#dailyLimit','5')
   await page.click('#saveRecommendation')

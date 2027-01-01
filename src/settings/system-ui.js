@@ -9,15 +9,15 @@ const interval=(id,title,values,label)=>`<label class="line">${title}<select id=
 
 export const systemPanel=`<section role="tabpanel" id="system" aria-labelledby="tab-system" hidden>
  <div class="card">
-  <div class="line"><h2>每日推荐</h2><button type="button" id="reloadRecommendation" class="quiet">重新读取</button></div>
+  <div class="line"><h2>推荐歌单</h2><button type="button" id="reloadRecommendation" class="quiet">重新读取</button></div>
   <p class="note">对所有账号生效。保存后，客户端刷新歌单即可查看新的推荐。</p>
   <fieldset id="recommendationSettings" disabled>
-   ${toggle('dailyEnabled','显示每日推荐')}
+   ${toggle('dailyEnabled','显示每日推荐和私人漫游')}
    <div class="systemNumbers">
-    <label>每日曲目上限<input type="number" id="dailyLimit" inputmode="numeric" min="1" max="50" required></label>
-    <label>个性化预留<input type="number" id="dailyPersonal" inputmode="numeric" min="0" max="50" required></label>
+    <label>歌单曲目上限<input type="number" id="dailyLimit" inputmode="numeric" min="1" max="50" required></label>
+    <label>每日推荐预留<input type="number" id="dailyPersonal" inputmode="numeric" min="0" max="50" required></label>
    </div>
-   <p class="note">曲目上限可设为 1–50 首。优先推荐收藏、评分或播放过的歌曲，数量不足时由其他歌曲补齐。</p>
+   <p class="note">每日推荐可选 1–50 首，预留位置优先给收藏、评分或播放过的歌曲。私人漫游每 2 小时更新，沿用曲目上限，最多 30 首。</p>
    ${toggle('dailyPool','加入发现池曲目')}
    ${toggle('dailyCharts','加入已启用的榜单曲目')}
    <div class="tools"><button id="saveRecommendation" type="button" class="primary">保存推荐设置</button>
@@ -70,8 +70,8 @@ function bindSystem(api){
    const settings=read()
    if(save&&name==='Recommendation'){
     const {limit,personal}=settings
-    if(!Number.isInteger(limit)||limit<1||limit>50)return note('每日曲目上限应为 1 至 50 的整数。',true)
-    if(!Number.isInteger(personal)||personal<0||personal>limit)return note('个性化预留应为 0 至每日曲目上限之间的整数。',true)
+    if(!Number.isInteger(limit)||limit<1||limit>50)return note('歌单曲目上限应为 1 至 50 的整数。',true)
+    if(!Number.isInteger(personal)||personal<0||personal>limit)return note('每日推荐预留数应为整数，不能小于 0 或超过歌单曲目上限。',true)
    }
    group.disabled=reload.disabled=busy=true
    note(save?'正在保存…':'正在读取…')
