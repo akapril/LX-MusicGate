@@ -596,8 +596,9 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
    return send(body,status)
   }
   if(data.action==='read'){
-   if(!admin)return send({ok:true,user:data.u,admin,display,fallbackFill:rights.import,scripts:[],...restricted(rights)})
-   return send({ok:true,dashboard:true,fallbackFill:true,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
+   const capability=rights.import&&(collectionsFor||admin&&collections?.fallbackFill)?{fallbackFill:true}:{}
+   if(!admin)return send({ok:true,user:data.u,admin,display,...capability,scripts:[],...restricted(rights)})
+   return send({ok:true,dashboard:true,...capability,pool:poolStatus(),...panelState(),admin,display,library:library.summary,service:service.summary,adapter:adapter.summary,publicRedirect})
   }
   if(data.action==='searchNeteasePlaylists'){
    try{

@@ -23,7 +23,7 @@ export function fallbackJobs({state,save,guard,store,providers,search,now=Date.n
   plans.delete(user)
  }
  function preview(user,list){
-  const plan=store(user).plan(list)
+  const plan=store(user).plan(list,providers())
   return plan&&{total:plan.total,covered:plan.covered,pending:plan.ids.filter(id=>!(get(user).misses?.[id]>now())).length}
  }
  function start(user,list){
@@ -57,11 +57,11 @@ export function fallbackJobs({state,save,guard,store,providers,search,now=Date.n
    if(!data)continue
    const list=cfg.list||''
    let plan=plans.get(user)
-   if(!plan||plan.expires<=now()){
+   if(!plan||plan.expires<=now()||plan.sources!==sources.join()){
     // Negative matches are held for one week so an outage or a hard-to-match
     // favourite cannot continually displace the rest of a long playlist.
-    const ids=(data.plan(list)?.ids||[]).filter(id=>!(cfg.misses?.[id]>now()))
-    plan={ids,expires:now()+3600000}
+    const ids=(data.plan(list,sources)?.ids||[]).filter(id=>!(cfg.misses?.[id]>now()))
+    plan={ids,sources:sources.join(),expires:now()+3600000}
     plans.set(user,plan)
    }
    if(!plan.ids.length){
@@ -81,8 +81,10 @@ export function fallbackJobs({state,save,guard,store,providers,search,now=Date.n
     if(!allowed())return
     const misses=Object.fromEntries(Object.entries(cfg.misses||{}).filter(([,expiry])=>expiry>now()))
     if(result==='unmatched')misses[id]=now()+7*dayMs
-    update(user,{misses,checked:cfg.checked+1,added:cfg.added+Number(result==='added'),retryAt:0})
-    plan.ids.shift()
+    const finished=list&&plan.ids.length===1
+    update(user,{misses,...(finished?{list:null}:{}),checked:cfg.checked+1,added:cfg.added+Number(result==='added'),retryAt:0})
+    if(finished)plans.delete(user)
+    else plan.ids.shift()
    }catch{
     if(allowed())update(user,{errors:cfg.errors+1,retryAt:now()+60000})
    }finally{busy=false}

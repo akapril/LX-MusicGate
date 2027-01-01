@@ -107,3 +107,12 @@ test('active client transfers block new jobs',async()=>{
  await job.tick(()=>true)
  assert.deepEqual(rows,[])
 })
+test('last item releases the playlist immediately without running a second job',async()=>{
+ const {options,make}=fixture()
+ options.store().plan=()=>({total:1,covered:0,ids:['only']})
+ const job=make()
+ job.start('a','list')
+ await job.tick()
+ assert.equal(job.status('a').list,null)
+ assert.equal(job.status('a').added,1)
+})

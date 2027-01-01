@@ -202,3 +202,9 @@ test('a saved fallback takes precedence when merged with learned alternatives',a
  assert.deepEqual(c.identify(id).alts,[tx,kw])
  assert.equal(await store.fill(list.id,id,assert.fail,['kw'],yes),'skipped')
 })
+
+test('a single enabled provider never consumes idle quota on its own catalog',t=>{
+ const {store,list,id}=setup(t)
+ assert.deepEqual(store.plan(list.id,['wy']).ids,[])
+ assert.deepEqual(store.plan(list.id,['wy','kw']).ids,[id])
+})

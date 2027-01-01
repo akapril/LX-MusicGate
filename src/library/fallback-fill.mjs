@@ -91,7 +91,7 @@ export function createFallbackFill(db,atomic,{findLX,readTrack}){
   if(!learned)return saved
   return saved.concat(JSON.parse(learned).filter(alt=>compatible(row,alt)&&!saved.some(s=>s.source===alt.source)))
  }
- function plan(playlistId){
+ function plan(playlistId,providers){
   const members=selection(playlistId)
   if(!members)return null
   const ids=[]
@@ -100,7 +100,7 @@ export function createFallbackFill(db,atomic,{findLX,readTrack}){
    total++
    const row=readTrack(raw)
    if(alternatives(row,raw.learned).length)covered++
-   else if(queryFor(row))ids.push(row.id)
+   else if((!providers||providers.some(s=>s!==row.source))&&queryFor(row))ids.push(row.id)
   }
   return {total,covered,ids}
  }
