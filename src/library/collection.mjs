@@ -9,6 +9,7 @@ import {discovery} from './discovery.mjs'
 import {dailySnapshot} from './daily.mjs'
 import {createScanCounter} from './scan-count.mjs'
 import {playlistSummaryCache} from './playlist-summary.mjs'
+import {createAlbumIndex} from './album-index.mjs'
 import {dailyId,dailyStamp,defaultRecommendations} from '../shared/recommendations.js'
 import {stations} from './stations.mjs'
 import {platforms,sourceIndex} from './lx-sources.mjs'
@@ -18,6 +19,7 @@ import { catalog, dedupeSongs, publicSong } from '../shared/catalog.js'
 
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32)
+const groupIds = row => ({artistId:'lxr-'+digest(row.artist),albumId:'lxa-'+digest([row.artist,row.album])})
 const clean = text => String(text??'').replace(/[\x00-\x1f\x7f]/g,' ').trim()
 const now = () => new Date().toISOString()
 const browseActions=new Set(['search','search2','search3','getAlbumList','getAlbumList2',
@@ -50,7 +52,7 @@ function lxSong(row,index,viaScript=false,suffix=showTitleSuffix()){
   const kind=linked?.id?.startsWith('svc-')?'授权曲库':linked?.pending?'LX 点播':linked?.id?.startsWith('live')?'在线公版':'本地'
   const label=[source,linked?kind:'仅记录'].filter(Boolean).join(' · ')
   const title=suffix&&label?row.title+' 〔'+label+'〕':row.title
-  const artistId='lxr-'+digest(row.artist),albumId='lxa-'+digest([row.artist,row.album])
+  const {artistId,albumId}=groupIds(row)
   return {
     id:row.id,source:row.source,title,artist:row.artist,artistId,
     ...(title!==row.title?{originalTitle:row.title}:{}),
@@ -81,6 +83,11 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   const history=discovery(db,username),radio=stations(db)
   // Unselected search results exist only in a bounded, per-service memory cache.
   const transient=new Map()
+  const temporaryGroups=new WeakMap()
+  function temporaryIds(row){
+    if(!temporaryGroups.has(row))temporaryGroups.set(row,groupIds(row))
+    return temporaryGroups.get(row)
+  }
   const mix=recommendations?dailySnapshot(db,username):null
   const query='SELECT t.*,r.extra,a.added FROM lx_tracks t LEFT JOIN lx_identifiers r ON r.id=t.id LEFT JOIN lx_added a ON a.id=t.id'
   const addDate=db.prepare('INSERT OR IGNORE INTO lx_added VALUES(?,?)')
@@ -89,6 +96,8 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   const listedLX=db.prepare(query+' WHERE t.id IN (SELECT j.value FROM playlists p,json_each(p.entries) j WHERE p.id=?)')
   const queuedLX=db.prepare(query+' WHERE t.id IN (SELECT j.value FROM discovery_queue q,json_each(q.ids) j WHERE q.slot=1)')
   const findLX=db.prepare(query+' WHERE t.id=?')
+  let albumIndex
+  const groups=()=>albumIndex??=createAlbumIndex(db,query,groupIds,trackId)
   const putRefs=db.prepare('INSERT INTO lx_identifiers VALUES(?,?) ON CONFLICT(id) DO UPDATE SET extra=excluded.extra')
   const putLX=db.prepare('INSERT OR IGNORE INTO lx_tracks VALUES(?,?,?,?,?,?,?)')
   const putStar=db.prepare('INSERT OR IGNORE INTO stars VALUES(?,?)')
@@ -209,6 +218,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       const idx=sourceIndex(local)
       const wanted=new Set(['id','songId','songIdToAdd','artistId','albumId'].flatMap(multi))
       const selected=new Map()
+      const groupDetail=!scope&&(action==='getAlbum'||action==='getArtist')
       const listId=get('playlistId')||get('id')
       const stamp=mix&&settings.enabled&&(action==='getPlaylists'||(action==='getPlaylist'&&listId===dailyId))?dailyStamp():null
       // With neither files nor a playback binding, no LX track is playable.
@@ -256,7 +266,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
           if(rows!==transient&&transient.has(id))continue
           let hit=wanted.has(id)
           if(!hit&&matchGroup){
-            const song=lxSong(t,idx)
+            const song=temporaryIds(t)
             hit=wanted.has(song.artistId)||wanted.has(song.albumId)
           }
           if(!hit)continue
@@ -265,7 +275,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
         }
       }
       const discoverActions=new Set(['getScanStatus','getSimilarSongs','getSimilarSongs2','getTopSongs','getRandomSongs','getAlbumList','getAlbumList2','getAlbum','getArtists','getArtist','getArtistInfo','getArtistInfo2','getIndexes','search','search2','search3','getSong'])
-      if(Array.isArray(charts)&&charts.length){
+      if(!groupDetail&&Array.isArray(charts)&&charts.length){
         const currentListId=get('playlistId')||get('id')
         const includeAll=discoverActions.has(action)
         for(const chart of charts){
@@ -294,6 +304,11 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       }
       const renameOnly=p.has('name')&&!p.has('songId')&&!p.has('songId[]')
       function savedTracks(){
+        if(groupDetail){
+          const id=get('id')
+          return id.startsWith(action==='getAlbum'?'lxa-':'lxr-')?
+            groups().detail(id,selected,charts||[],display?.dedupeTracks===true):[]
+        }
         // One narrow query keeps a small playlist or queue independent of the
         // rest of the collection. Daily recommendations still need every song.
         if(action==='getPlayQueue'||action==='getPlayQueueByIndex')return queuedLX.all()
@@ -504,9 +519,12 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       return null
     }
     if(id.startsWith('lxa-')||id.startsWith('lxr-')){
-      const all=allLX.all().map(readTrack).concat([...transient.values()])
-      const match=all.find(t=>id.startsWith('lxr-')?'lxr-'+digest(t.artist)===id:'lxa-'+digest([t.artist,t.album])===id)
-      return match||null
+      const saved=groups().cover(id)
+      if(saved)return readTrack(saved)
+      for(const row of transient.values()){
+        const {albumId,artistId}=temporaryIds(row)
+        if(id===albumId||id===artistId)return row
+      }
     }
     return null
   }
