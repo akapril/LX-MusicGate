@@ -83,16 +83,17 @@ export function dailyStamp(now=Date.now()){
  return new Date(Math.floor((now+offset)/day)*day-offset).toISOString()
 }
 
-export function daily(songs,stars=new Map(),username='lx',day=dailyStamp(),settings=defaultRecommendations){
- if(!settings.enabled)return []
- const ranked=recommend(songs,stars,id=>{
-  // A stable shuffle per account and day. The result is saved on first use.
+function shuffleValue(day,username,id){
   let n=2166136261
   for(const ch of day+'/'+username+'/'+id)n=Math.imul(n^ch.codePointAt(0),16777619)
   n=Math.imul(n^(n>>>16),0x7feb352d)
   n=Math.imul(n^(n>>>15),0x846ca68b)
   return ((n^(n>>>16))>>>0)/4294967296
- })
+}
+
+export function daily(songs,stars=new Map(),username='lx',day=dailyStamp(),settings=defaultRecommendations){
+ if(!settings.enabled)return []
+ const ranked=recommend(songs,stars,id=>shuffleValue(day,username,id))
 
  // On large public catalogs the personal part of the mix would vanish.
  const chosen=new Set(ranked.filter(song=>taste(song,stars)>0).slice(0,settings.personal))
@@ -109,4 +110,58 @@ export function dailyPlaylist(username,day,songs,detail,settings=defaultRecommen
   comment:'根据收藏、评分和播放记录，每天为你推荐最多 '+settings.limit+' 首歌。',
   songCount:songs.length,duration:songs.reduce((sum,s)=>sum+(s.duration||0),0),
   ...(coverArt?{coverArt}:{}),...(detail?{entry:songs.map(publicSong)}:{})}
+}
+
+export function roamingStamp(now=Date.now()){
+ const interval=2*3600000
+ return new Date(Math.floor(now/interval)*interval).toISOString()
+}
+
+export function roaming(songs,stars,username,stamp,settings,previous){
+ if(!settings.enabled)return []
+ const artists=new Map(),albums=new Map(),genres=new Map()
+ const recent=new Set(),last=new Set(previous)
+ const since=Date.parse(stamp)-86400000
+ const remember=(map,key,value)=>{if(key)map.set(key,Math.max(value,map.get(key)||0))}
+ for(const song of songs){
+  if(song.played&&Date.parse(song.played)>=since)recent.add(song.fileId||song.id)
+  const affinity=taste(song,stars)
+  if(!affinity)continue
+  remember(artists,norm(song.artist),affinity)
+  remember(albums,song.albumId,affinity)
+  remember(genres,norm(song.genre),affinity)
+ }
+
+ // Fill from fresh tracks first. A small catalog can reuse the last set,
+ // then recently played songs, without duplicating recordings in this set.
+ const buckets=Array.from({length:3},()=>[[],[]])
+ for(const song of unique(songs)){
+  const artist=norm(song.artist)
+  const match=(artists.get(artist)||0)+(albums.get(song.albumId)||0)+(genres.get(norm(song.genre))||0)*.25
+  const score=2*match+shuffleValue(stamp,username,song.id)+(song.playCount?0:1)
+  const tier=recent.has(song.fileId||song.id)?2:last.has(song.id)?1:0
+  buckets[tier][match?0:1].push({song,artist,score})
+ }
+ const result=[]
+ const limit=Math.min(settings.limit,30)
+ let prior
+ for(const queues of buckets){
+  for(const queue of queues)queue.sort((a,b)=>b.score-a.score)
+  while(result.length<limit&&(queues[0].length||queues[1].length)){
+   // Reserve every third turn for exploration. Prefer switching artists
+   // over taking a second song from the same artist in succession.
+   const first=result.length%3===2?1:0
+   let queue=queues[first],index=queue.findIndex(t=>t.artist!==prior)
+   if(index<0){
+    const other=queues[1-first]
+    index=other.findIndex(t=>t.artist!==prior)
+    if(index>=0||!queue.length)queue=other
+   }
+   const [next]=queue.splice(Math.max(index,0),1)
+   result.push(next.song)
+   prior=next.artist
+  }
+  if(result.length===limit)break
+ }
+ return result
 }
