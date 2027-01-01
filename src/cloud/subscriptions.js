@@ -1,3 +1,4 @@
+import {prepareLikedSync,publishLiked} from './liked-sync.js'
 import {activeUsers} from './accounts.js'
 import {readJson,cloudMatchPolicy} from './netease-import.js'
 import {searchAll} from './search.js'
@@ -9,6 +10,7 @@ const ready=new WeakMap()
 async function prepare(db){
  if(!ready.has(db)){
   const create=async()=>{
+   await prepareLikedSync(db)
    for(const sql of subscriptionSchema)await db.prepare(sql).run()
   }
   ready.set(db,create().catch(err=>{ready.delete(db);throw err}))
@@ -18,6 +20,7 @@ async function prepare(db){
 
 function service(db,user){
  const query={
+  onPublish:publishLiked,
   first:(sql,args)=>db.prepare(sql).bind(...args).first(),
   all:async(sql,args)=>(await db.prepare(sql).bind(...args).all()).results,
   run:(sql,args)=>db.prepare(sql).bind(...args).run(),

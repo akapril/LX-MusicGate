@@ -83,3 +83,59 @@ test('Cloud settings and Subsonic imports star matching NetEase playlists at sav
  assert.equal(stars().length,3)
  assert.deepEqual(await titles(),['样本1','样本2','样本3'])
 })
+
+test('Cloud publishes likes only after a complete sync and never removes stars with the source',async t=>{
+ const {source,call,stars,send,restart}=await fixture(t)
+ const id='126'
+ source.ids=Array.from({length:10},(_,i)=>i+1)
+ assert.equal((await send('subscribePlaylist',{input:id},true)).next,id)
+ assert.deepEqual(stars(),[])
+ restart()
+ const next=await send('syncSubscription',{id,continue:true},true)
+ assert.equal(next.subscriptions[0].status,'ready')
+ const first=stars()
+ assert.equal(first.length,10)
+ const removed=first[0]
+ await call('unstar',{id:removed.id})
+ source.ids=[...source.ids.reverse(),11,11]
+ assert.equal((await send('syncSubscription',{id},true)).subscriptions[0].status,'ready')
+ assert.equal(stars().length,10)
+ assert.ok(!stars().some(row=>row.id===removed.id))
+ const before=stars()
+ source.ids=[12]
+ await send('syncSubscription',{id},true)
+ assert.equal(stars().length,11)
+ assert.deepEqual(stars().filter(row=>before.some(old=>old.id===row.id)),before)
+ assert.deepEqual(stars('lx'),[])
+})
+
+test('Cloud manual unstars survive re-enabling and re-import without affecting other users',async t=>{
+ const {send,stars,call,restart}=await fixture(t)
+ const input='127'
+ await send('importNetease',{input},true)
+ const [{id}]=stars()
+ await call('unstar',{id})
+ await send('saveLikedSync',{enabled:false},true)
+ restart()
+ await send('saveLikedSync',{enabled:true},true)
+ assert.ok(!stars().some(row=>row.id===id))
+ await send('subscribePlaylist',{input},true)
+ assert.equal(stars().length,1)
+ await send('importNetease',{input})
+ assert.equal(stars('lx').length,2)
+ await call('star',{id})
+ assert.equal(stars().length,2)
+})
+
+test('Cloud disabled and ordinary subscriptions leave stars alone',async t=>{
+ const {source,stars,send}=await fixture(t)
+ await send('saveLikedSync',{enabled:false},true)
+ await send('subscribePlaylist',{input:'128'},true)
+ assert.deepEqual(stars(),[])
+ await send('saveLikedSync',{enabled:true},true)
+ assert.equal(stars().length,2)
+ source.ids=[3,4]
+ source.name='普通歌单'
+ await send('subscribePlaylist',{input:'129'},true)
+ assert.equal(stars().length,2)
+})

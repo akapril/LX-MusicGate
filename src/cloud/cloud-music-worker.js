@@ -1,5 +1,5 @@
 import {virtualPlaylistActions,virtualPlaylists,implicitPlaylistSearch,appendVirtualPlaylistAlbums} from '../shared/virtual-playlists.js'
-import {ensureLikedSync} from './liked-sync.js'
+import {ensureLikedSync,manualStars} from './liked-sync.js'
 import {isNeteaseLiked} from '../shared/netease-liked.js'
 import {readJson} from './netease-import.js'
 // Pure Cloudflare Workers Subsonic server backed by D1 + QuickJS WASM.
@@ -380,12 +380,11 @@ export default {
   }
   if(action==='star'||action==='unstar'){
    const ids=[...new Set([...multi('id'),...multi('artistId'),...multi('albumId')])]
-   for(const tid of ids){
-    if(action==='star'){
-     const tr=await findTrack(db,currentUser,tid);if(tr)await saveTrackIfNeeded(db,currentUser,tr)
-     await db.prepare('INSERT OR IGNORE INTO user_stars(username,id,at) VALUES(?,?,?)').bind(currentUser,tid,new Date().toISOString()).run()
-    }else await db.prepare('DELETE FROM user_stars WHERE username=? AND id=?').bind(currentUser,tid).run()
+   if(action==='star')for(const tid of ids){
+    const tr=await findTrack(db,currentUser,tid)
+    if(tr)await saveTrackIfNeeded(db,currentUser,tr)
    }
+   await manualStars(db,currentUser,ids,action==='star')
    return reply({})
   }
   if(action==='getStarred'||action==='getStarred2'){
