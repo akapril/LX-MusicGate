@@ -1,5 +1,9 @@
 import {sortPlaylistsByOrder} from '../shared/subscription-store.js'
 
+// Bound both the text and the number of objects retained per account.
+// Repeated IDs cost array slots even when they resolve to a single track.
+const maxChars=10*1024*1024,maxRows=50000,maxEntries=250000,maxLists=5000
+
 // Keep one snapshot per open collection. A lease renewal or scrobble needn't
 // evict it. TEMP triggers follow local transactions (including rollbacks),
 // while data_version catches commits from another connection or import tool.
@@ -20,26 +24,32 @@ export function playlistSummaryCache(db,username,allLists,selectedLX,readTrack){
     const revision=version.get().data_version
     const key=JSON.stringify(extraIds)
     if(cached?.revision===revision&&cached.key===key&&valid.get())return cached
+    cached=null
 
     const lists=sortPlaylistsByOrder(allLists.all(),order.all(username))
     const ids=new Set(extraIds)
-    let chars=key.length
+    let chars=key.length,entries=0
     for(const list of lists){
-      chars+=list.entries.length+list.comment.length+list.name.length+(list.importKey?.length||0)
+      chars+=list.id.length+list.created.length+list.changed.length+list.entries.length+
+        list.comment.length+list.name.length+(list.importKey?.length||0)
       list.entries=JSON.parse(list.entries)
+      entries+=list.entries.length
       for(const id of list.entries)ids.add(id)
     }
     const rows=new Map()
     if(ids.size){
       for(const raw of selectedLX.all(JSON.stringify([...ids]))){
-        chars+=raw.title.length+raw.artist.length+raw.album.length+(raw.extra?.length||0)
-        rows.set(raw.id,readTrack(raw))
+        // Keep parsed identifiers for bindings and discard the raw JSON.
+        const {id,source,sourceId,title,artist,album,duration,refs,alts}=readTrack(raw)
+        chars+=id.length+source.length+sourceId.length+title.length+artist.length+album.length+(raw.extra?.length||0)
+        rows.set(id,{id,source,sourceId,title,artist,album,duration,refs,alts})
       }
     }
     const snapshot={revision,key,lists,rows}
-    // Avoid retaining an unbounded copy of large imports for every account.
-    cached=chars<=4*1024*1024&&rows.size<=20000&&lists.length<=5000?snapshot:null
-    if(cached)mark.run()
+    if(chars<=maxChars&&rows.size<=maxRows&&entries<=maxEntries&&lists.length<=maxLists){
+      mark.run()
+      cached=snapshot
+    }
     return snapshot
   }
 }

@@ -58,6 +58,39 @@ test('summaries skip unlisted imports, retain duplicate durations and reuse read
  assert.equal(local.coverArt,'local-cover')
 })
 
+test('large imports reuse the snapshot while resolving fresh bindings with stored identifiers',t=>{
+ const db=open(t,{})
+ const album='A'.repeat(128)
+ const tracks=Array.from({length:25781},(_,i)=>({...track(i+1),album,duration:180}))
+ tracks[0].alts=[{source:'wy',sourceId:'901',title:'Song 1',artist:'Band',duration:180}]
+ db.importLists([{name:'Large',tracks}])
+ const [first]=lists(db)
+ assert.equal(first.songCount,25781)
+ assert.equal(first.duration,25781*180)
+ const reads=countReads(t)
+ const bind=row=>row.source==='kw'&&row.refs.rid==='1'&&row.alts?.[0].sourceId==='901'&&row.album===album
+   ?{duration:181,coverArt:'new-art'}:null
+ const [again]=lists(db,{bind})
+ assert.equal(again.duration,first.duration+1)
+ assert.equal(again.coverArt,'new-art')
+ assert.deepEqual(reads,[])
+})
+
+test('oversized lists with repeated short IDs render without retaining the entry array',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'lx-summary-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ const file=join(dir,'music.db')
+ const db=open(t,{},file)
+ db.importLists([{name:'Repeated',tracks:[]}])
+ const other=new DatabaseSync(file)
+ try{other.prepare('UPDATE playlists SET entries=?').run(JSON.stringify(Array(250001).fill('local-x')))}finally{other.close()}
+ const files=[{id:'local-x',duration:1}]
+ assert.equal(lists(db,{files})[0].songCount,250001)
+ const reads=countReads(t)
+ assert.equal(lists(db,{files})[0].duration,250001)
+ assert.ok(reads.includes(1))
+})
+
 test('cached lists refresh after same-connection edits, imports and external commits',t=>{
  const dir=mkdtempSync(join(tmpdir(),'lx-summary-'))
  t.after(()=>rmSync(dir,{recursive:true,force:true}))
