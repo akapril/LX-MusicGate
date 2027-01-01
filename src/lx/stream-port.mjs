@@ -45,7 +45,7 @@ function recordHostOutcome(host,{hard=false,soft=false,ok=false}={}){
  }
 }
 
-export async function resolveKuwoDirect(row,quality='auto',open=openPublic){
+export async function resolveKuwoDirect(row,quality='auto',open=openPublic,signal){
  if(row?.source!=='kw')return null
  const rid=row?.refs?.rid||row?.sourceId
  if(!/^\d+$/.test(String(rid||'')))return null
@@ -56,7 +56,8 @@ export async function resolveKuwoDirect(row,quality='auto',open=openPublic){
   const u='https://nmobi.kuwo.cn/mobi.s?f=web&user=0&source=kwplayerhd_ar_1.1.4.5_tianbao_T1A_qirui.apk&type=convert_url_with_sign&rid='+encodeURIComponent(rid)+'&br='+br
   let res
   try{
-   res=await open(u,{method:'GET',headers:{'User-Agent':'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36'},timeoutMs:1800})
+   res=await open(u,{method:'GET',headers:{'User-Agent':'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36'},timeoutMs:1800,signal})
+   if(signal?.aborted)return null
    if(res.statusCode!==200){
     if(res.statusCode>=520&&res.statusCode<=526)recordHostOutcome('nmobi.kuwo.cn',{hard:true})
     else if(res.statusCode>=500)recordHostOutcome('nmobi.kuwo.cn',{soft:true})
@@ -77,7 +78,7 @@ export async function resolveKuwoDirect(row,quality='auto',open=openPublic){
    recordHostOutcome('nmobi.kuwo.cn',{ok:true})
    return {url:raw,quality:br==='2000kflac'?'flac':br==='320kmp3'?'320k':'128k'}
   }catch{
-   recordHostOutcome('nmobi.kuwo.cn',{soft:true})
+   if(!signal?.aborted)recordHostOutcome('nmobi.kuwo.cn',{soft:true})
    return null
   }finally{res?.destroy?.()}
  }

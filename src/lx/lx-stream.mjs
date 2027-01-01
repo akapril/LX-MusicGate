@@ -55,7 +55,9 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
  function warm(row){
   if(!enabled||!row||!available())return
   // Never issue a catalog search just for speculative playback.
-  preload(canResolve(row.source)?row:playableAlternatives(row)[0])
+  const [backup]=playableAlternatives(row)
+  if(canResolve(row.source))preload(row,backup)
+  else preload(backup)
  }
  function diagnostics(){
   return {circuit:getHostCircuit(),logs:history.read(),cache:cacheStats(),playback:playback.snapshot(),
@@ -156,7 +158,7 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
   const skipPrimary=!enabledScripts(getConfig(),getProfile?.(),row.source).length
   const range=req.headers.get('range')
   const seek=req.headers.has('if-range')||range&&!/^bytes=0-/i.test(range)
-  const hedgeFallback=!skipPrimary&&!seek&&(stored.length>0||row.source!=='kw'&&!!fallbackSearch)
+  const hedgeFallback=!skipPrimary&&!seek&&(stored.length>0||!!fallbackSearch)
   if(!hedgeFallback){
    let deferredOgg=null
    const primary=skipPrimary?null:await tryPlayRow(req,row,{sample,canRedirect,sourceLabel:'lx-stream',deferOgg:true})
@@ -227,7 +229,7 @@ export function createLXStream({monitorFactory,getConfig,getProfile,enabled=fals
    }
    // Kuwo has a fast local path. Give it a short head start before opening a
    // matched alternate. A definitive failure starts the fallback immediately.
-   hedgeTimer=setTimeout(startFallback,stored.length?(row.source==='kw'?200:0):400)
+   hedgeTimer=setTimeout(startFallback,stored.length?(row.source==='kw'?200:0):(row.source==='kw'?650:400))
    tryPlayRow(primary,row,{sample,canRedirect,finished,sourceLabel:'lx-stream',deferOgg:true}).then(result=>{
     primaryDone=true
     if(settled){

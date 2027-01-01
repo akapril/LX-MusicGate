@@ -12,8 +12,9 @@ const failTtlMs=10*1000
 const hedgeDelayMs=350
 const preferHighGraceMs=250
 const scriptSliceMs=2500
+const qualitySliceMs=1500
 const maxCacheEntries=200
-// Each auto-quality lookup can race two of the eight LX execution slots.
+// Each speculative lookup uses only one of the eight LX execution slots.
 const maxWarmTracks=3
 
 // Cache state and request coalescing belong to one stream configuration.
@@ -21,6 +22,7 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
  const cache=new Map(),inflight=new Map(),failCache=new Map(),lastQuality=new Map()
  // Reset invalidates results, but running workers still occupy their slots until they settle.
  const warming=new Set()
+ let settings=new AbortController()
  let epoch=0,lastScript='',scriptHash=''
 
  function currentHash(){
@@ -46,6 +48,8 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
   failCache.clear()
   lastQuality.clear()
   epoch++
+  settings.abort()
+  settings=new AbortController()
  }
 
  function cacheKey(row){
@@ -78,7 +82,7 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
  async function resolveSingle(cfg,profile,row,quality){
   if(cfg.signal.aborted)return null
   const port=createLXPort(open,cfg.onFailure,cfg.signal)
-  const id=await selectScript(cfg.script,row,undefined,{quality,profile,port,maxRequests:32})
+  const id=await selectScript(cfg.script,row,undefined,{quality,profile,port,signal:cfg.signal,maxRequests:32})
   if(id&&id.startsWith('lxurl-')){
    const url=port.lookup(id)
    if(url&&url!==cfg.failedUrl)return {quality,url}
@@ -95,13 +99,19 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
   // Start with the first candidate (highest declared or remembered winner).
   const firstQuality=candidates[0]
   const fallbackQuality=candidates.at(-1)
-  const fastMode=fallbackQuality&&fallbackQuality!==firstQuality
-  if(!fastMode){
-   for(const q of candidates){
-    const hit=await resolveSingle(cfg,profile,row,q)
-    if(hit)return hit
+  if(cfg.serial){
+   // Leave time for the low bitrate if a higher one stalls. Wait for the
+   // previous worker to exit before allocating another execution slot.
+   const order=[firstQuality,fallbackQuality,...candidates.slice(1,-1)]
+   for(const q of order.slice(0,-1)){
+    const stop=new AbortController()
+    const signal=AbortSignal.any([cfg.signal,stop.signal])
+    const timer=setTimeout(()=>stop.abort(),qualitySliceMs)
+    const hit=await resolveSingle({...cfg,signal},profile,row,q).finally(()=>clearTimeout(timer))
+    if(hit||cfg.signal.aborted)return hit
+    if(stop.signal.aborted)cfg.onFailure(new DOMException('Quality timed out','TimeoutError'))
    }
-   return null
+   return resolveSingle(cfg,profile,row,order.at(-1))
   }
   let finished=false,hedgeTimer,graceTimer
   const pending=new Map()
@@ -235,8 +245,9 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
    cache.set(key,{url,scriptId,until:Date.now()+urlTtlMs})
    return url
   }
-  let activeEntry,attemptStart
-  const work=resolveWithinBudget(async signal=>{
+  const activeScripts=new Map()
+  const work=resolveWithinBudget(async budget=>{
+   const signal=AbortSignal.any([budget,settings.signal])
    if(helper&&row.source==='kw'&&scripts.length){
     const assisted=await helper.resolve(row,cfg.quality||'auto',signal)
     if(gen!==epoch||signal.aborted)return null
@@ -247,35 +258,56 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
    }
    // Domestic fast path for Kuwo (~50-120ms, zero QuickJS worker overhead).
    if(row.source==='kw'&&open===openPublic){
-    const fast=await resolveKuwoDirect(row,cfg?.quality||'auto',open)
+    const fast=await resolveKuwoDirect(row,cfg?.quality||'auto',open,signal)
     if(gen!==epoch||signal.aborted)return null
     if(fast?.url&&fast.url!==failedUrl)return remember(fast)
    }
    const started=Date.now()
    let winner=null,ogg=null
-   const ordered=health.order(row.source,scripts)
+   // selectScript can substitute a declared quality for an unsupported one.
+   // Do not let that substitution beat a source that offers the user's choice.
+   const compatible=cfg.quality&&cfg.quality!=='auto'
+    ?scripts.filter(s=>s.profile?.sources?.[row.source]?.includes(cfg.quality)):scripts
+   const ordered=health.order(row.source,compatible.length?compatible:scripts)
    // Move a script whose URL was rejected to the end of this refresh only.
    if(failedScript)ordered.sort((a,b)=>Number(a.id===failedScript)-Number(b.id===failedScript))
-   for(const [index,entry] of ordered.entries()){
+   // Spend the two foreground worker slots on different sources when possible.
+   // Never multiply the number of script attempts by a parallel quality race.
+   const serial=prewarm||ordered.length>1
+   let next=0
+   const launch=()=>{
+    const entry=ordered[next++]
     const {script,profile}=entry
     const candidates=qualityCandidates(cfg,profile,row.source)
-    activeEntry=entry
-    attemptStart=Date.now()
-    let reason
-    const onFailure=error=>{if(failure(error)==='timeout')info.reason=reason='timeout'}
-    const hit=await attemptScript({...cfg,script,onFailure,signal,failedUrl},profile,row,candidates,index+1<ordered.length).catch(onFailure)
-    activeEntry=null
-    if(gen!==epoch||signal.aborted)return null
-    // Count the script once, even when multiple qualities were tried.
-    if(!prewarm)health.record(row.source,entry,!!hit,{ms:Date.now()-attemptStart,reason})
-    if(!hit)continue
-    hit.scriptId=entry.id
-    if(isOggStream('',hit.url)){
-     ogg??=hit
-     continue
+    const state={start:Date.now()}
+    const onFailure=error=>{
+     if(!signal.aborted&&failure(error)==='timeout')info.reason=state.reason='timeout'
     }
-    winner=hit
-    break
+    state.result=attemptScript({...cfg,script,onFailure,signal,failedUrl,serial},profile,row,candidates,next<ordered.length)
+     .catch(onFailure).then(hit=>({entry,hit}))
+    activeScripts.set(entry,state)
+   }
+   if(ordered.length)launch()
+   while(activeScripts.size){
+    const pending=Array.from(activeScripts.values(),s=>s.result)
+    let timer
+    if(!prewarm&&pending.length===1&&next<ordered.length){
+     pending.push(new Promise(resolve=>{timer=setTimeout(resolve,hedgeDelayMs)}))
+    }
+    const result=await Promise.race(pending).finally(()=>clearTimeout(timer))
+    if(gen!==epoch||signal.aborted)return null
+    if(!result){launch();continue}
+    const {entry,hit}=result
+    const {start,reason}=activeScripts.get(entry)
+    activeScripts.delete(entry)
+    // A superseded script is cancelled by the shared budget, not marked failed.
+    if(!prewarm)health.record(row.source,entry,!!hit,{ms:Date.now()-start,reason})
+    if(hit){
+     hit.scriptId=entry.id
+     if(!isOggStream('',hit.url)){winner=hit;break}
+     ogg??=hit
+    }
+    if(next<ordered.length)launch()
    }
    if(winner&&ogg)history.record(row,started,{url:ogg.url,mode:'resolve',reason:'ogg',ok:false})
    winner??=ogg
@@ -283,7 +315,9 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
    return winner?remember(winner):miss()
   },()=>{
    info.reason='timeout'
-   if(activeEntry&&!prewarm&&gen===epoch)health.record(row.source,activeEntry,false,{ms:Date.now()-attemptStart,reason:'timeout'})
+   if(!prewarm&&gen===epoch)for(const [entry,{start}] of activeScripts){
+    health.record(row.source,entry,false,{ms:Date.now()-start,reason:'timeout'})
+   }
    return miss()
   }).finally(()=>{
    warming.delete(work)
@@ -293,14 +327,17 @@ export function createStreamResolver({getConfig,getProfile,open,history,health,h
   inflight.set(key,work)
   return work
  }
- function warm(row){
+ function warm(row,backup){
   if(!available()||!row||warming.size>=maxWarmTracks)return
   const key=cacheKey(row)
   const hit=cache.get(key)
   if((hit&&hit.until>Date.now())||inflight.has(key))return
   const failedUntil=failCache.get(key)
-  if(failedUntil&&failedUntil>Date.now())return
-  void resolve(row,{prewarm:true}).catch(()=>{})
+  if(failedUntil&&failedUntil>Date.now())return warm(backup)
+  const gen=epoch
+  void resolve(row,{prewarm:true}).then(url=>{
+   if(!url&&backup&&gen===epoch)warm(backup)
+  }).catch(()=>{})
  }
 
  function cacheStats(){

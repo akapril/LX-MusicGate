@@ -19,7 +19,7 @@ export async function describeScript(script){
  const {name,version}=scriptInfo(script)
  return {name:name.slice(0,60)||'自定义 LX',version:version.slice(0,60),sources}
 }
-export async function selectScript(script,row,localId,{quality='auto',profile,library,port,maxRequests}={}){
+export async function selectScript(script,row,localId,{quality='auto',profile,library,port,signal,maxRequests}={}){
  if(!validPlatform(row?.source))return localId||null
  const permitted=publicId(row)
  const seconds=Math.max(0,Math.floor(row.duration||0))
@@ -38,7 +38,7 @@ export async function selectScript(script,row,localId,{quality='auto',profile,li
    name:row.title,singer:row.artist,duration:seconds,localId,
    interval:[Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':')}
  try{
-  const {id}=await resolveLX(script,{source:row.source,musicInfo,allowedIds:localId?[localId]:[],quality:type,...(maxRequests?{maxRequests}:{}),
+  const {id}=await resolveLX(script,{signal,source:row.source,musicInfo,allowedIds:localId?[localId]:[],quality:type,...(maxRequests?{maxRequests}:{}),
     ...(port??directSource.bridge(permitted,library?.forSong(localId)))})
   return id===permitted||id===localId||library&&/^dav-[0-9a-f]{64}$/.test(id)||port&&/^lxurl-[0-9a-f]{24}$/.test(id)?id:null
  }catch{return null}

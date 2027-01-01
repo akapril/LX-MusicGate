@@ -271,6 +271,8 @@ function isolated(script,input,capabilities){
  // The worker is a separate entry beside this module, both in source and in dist/.
  const file=new URL('./lx-runtime.mjs',import.meta.url)
  return new Promise(resolve=>{
+  const signal=capabilities?.signal
+  if(signal!==undefined&&(!(signal instanceof AbortSignal)||signal.aborted))return resolve(null)
   const thread=new Worker(file,{
    workerData:{task:'lx-resolve-v1',script,input},execArgv:[],env:{},
    resourceLimits:{maxOldGenerationSizeMb:32,maxYoungGenerationSizeMb:8,stackSizeMb:2},
@@ -278,10 +280,13 @@ function isolated(script,input,capabilities){
   })
   let done=false,waiting=false,workLeft=2000,ioLeft=12000,start=performance.now()
   let timer=setTimeout(()=>finish(null),workLeft)
+  const cancel=()=>finish(null)
+  signal?.addEventListener('abort',cancel,{once:true})
   function finish(value){
    if(done)return
    done=true
    clearTimeout(timer)
+   signal?.removeEventListener('abort',cancel)
    thread.terminate().then(()=>resolve(value),()=>resolve(null))
   }
   // Account for all host callbacks against one shared I/O deadline. A request
@@ -350,7 +355,7 @@ export async function resolveLX(script,options){
   const event={source,action:'musicUrl',info:{type:quality,musicInfo:track(source,musicInfo)}}
   const input=JSON.stringify({event,canRequest:!!request,maxRequests})
   if(Buffer.byteLength(input)>16384)reject()
-  const id=await execute(script,input,{request,approveUrl,allowedIds})
+  const id=await execute(script,input,{request,approveUrl,allowedIds,signal:own(options,'signal')})
   if(typeof id!=='string')reject()
   return {id}
  }catch{reject()}

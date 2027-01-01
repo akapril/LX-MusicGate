@@ -199,3 +199,96 @@ test('a seek does not race byte offsets across different providers',async t=>{
  assert.equal(res.status,206)
  assert.equal(await res.text(),'ID3')
 })
+
+test('two scripts share one bounded race, keeping the selected quality and cancelling the loser',{timeout:5000},async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const first=Promise.withResolvers(),second=Promise.withResolvers(),release=Promise.withResolvers()
+ const scripts=[lookup('first',0,['320k','128k']),{...lookup('off',1),enabled:false},
+  lookup('low',2),lookup('second',3,['320k','128k']),lookup('third',4,['320k'])]
+ const calls=[]
+ const player=scripted(scripts,async(target,{signal})=>{
+  const {pathname,search}=new URL(target)
+  calls.push(pathname+search)
+  if(pathname==='/first'){
+   first.resolve(signal)
+   return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+  }
+  second.resolve()
+  await release.promise
+  return resolved('ok')
+ },'320k')
+ const pending=Promise.all([player.resolve(other),player.resolve(other)])
+ const signal=await first.promise
+ t.mock.timers.tick(500)
+ await second.promise
+ t.mock.timers.tick(500)
+ await nextTurn()
+ const concurrent=!signal.aborted
+ release.resolve()
+ assert.deepEqual(await pending,[media('ok'),media('ok')])
+ assert.equal(concurrent,true)
+ assert.equal(signal.aborted,true)
+ assert.deepEqual(calls,['/first?q=320k','/second?q=320k'])
+ assert.equal(player.scriptStats(scripts[0]),null)
+ assert.equal(player.scriptStats(scripts[3]).total,1)
+ assert.equal(await player.resolve(other),media('ok'))
+})
+
+test('a stalled Kuwo start can search for a matched alternative within the startup budget',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','Date'],now:100000})
+ const started=Promise.withResolvers(),calls=[]
+ const player=stream({getConfig:()=>({...cfg,script:lookup('alternate').script}),
+  fallbackSearch:async()=>{calls.push('search');return [{...other,title:'Song (Live)'},other]},
+  open:async(target,{signal})=>{
+   if(target===url){started.resolve(signal);return new Promise(()=>{})}
+   return new URL(target).hostname==='resolve.example.org'?resolved('backup'):reply()
+  }})
+ await player.resolve(other)
+ const pending=player.stream(req(),row)
+ const primary=await started.promise
+ t.mock.timers.tick(900)
+ await nextTurn()
+ const stopped=primary.aborted
+ t.mock.timers.tick(8000)
+ const res=await pending
+ assert.equal(stopped,true)
+ assert.deepEqual(calls,['search'])
+ assert.equal(res.headers.get('x-lx-source'),'lx-stream-fallback-tx')
+ assert.equal(await res.text(),'ID3')
+})
+
+test('a missed next-track lookup warms only a verified stored alternative without searching or opening audio',{timeout:5000},async()=>{
+ const calls=[],ready=Promise.withResolvers()
+ const player=stream({getConfig:()=>({...cfg,script:lookup('miss').script}),
+  helper:{resolve:async track=>{calls.push(track.sourceId);ready.resolve();return {url,quality:'128k'}}},
+  fallbackSearch:async()=>{calls.push('search');return []},
+  open:async target=>{calls.push(new URL(target).pathname);return resolved(null)}})
+ player.warm({...other,alts:[{...row,title:'Song (Live)',sourceId:'22'},row]})
+ await ready.promise
+ assert.equal(await player.resolve(row),url)
+ assert.deepEqual(calls,['/miss','71'])
+ assert.deepEqual(player.diagnostics().cache,{cache:1,failCache:0})
+})
+
+test('automatic prewarm falls back after a stalled high bitrate without parallel workers',{timeout:5000},async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
+ const started=Promise.withResolvers(),calls=[]
+ let primary
+ const player=scripted([lookup('auto',0,['flac','128k'])],async(target,{signal})=>{
+  const q=new URL(target).searchParams.get('q')
+  calls.push(q)
+  if(q==='flac'){
+   primary=signal
+   started.resolve()
+   return new Promise(()=>{})
+  }
+  assert.equal(primary.aborted,true)
+  return resolved('fallback')
+ },'auto')
+ player.warm(other)
+ await started.promise
+ const joined=player.resolve(other)
+ t.mock.timers.tick(1800)
+ assert.equal(await joined,media('fallback'))
+ assert.deepEqual(calls,['flac','128k'])
+})
