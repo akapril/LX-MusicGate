@@ -50,7 +50,7 @@ export function dedupeSongs(songs) {
 
 const byName = (a,b) => a.name.localeCompare(b.name)
 const byTrack = (a,b) => (a.discNumber||1)-(b.discNumber||1) || (a.track||0)-(b.track||0)
-const asFolder = obj => ({...obj,isDir:true,title:obj.name,parent:obj.artistId||'1'})
+export const asFolder = obj => ({...obj,isDir:true,title:obj.name,parent:obj.artistId||'1'})
 const randomize = list => {
   for (let i=list.length-1; i>0; i--) {
     const j=Math.floor(Math.random()*(i+1))
@@ -61,12 +61,12 @@ const randomize = list => {
 function number(value, fallback) {
   return value!=='' && Number.isSafeInteger(+value) ? Math.max(0,+value) : fallback
 }
-function page(list,offset,size,defaultSize) {
+export function page(list,offset,size,defaultSize) {
   const start=number(offset,0)
   return list.slice(start,start+Math.min(500,number(size,defaultSize)))
 }
 
-function groupTracks(songs) {
+export function groupTracks(songs,includeTracks=true) {
   const artists=new Map(), albums=new Map(), tracks=new Map(), memberships=new Map()
   for (const song of songs) {
     const {artistId,artist,albumId,album,year,genre,coverArt,created}=song
@@ -82,14 +82,14 @@ function groupTracks(songs) {
       const row={id:albumId,name:album,artistId,artist,songCount:0,duration:0}
       for (const [k,v] of Object.entries({year,genre,coverArt,created})) if(v) row[k]=v
       albums.set(albumId,row)
-      tracks.set(albumId,[])
+      if(includeTracks)tracks.set(albumId,[])
     }
     const row=albums.get(albumId)
     if(coverArt&&!row.coverArt)row.coverArt=coverArt
     if(created&&(!row.created||created>row.created))row.created=created
     row.songCount++
     row.duration+=Number(song.duration)||0
-    tracks.get(albumId).push(song)
+    if(includeTracks)tracks.get(albumId).push(song)
   }
   return {artists,albums,tracks,memberships}
 }

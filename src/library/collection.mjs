@@ -1,3 +1,4 @@
+import {createBrowsePages,browsePage} from './browse-pages.mjs'
 import {playlistEntries} from '../shared/playlist-entries.js'
 import {likedSyncStore} from './liked-sync.mjs'
 import {playTotals} from '../shared/admin-dashboard.js'
@@ -99,7 +100,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
   const listedLX=db.prepare(query+' WHERE t.id IN (SELECT j.value FROM playlists p,json_each(p.entries) j WHERE p.id=?)')
   const queuedLX=db.prepare(query+' WHERE t.id IN (SELECT j.value FROM discovery_queue q,json_each(q.ids) j WHERE q.slot=1)')
   const findLX=db.prepare(query+' WHERE t.id=?')
-  let albumIndex
+  let browse,albumIndex
   const groups=()=>albumIndex??=createAlbumIndex(db,query,groupIds,trackId)
   const putRefs=db.prepare('INSERT INTO lx_identifiers VALUES(?,?) ON CONFLICT(id) DO UPDATE SET extra=excluded.extra')
   const putLX=db.prepare('INSERT OR IGNORE INTO lx_tracks VALUES(?,?,?,?,?,?,?)')
@@ -260,6 +261,27 @@ export function collection(file,{recommendations=false,username='lx'}={}){
         for(const chart of charts||[])result.push(chartPlaylist(chart,false,available))
         return {playlists:{playlist:result}}
       }
+      const paging=(action==='search2'||action==='search3')&&!get('query')&&
+        !scope?.selected&&!scope?.rows?.length&&!scope?.playable&&['','0','1','-1'].includes(get('musicFolderId'))
+      const pageKey=paging&&{binding:viaScript?.browseKey??viaScript,local,charts,
+        dedupe:display?.dedupeTracks===true,suffix:display?.titleSuffix??showTitleSuffix()}
+      function renderPage(index){
+        const result=browsePage(index,action,get,(ids,extra)=>{
+          if(!ids.length)return []
+          const json=JSON.stringify(ids)
+          const rows=new Map(selectedLX.all(json).map(row=>[row.id,lxSong(readTrack(row),idx,viaScript,display?.titleSuffix)]))
+          return history.decorate(ids.map(id=>rows.get(id)||extra.get(id)),json)
+        })
+        const items=Object.values(Object.values(result)[0]).flat()
+        const stars=new Map(selectedStars.all(JSON.stringify(items.map(r=>r.id))).map(r=>[r.id,r.at]))
+        for(const item of items)if(stars.has(item.id))item.starred=stars.get(item.id)
+        return result
+      }
+      if(paging){
+        browse??=createBrowsePages(db)
+        const hit=browse.find(pageKey)
+        if(hit)return renderPage(hit)
+      }
       if(scope){
         for(const t of scope.rows){
           if(!validPlatform(t.source)||!t.sourceId||!t.title)continue
@@ -348,6 +370,7 @@ export function collection(file,{recommendations=false,username='lx'}={}){
       if(scope?.selected&&scope.selected!=='local')songs=songs.filter(s=>s.source===scope.selected)
       if(scope?.playable)songs=songs.filter(s=>!s.id.startsWith('lx-')||s.fileId||s.onlinePlayable)
       if(display?.dedupeTracks===true&&browseActions.has(action))songs=dedupeSongs(songs)
+      if(paging)return renderPage(browse.build(pageKey,songs,known))
       songs=history.decorate(songs,cached)
       const tracks=new Map(songs.map(s=>[s.id,s]))
       const stars=new Map((cached?selectedStars.all(cached):listStars.all()).map(r=>[r.id,r.at]))

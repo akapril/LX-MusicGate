@@ -787,7 +787,7 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
  function binding(){
   if(current.mode==='library'&&!service.summary&&!adapter.summary)return null
   const mode=current.mode,sources=enabledScripts(current,profile),auto=matching(),onlineStream=lxStream.enabled
-  return (row,local)=>{
+  const bind=(row,local)=>{
    const matched=matchService(row)
    if(matched)return matched
    if(onlineStream&&lxStream.supports(row.source)){
@@ -805,6 +805,9 @@ export function createPanel({monitorFactory,accessInfo,dataDir,pass,collectionsF
    // Custom sources resolve on play. A declaration alone is not proof of audio.
    return {id:local?.id,duration:local?.duration||row.duration,pending:true}
   }
+  // Different requests get fresh closures even when source capabilities match.
+  if(!service.summary&&!adapter.summary)bind.browseKey=JSON.stringify([mode,auto,onlineStream,sources.map(s=>s.profile?.sources)])
+  return bind
  }
  const lxSearchArtist=async(artist,username='lx')=>{
   if(!lxStream.enabled||!fallbackSearch||!artist)return []
