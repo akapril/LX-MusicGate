@@ -6,8 +6,9 @@ import {collectionSubscriptions} from './subscriptions.mjs'
 import {sortPlaylistsByOrder} from '../shared/subscription-store.js'
 import {collectionBackup} from './account-backup.mjs'
 import {validPlatform} from '../shared/lx-platforms.js'
-import {refsForStorage} from '../shared/track-match.js'
+import {refsForStorage,storedFallbackTracks} from '../shared/track-match.js'
 import {createFallbackFill} from './fallback-fill.mjs'
+import {fallbackReader} from './shared-fallbacks.mjs'
 import {discovery} from './discovery.mjs'
 import {mixSnapshot} from './daily.mjs'
 import {createScanCounter} from './scan-count.mjs'
@@ -67,7 +68,7 @@ function lxSong(row,index,viaScript=false,suffix=showTitleSuffix()){
   }
 }
 
-export function collection(file,{recommendations=false,username='lx'}={}){
+export function collection(file,{recommendations=false,username='lx',sharedFallbacks}={}){
   const db=new DatabaseSync(file)
   db.exec('PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;')
   db.exec(`CREATE TABLE IF NOT EXISTS stars (id TEXT PRIMARY KEY, at TEXT NOT NULL);
@@ -604,9 +605,10 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     }
   }
   function identify(id){
-    const row=readTrack(findLX.get(id))||temporaryRow(id)
+    const saved=readTrack(findLX.get(id))
+    const row=saved||temporaryRow(id)
     if(!row)return null
-    const alts=fallbackFill.alternatives(row)
+    const alts=saved?fallbackFill.alternatives(row):storedFallbackTracks(row)
     return {id:row.id,source:row.source,sourceId:row.sourceId,title:row.title,artist:row.artist,
       album:row.album,duration:row.duration,refs:row.refs,...(alts.length?{alts}:{})}
   }
@@ -649,6 +651,6 @@ export function collection(file,{recommendations=false,username='lx'}={}){
     const reports=db.prepare(playTotals).all(JSON.stringify([username]),day-89,day,day)
     return {...totals,reports}
   }
-  const fallbackFill=createFallbackFill(db,atomic,{findLX,readTrack})
-  return {fallbackFill,likedSync,backup,subscriptions,dashboardCounts,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,previewPlaylist,saveSearchedPlaylist,playlistSourceId,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
+  const fallbackFill=createFallbackFill(db,atomic,{findLX,readTrack,sharedFallbacks})
+  return {fallbackFill,readFallbacks:fallbackReader(db),likedSync,backup,subscriptions,dashboardCounts,playlistCount:()=>db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n,handle,resolve,identify,registerTracks,previewPlaylist,saveSearchedPlaylist,playlistSourceId,coverFor,importLists,netease,adapterTracks:()=>adapterRows.all().map(readTrack),close:()=>db.close()}
 }

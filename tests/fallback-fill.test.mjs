@@ -12,8 +12,8 @@ const kw={...song,source:'kw',sourceId:'8',duration:183,refs:{rid:'8'}}
 const tx={...song,source:'tx',sourceId:'q',refs:{mid:'q',numericId:'9'}}
 const yes=()=>true
 
-function setup(t,tracks=[song],file=':memory:'){
- const c=collection(file)
+function setup(t,tracks=[song],file=':memory:',sharedFallbacks){
+ const c=collection(file,{sharedFallbacks})
  t.after(()=>c.close())
  c.importLists([{name:'春季',favorite:true,tracks}])
  const [list]=c.backup.read().playlists
@@ -207,4 +207,56 @@ test('a single enabled provider never consumes idle quota on its own catalog',t=
  const {store,list,id}=setup(t)
  assert.deepEqual(store.plan(list.id,['wy']).ids,[])
  assert.deepEqual(store.plan(list.id,['wy','kw']).ids,[id])
+})
+
+const sharedRow=(id,changes={})=>({id,source:'wy',sourceId:'7',title:'春天',artist:'小组',
+ album:'别人的专辑',duration:180,extra:null,learned:JSON.stringify([kw]),...changes})
+
+test('shared playback only borrows safe provider identifiers for saved tracks without local alternatives',t=>{
+ const calls=[]
+ const imported={...tx,artist:'小组 (备注)',album:'私人专辑',url:'https://example.org',
+  refs:{...tx.refs,mediaMid:'secret-key',cookie:'private',albumId:'19',_alts:[song]}}
+ const read=ids=>{
+  calls.push(ids)
+  return new Map(ids.map(id=>[id,[sharedRow(id,{extra:JSON.stringify({_alts:[imported]})})]]))
+ }
+ const {c,list,id}=setup(t,[song,{...song,sourceId:'2',alts:[kw]}],':memory:',read)
+ const [temp]=c.previewPlaylist([{...song,sourceId:'3'}])
+ assert.equal(c.identify(temp.id).alts,undefined)
+ assert.deepEqual(c.identify(list.entries[1]).alts,[kw])
+ assert.deepEqual(calls,[])
+ assert.deepEqual(c.identify(id).alts,[tx,{...kw,duration:180}])
+ assert.deepEqual(calls,[[id]])
+ assert.deepEqual(c.backup.read().tracks[0].refs,{wyId:'7'})
+})
+
+test('a mismatched primary, unsafe provider identifiers, or conflicting recordings cannot supply shared playback',t=>{
+ let rows
+ const {c,id}=setup(t,[song],':memory:',ids=>new Map([[ids[0],rows]]))
+ const bad=[{id:'lx-other'},{source:'tx'},{sourceId:'6'},{title:'春天 (Live)'},{artist:'小组、另一个人'},
+  {duration:175},{duration:186},{duration:0},{extra:'malformed'}]
+ const invalid=[{...kw,source:'custom'},{...kw,sourceId:'https://example.org'},{...kw,sourceId:'abc'},
+  {...kw,refs:{rid:'72'}},{...kw,duration:0},{...kw,artist:'小组、另一个人'},
+  {...tx,sourceId:'secretToken',refs:{}},{...tx,source:'mg',sourceId:'sk-danger',refs:{}},
+  {...kw,source:'kg',refs:{hash:'bad'}}]
+ rows=bad.map(change=>sharedRow(id,change)).concat(sharedRow(id,{learned:JSON.stringify(invalid)}))
+ assert.equal(c.identify(id).alts,undefined)
+ rows=[null,sharedRow(id,{learned:'malformed'}),sharedRow(id),sharedRow(id,{learned:JSON.stringify([
+  {...kw,sourceId:'88',refs:{rid:'88'}},tx
+ ])})]
+ assert.deepEqual(c.identify(id).alts,[tx])
+})
+
+test('Kugou primary hashes must match and shared playback tolerates callback errors',t=>{
+ const kg={...song,source:'kg',sourceId:'10',refs:{hash:'A'.repeat(32)}}
+ let hash
+ const {c,id}=setup(t,[kg],':memory:',ids=>{
+  if(!hash)throw Error('unavailable')
+  return new Map([[ids[0],[sharedRow(ids[0],{source:'kg',sourceId:'10',extra:JSON.stringify({hash})})]]])
+ })
+ assert.equal(c.identify(id).alts,undefined)
+ hash='B'.repeat(32)
+ assert.equal(c.identify(id).alts,undefined)
+ hash='a'.repeat(32)
+ assert.deepEqual(c.identify(id).alts,[{...kw,duration:180}])
 })

@@ -1,6 +1,6 @@
 import {keyword} from '../providers/provider-search.mjs'
 import {validPlatform} from '../shared/lx-platforms.js'
-import {matchesFallbackTrack,storedFallbackTracks,stripParens} from '../shared/track-match.js'
+import {matchesFallbackTrack,matchesTrackMetadata,storedFallbackTracks,stripParens} from '../shared/track-match.js'
 import {exportedTrack} from '../shared/account-backup.js'
 
 function queryFor(row){
@@ -33,6 +33,52 @@ function candidates(row,rows,sources){
   }
  }
  return [...bySource.values()].filter(Boolean)
+}
+
+// Borrow only resolver identifiers. Never expose another account's labels,
+// arbitrary refs, nested candidates, playback URLs or artwork.
+const numeric=value=>typeof value==='string'&&/^[1-9]\d{0,23}$/.test(value)
+const code=value=>typeof value==='string'&&/^[a-z0-9]{1,64}$/i.test(value)&&
+ !/secret|token|pass(?:word)?|apikey|bearer|cookie|authorization/i.test(value)
+const hash=value=>typeof value==='string'&&/^[a-f0-9]{32}$/i.test(value)?value.toUpperCase():null
+function publicRefs({source,sourceId:id,refs}){
+ if(source==='kw'&&numeric(id)&&(!refs?.rid||refs.rid===id))return {rid:id}
+ if(source==='wy'&&numeric(id)&&(!refs?.wyId||refs.wyId===id))return {wyId:id}
+ if(source==='tx'&&code(id)&&(!refs?.mid||refs.mid===id)){
+  return {mid:id,...(numeric(refs?.numericId)?{numericId:refs.numericId}:{}),
+   ...(code(refs?.mediaMid)?{mediaMid:refs.mediaMid}:{})}
+ }
+ if(source==='kg'){
+  const key=hash(refs?.hash)
+  if(key&&(numeric(id)||hash(id)===key))return {hash:key,...(numeric(refs.albumAudioId)?{albumAudioId:refs.albumAudioId}:{})}
+ }
+ if(source==='mg'&&code(id)&&(!refs?.copyrightId||refs.copyrightId===id)){
+  return {copyrightId:id,...(code(refs?.contentId)?{contentId:refs.contentId}:{})}
+ }
+}
+function borrowed(row,peers){
+ if(!Array.isArray(peers)||!peers.length||!publicRefs(row)||row.artist==='未知歌手')return []
+ const safe=[]
+ for(const peer of peers){
+  try{
+   if(peer?.id!==row.id||peer.source!==row.source||peer.sourceId!==row.sourceId||
+    !Number.isSafeInteger(peer.duration)||peer.duration<=0||!matchesTrackMetadata(row,peer)||
+    credits(row.artist)!==credits(peer.artist))continue
+   const extra=JSON.parse(peer.extra??'{}')
+   if(!publicRefs({...peer,refs:extra})||row.source==='kg'&&hash(row.refs.hash)!==hash(extra.hash))continue
+   for(const alts of [extra._alts,JSON.parse(peer.learned??'[]')]){
+    if(!Array.isArray(alts))continue
+    for(const item of alts){
+     if(!compatible(row,item)||!compatible(peer,item))continue
+     const refs=publicRefs(item)
+     if(!refs)continue
+     const {title,artist,album,duration}=row
+     safe.push({source:item.source,sourceId:item.sourceId,title,artist,album,duration,refs})
+    }
+   }
+  }catch{/* Ignore malformed peers without hiding valid siblings. */}
+ }
+ return candidates(row,safe,['kw','tx','kg','wy','mg'])
 }
 
 // Keep one membership snapshot. TEMP triggers watch local edits, while
@@ -75,7 +121,7 @@ function membership(db){
  }
 }
 
-export function createFallbackFill(db,atomic,{findLX,readTrack}){
+export function createFallbackFill(db,atomic,{findLX,readTrack,sharedFallbacks}){
  db.exec('CREATE TABLE IF NOT EXISTS lx_fallbacks(id TEXT PRIMARY KEY REFERENCES lx_tracks(id) ON DELETE CASCADE,alts TEXT NOT NULL)')
  const lookup=db.prepare('SELECT alts FROM lx_fallbacks WHERE id=?')
  // Drive the indexed joins from the ordered selection, never from the entire library.
@@ -86,10 +132,20 @@ export function createFallbackFill(db,atomic,{findLX,readTrack}){
  const lists=db.prepare('SELECT id,name FROM playlists ORDER BY rowid')
  let members
  const selection=id=>(members??=membership(db))(id)
- function alternatives(row,learned=lookup.get(row.id)?.alts){
+ function local(row,learned=lookup.get(row.id)?.alts){
   const saved=storedFallbackTracks(row)
   if(!learned)return saved
   return saved.concat(JSON.parse(learned).filter(alt=>compatible(row,alt)&&!saved.some(s=>s.source===alt.source)))
+ }
+ function shared(ids){
+  try{
+   const found=sharedFallbacks?.(ids)
+   if(found instanceof Map)return found
+  }catch{/* A peer lookup failure cannot block local playback. */}
+ }
+ function alternatives(row){
+  const saved=local(row)
+  return saved.length||!sharedFallbacks?saved:borrowed(row,shared([row.id])?.get(row.id))
  }
  function plan(playlistId,providers){
   const members=selection(playlistId)
@@ -99,7 +155,7 @@ export function createFallbackFill(db,atomic,{findLX,readTrack}){
   for(const raw of selected.iterate(JSON.stringify([...members]))){
    total++
    const row=readTrack(raw)
-   if(alternatives(row,raw.learned).length)covered++
+   if(local(row,raw.learned).length)covered++
    else if((!providers||providers.some(s=>s!==row.source))&&queryFor(row))ids.push(row.id)
   }
   return {total,covered,ids}
